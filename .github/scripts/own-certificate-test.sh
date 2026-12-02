@@ -52,13 +52,20 @@ fi
 # A certificate for another name is refused, and the one being served stays.
 make_certificate another.example 30
 deploy another.example
-sleep 8
-if [[ "$(fingerprint)" != "$wanted" ]]; then
-  echo "::error::A certificate for another name replaced the one being served."
+refused=false
+for _ in $(seq 1 60); do
+  if docker compose logs letsrenew 2>&1 | grep -q "isn't for localhost"; then
+    refused=true
+    break
+  fi
+  sleep 1
+done
+if [[ "$refused" != "true" ]]; then
+  echo "::error::The refused certificate wasn't reported in the log."
   exit 1
 fi
-if ! docker compose logs letsrenew 2>&1 | grep -q "isn't for localhost"; then
-  echo "::error::The refused certificate wasn't reported in the log."
+if [[ "$(fingerprint)" != "$wanted" ]]; then
+  echo "::error::A certificate for another name replaced the one being served."
   exit 1
 fi
 
