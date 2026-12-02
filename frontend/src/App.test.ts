@@ -151,7 +151,7 @@ describe("LetsRenew app", () => {
     await field(wrapper, "Domains").setValue("example.com, www.example.com");
     await field(wrapper, "Account email").setValue("admin@example.com");
     await field(wrapper, "DNS provider").setValue("1");
-    await field(wrapper, "Deployment directory").setValue("/deploy/example.com");
+    await field(wrapper, "Copy to directory").setValue("/deploy/example.com");
     const issueForm = wrapper.findAll("form")[0];
     await issueForm.trigger("submit");
     await flushPromises();
@@ -161,12 +161,15 @@ describe("LetsRenew app", () => {
       domains: ["example.com", "www.example.com"],
       email: "admin@example.com",
       provider_id: 1,
+      location: "local",
       deploy_path: "/deploy/example.com",
       serve_app: false,
+      remote_connection_id: null,
+      remote_deploy_path: null,
     });
 
     await wrapper.get("#issue-serve-app").trigger("click");
-    expect(field(wrapper, "Deployment directory").attributes("disabled")).toBeDefined();
+    expect(field(wrapper, "Copy to directory").attributes("disabled")).toBeDefined();
     await issueForm.trigger("submit");
     await flushPromises();
     expect(bodyOf(fetchMock, "/api/certificates/issue").serve_app).toBe(true);
@@ -179,8 +182,10 @@ describe("LetsRenew app", () => {
     expect(toast.success).toHaveBeenCalledWith("Certificate added for expiration monitoring.");
     expect(bodyOf(fetchMock, "/api/certificates/import")).toEqual({
       name: "Imported",
+      location: "local",
       cert_path: "/certs/fullchain.pem",
       key_path: "/certs/privkey.pem",
+      remote_connection_id: null,
     });
 
     await field(wrapper, "Private key file path").setValue("");

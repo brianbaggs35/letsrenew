@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { Pencil, Server, Trash2 } from "@lucide/vue";
+import { Pencil, PlugZap, Server, ShieldOff, Trash2 } from "@lucide/vue";
 import ConfirmDialog from "@/components/shared/ConfirmDialog.vue";
 import EmptyState from "@/components/shared/EmptyState.vue";
 import FormField from "@/components/shared/FormField.vue";
@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { injectWorkspace } from "@/composables/workspace-context";
-import type { RemoteConnection } from "@/lib/types";
+import type { HostKeyPrompt, RemoteConnection } from "@/lib/types";
 
 const workspace = injectWorkspace();
 
@@ -31,6 +31,10 @@ const form = ref(blank());
 const editing = ref<RemoteConnection | null>(null);
 const removing = ref<RemoteConnection | null>(null);
 const confirmOpen = ref(false);
+// A machine's host key has to be confirmed by a person the first time it is seen.
+const trusting = ref<{ connection: RemoteConnection; prompt: HostKeyPrompt } | null>(null);
+const trustOpen = ref(false);
+const testing = ref<number | null>(null);
 
 const savedHint = computed(() => (editing.value ? "Saved. Leave empty to keep it." : undefined));
 
@@ -64,6 +68,28 @@ async function save() {
 function askToRemove(connection: RemoteConnection) {
   removing.value = connection;
   confirmOpen.value = true;
+}
+
+async function test(connection: RemoteConnection) {
+  testing.value = connection.id;
+  try {
+    const result = await workspace.testRemoteConnection(connection.id);
+    if (typeof result === "object") {
+      trusting.value = { connection, prompt: result };
+      trustOpen.value = true;
+    }
+  } finally {
+    testing.value = null;
+  }
+}
+
+async function trustAndConnect() {
+  if (trusting.value) {
+    await workspace.testRemoteConnection(
+      trusting.value.connection.id,
+      trusting.value.prompt.fingerprint,
+    );
+  }
 }
 
 function summary(connection: RemoteConnection) {
@@ -218,8 +244,32 @@ function summary(connection: RemoteConnection) {
             <StatusBadge tone="neutral">
               {{ connection.auth_method === "key" ? "SSH key" : "Password" }}
             </StatusBadge>
+            <StatusBadge :tone="connection.host_key_fingerprint ? 'success' : 'warning'">
+              {{ connection.host_key_fingerprint ? "Host key trusted" : "Not tested yet" }}
+            </StatusBadge>
           </template>
           <template #actions>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              :disabled="testing === connection.id"
+              @click="test(connection)"
+            >
+              <PlugZap aria-hidden="true" />
+              {{ testing === connection.id ? "Testing…" : "Test connection" }}
+            </Button>
+            <Button
+              v-if="connection.host_key_fingerprint"
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              :title="`Forget the host key of ${connection.name}`"
+              :aria-label="`Forget the host key of ${connection.name}`"
+              @click="workspace.forgetHostKey(connection.id)"
+            >
+              <ShieldOff aria-hidden="true" />
+            </Button>
             <Button
               type="button"
               size="icon-sm"
@@ -241,6 +291,13 @@ function summary(connection: RemoteConnection) {
           </template>
         </ItemRow>
       </div>
+      <ConfirmDialog
+        v-model:open="trustOpen"
+        :title="`Trust the host key of ${trusting?.connection.name ?? 'this machine'}?`"
+        :description="`${trusting?.prompt.key_type ?? ''} key ${trusting?.prompt.fingerprint ?? ''}. Compare it with the fingerprint on the machine (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub) before you continue. Let's Renew only connects to a machine that presents this key.`"
+        confirm-label="Trust and connect"
+        @confirm="trustAndConnect"
+      />
       <ConfirmDialog
         v-model:open="confirmOpen"
         :title="`Delete ${removing?.name ?? 'this connection'}?`"

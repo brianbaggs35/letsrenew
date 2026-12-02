@@ -119,6 +119,23 @@ test("the menu collapses and expands", async ({ page }) => {
   await expect(sidebar).toHaveAttribute("data-state", "expanded");
 });
 
+test("the remote certificate forms fit a phone and are accessible", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await signIn(page);
+  await page.goto("/#/certificates");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  for (const selectElement of await page.getByLabel("Certificate type").all()) {
+    await selectElement.selectOption("remote");
+  }
+  await expect(page.getByLabel("Directory on the remote machine")).toBeVisible();
+  await expect(page.getByLabel("Certificate path on the remote machine")).toBeVisible();
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+  await expectNoViolations(page);
+});
+
 for (const width of [320, 390, 768, 1280]) {
   test(`every page fits a ${width}px wide screen without scrolling sideways`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
