@@ -3,6 +3,7 @@ import { toast } from "vue-sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   bodyOf,
+  nextStep,
   buttonWithText,
   certificate,
   chooseInDialog,
@@ -147,14 +148,15 @@ describe("LetsRenew app", () => {
   it("issues a certificate and imports one", async () => {
     const { fetchMock } = installFetch({ "/api/providers": providers });
     const wrapper = await mountApp("test-token", "/certificates/new");
+    await field(wrapper, "Copy to directory").setValue("/deploy/example.com");
+    await nextStep(wrapper);
     await field(wrapper, "Certificate name").setValue("example.com");
     await field(wrapper, "Domains").setValue("example.com, www.example.com");
     await field(wrapper, "Account email").setValue("admin@example.com");
+    await nextStep(wrapper);
     await field(wrapper, "DNS provider").setValue("1");
-    await field(wrapper, "Copy to directory").setValue("/deploy/example.com");
-    const issueForm = wrapper.findAll("form")[0];
-    await issueForm.trigger("submit");
-    await flushPromises();
+    await nextStep(wrapper);
+    await nextStep(wrapper);
     expect(toast.success).toHaveBeenCalledWith("Certificate issued and deployed.");
     expect(wrapper.router.currentRoute.value.path).toBe("/certificates");
     expect(bodyOf(fetchMock, "/api/certificates/issue")).toEqual({
@@ -170,14 +172,16 @@ describe("LetsRenew app", () => {
     });
 
     await go(wrapper, "/certificates/new");
+    await wrapper.get("#issue-serve-app").trigger("click");
+    expect(field(wrapper, "Copy to directory").attributes("disabled")).toBeDefined();
+    await nextStep(wrapper);
     await field(wrapper, "Certificate name").setValue("example.com");
     await field(wrapper, "Domains").setValue("example.com");
     await field(wrapper, "Account email").setValue("admin@example.com");
+    await nextStep(wrapper);
     await field(wrapper, "DNS provider").setValue("1");
-    await wrapper.get("#issue-serve-app").trigger("click");
-    expect(field(wrapper, "Copy to directory").attributes("disabled")).toBeDefined();
-    await wrapper.findAll("form")[0].trigger("submit");
-    await flushPromises();
+    await nextStep(wrapper);
+    await nextStep(wrapper);
     expect(bodyOf(fetchMock, "/api/certificates/issue").serve_app).toBe(true);
 
     await go(wrapper, "/certificates/new");
@@ -209,13 +213,15 @@ describe("LetsRenew app", () => {
       "/api/settings": { ...settings, acme_email: "saved@example.com" },
     });
     const wrapper = await mountApp("test-token", "/certificates/new");
+    await nextStep(wrapper);
     expect(wrapper.text()).toContain("Leave empty to use saved@example.com from Settings.");
     expect(field(wrapper, "Account email").attributes("required")).toBeUndefined();
     await field(wrapper, "Certificate name").setValue("a.example");
     await field(wrapper, "Domains").setValue("a.example");
+    await nextStep(wrapper);
     await field(wrapper, "DNS provider").setValue("1");
-    await wrapper.findAll("form")[0].trigger("submit");
-    await flushPromises();
+    await nextStep(wrapper);
+    await nextStep(wrapper);
     expect(bodyOf(fetchMock, "/api/certificates/issue")).not.toHaveProperty("email");
   });
 
@@ -226,15 +232,19 @@ describe("LetsRenew app", () => {
       handlers[`${method} ${path}`] = () => Promise.reject(detail);
     };
     const lastError = () => vi.mocked(toast.error).mock.calls.at(-1)?.[0];
+    await nextStep(wrapper);
+    await field(wrapper, "Certificate name").setValue("example.com");
+    await field(wrapper, "Domains").setValue("example.com");
+    await nextStep(wrapper);
+    await field(wrapper, "DNS provider").setValue("1");
+    await nextStep(wrapper);
 
     failNext("POST", "/api/certificates/issue", "issue failed");
-    await wrapper.findAll("form")[0].trigger("submit");
-    await flushPromises();
+    await nextStep(wrapper);
     expect(lastError()).toBe("issue failed");
 
     handlers["POST /api/certificates/issue"] = response({ detail: "issue error" }, 502);
-    await wrapper.findAll("form")[0].trigger("submit");
-    await flushPromises();
+    await nextStep(wrapper);
     expect(lastError()).toBe("issue error");
 
     failNext("POST", "/api/certificates/import", "import failed");
@@ -261,10 +271,17 @@ describe("LetsRenew app", () => {
 
     handlers["/api/certificates"] = [];
     const signedIn = await mountApp("test-token", "/certificates/new");
+    await nextStep(signedIn);
+    await nextStep(signedIn);
+    expect(signedIn.text()).toContain("Enter the certificate name, such as example.com.");
+    await field(signedIn, "Certificate name").setValue("example.com");
+    await field(signedIn, "Domains").setValue("example.com");
+    await nextStep(signedIn);
     expect(signedIn.text()).toContain(
       "Add and enable a DNS provider in the DNS providers tab first.",
     );
-    expect(buttonWithText(signedIn, "Issue certificate")?.attributes("disabled")).toBeDefined();
+    await nextStep(signedIn);
+    expect(signedIn.text()).toContain("Choose an enabled DNS provider to verify the domains.");
     await buttonWithText(signedIn, "Sign out")?.trigger("click");
     expect(sessionStorage.getItem("letsrenew-token")).toBeNull();
     expect(signedIn.text()).toContain("Welcome back");

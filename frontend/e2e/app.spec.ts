@@ -46,6 +46,13 @@ test("admin signs in and can add and delete an encrypted DNS provider", async ({
   await expect(provider).toBeVisible();
   await expect(provider.getByText("Credentials encrypted")).toBeVisible();
 
+  await expect(provider.getByText("Enabled", { exact: true })).toBeVisible();
+  await provider.getByRole("switch", { name: "Enable IONOS" }).click();
+  await expect(page.getByText("DNS provider disabled.").first()).toBeVisible();
+  await expect(provider.getByText("Disabled", { exact: true })).toBeVisible();
+  await provider.getByRole("switch", { name: "Enable IONOS" }).click();
+  await expect(page.getByText("DNS provider enabled.").first()).toBeVisible();
+
   await provider.getByRole("button", { name: "Delete provider" }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("Delete IONOS?");
@@ -134,6 +141,27 @@ test("the remote certificate forms fit a phone and are accessible", async ({ pag
   );
   expect(overflow).toBeLessThanOrEqual(0);
   await expectNoViolations(page);
+});
+
+test("the certificate wizard walks through its steps and checks each one", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/#/certificates/new");
+  await expect(page.getByText("Step 1 of 4: Location")).toBeVisible();
+  await expect(page.getByRole("progressbar")).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Step 2 of 4: General")).toBeVisible();
+
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Enter the certificate name, such as example.com.")).toBeVisible();
+  await page.getByLabel("Certificate name").fill("wizard.example");
+  await page.getByLabel("Domains").fill("wizard.example");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Step 3 of 4: Verification")).toBeVisible();
+
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByText("Step 2 of 4: General")).toBeVisible();
+  await expect(page.getByLabel("Certificate name")).toHaveValue("wizard.example");
+  await expectNoViolations(page, "form");
 });
 
 const sampleCertificates = [

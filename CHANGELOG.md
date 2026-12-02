@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A certificate wizard for issuing a certificate, in four steps: where it goes (local or remote), its name and domains, the DNS provider that verifies it, and a review before it is issued (LR-8).
 - DNS providers can be switched on or off. Only enabled providers are offered to verify new certificates, and the API refuses to issue with a disabled one (LR-10).
 
 ## 1.0.3

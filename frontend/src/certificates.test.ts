@@ -15,6 +15,9 @@ import {
   go,
   installFetch,
   mountApp,
+  nextStep,
+  response,
+  type Wrapper,
   providers,
   settings,
 } from "./test-helpers";
@@ -183,9 +186,17 @@ describe("Certificates index and certificate page", () => {
     expect(wrapper.get('nav[aria-label="breadcrumb"]').text()).toContain("New certificate");
   });
 
+  const toVerificationStep = async (wrapper: Wrapper) => {
+    await nextStep(wrapper);
+    await field(wrapper, "Certificate name").setValue("example.com");
+    await field(wrapper, "Domains").setValue("example.com");
+    await nextStep(wrapper);
+  };
+
   it("offers only enabled DNS providers when issuing a certificate", async () => {
     install({ "/api/providers": [{ ...providers[0], enabled: false }, providers[1]] });
     const wrapper = await mountApp("test-token", "/certificates/new");
+    await toVerificationStep(wrapper);
     const options = wrapper.findAll("select option").map((option) => option.text());
     expect(options).not.toContain("IONOS");
     expect(options).toContain("No credentials");
@@ -194,10 +205,52 @@ describe("Certificates index and certificate page", () => {
   it("asks for an enabled DNS provider when none is enabled", async () => {
     install({ "/api/providers": [{ ...providers[0], enabled: false }] });
     const wrapper = await mountApp("test-token", "/certificates/new");
+    await toVerificationStep(wrapper);
     expect(wrapper.text()).toContain(
       "Add and enable a DNS provider in the DNS providers tab first.",
     );
-    expect(wrapper.get('button[type="submit"]').attributes("disabled")).toBeDefined();
+    await nextStep(wrapper);
+    expect(wrapper.text()).toContain("Choose an enabled DNS provider to verify the domains.");
+  });
+
+  it("goes back through the wizard and holds a remote certificate until a connection is chosen", async () => {
+    install({ "/api/providers": providers });
+    const wrapper = await mountApp("test-token", "/certificates/new");
+    await nextStep(wrapper);
+    expect(wrapper.text()).toContain("Step 2 of 4: General");
+    await buttonWithText(wrapper, "Back")?.trigger("click");
+    expect(wrapper.text()).toContain("Step 1 of 4: Location");
+    expect(buttonWithText(wrapper, "Back")?.attributes("disabled")).toBeDefined();
+
+    await field(wrapper, "Certificate type").setValue("remote");
+    await nextStep(wrapper);
+    expect(wrapper.text()).toContain("Choose a remote connection and a directory on that machine.");
+    expect(wrapper.text()).toContain("Step 1 of 4: Location");
+  });
+
+  it("shows that the certificate is being issued until the request finishes", async () => {
+    let finish = () => {};
+    const { handlers } = install({ "/api/providers": providers });
+    handlers["POST /api/certificates/issue"] = () =>
+      new Promise((resolve) => {
+        finish = () => resolve(response({ status: "issued" }, 202));
+      });
+    const wrapper = await mountApp("test-token", "/certificates/new");
+    await field(wrapper, "Copy to directory").setValue("/deploy/example.com");
+    await nextStep(wrapper);
+    await field(wrapper, "Certificate name").setValue("example.com");
+    await field(wrapper, "Domains").setValue("example.com");
+    await nextStep(wrapper);
+    await field(wrapper, "DNS provider").setValue("1");
+    await nextStep(wrapper);
+    expect(wrapper.text()).toContain("Step 4 of 4: Review");
+
+    const issuing = nextStep(wrapper);
+    await flushPromises();
+    expect(buttonWithText(wrapper, "Issuing certificate…")?.attributes("disabled")).toBeDefined();
+    finish();
+    await issuing;
+    expect(toast.success).toHaveBeenCalledWith("Certificate issued and deployed.");
   });
 
   it("renews, checks and stops tracking from the list", async () => {
