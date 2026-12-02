@@ -20,7 +20,7 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
       { path: "/certificates", name: "certificates", component: CertificatesView },
       { path: "/certificates/new", name: "certificate-new", component: NewCertificateView },
       {
-        path: "/certificates/:id(\\d+)",
+        path: String.raw`/certificates/:id(\d+)`,
         name: "certificate",
         component: CertificateDetailView,
       },
