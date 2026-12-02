@@ -20,13 +20,19 @@ export const certificate = {
   name: "example.com",
   domains: ["example.com"],
   cert_path: "/cert/example.pem",
+  issued_at: "2026-09-02T00:00:00Z",
   expires_at: "2026-12-01T00:00:00Z",
+  issuer: "Let's Encrypt",
   days_left: 45,
   expired: false,
   available: true,
   managed: true,
   deploy_path: "/deploy",
   serves_app: false,
+  location: "local",
+  remote_connection_id: null,
+  remote_connection_name: null,
+  remote_deploy_path: null,
 };
 
 export const catalog = [
@@ -71,6 +77,8 @@ export const remoteConnection = {
   has_password: false,
   has_private_key: true,
   has_passphrase: true,
+  host_key_type: null,
+  host_key_fingerprint: null,
 };
 
 export function response(data: unknown, status = 200) {

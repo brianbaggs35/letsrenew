@@ -3,14 +3,23 @@ export type Certificate = {
   name: string;
   domains: string[];
   cert_path: string;
+  issued_at: string | null;
   expires_at: string | null;
+  issuer: string | null;
   days_left: number | null;
   expired: boolean | null;
   available: boolean;
   managed: boolean;
   deploy_path: string | null;
   serves_app: boolean;
+  /** Local certificates are on this machine; remote ones are copied to, or read from, another. */
+  location: CertificateLocation;
+  remote_connection_id: number | null;
+  remote_connection_name: string | null;
+  remote_deploy_path: string | null;
 };
+
+export type CertificateLocation = "local" | "remote";
 
 export type Provider = {
   id: number;
@@ -46,4 +55,9 @@ export type RemoteConnection = {
   has_password: boolean;
   has_private_key: boolean;
   has_passphrase: boolean;
+  host_key_type: string | null;
+  host_key_fingerprint: string | null;
 };
+
+/** The answer to testing a connection whose host key has not been trusted yet. */
+export type HostKeyPrompt = { status: "untrusted_host_key"; key_type: string; fingerprint: string };

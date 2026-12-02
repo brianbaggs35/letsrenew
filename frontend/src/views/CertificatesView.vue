@@ -20,19 +20,24 @@ const workspace: ReturnType<typeof useWorkspace> = injectWorkspace();
       :certificates="workspace.certificates.value"
       :loading="workspace.loading.value"
       @renew="workspace.renew"
+      @check="workspace.checkCertificate"
       @remove="workspace.remove"
     />
     <div class="grid gap-6">
       <IssueCertificateForm
         :providers="workspace.providers.value"
+        :remote-connections="workspace.remoteConnections.value"
         :default-email="workspace.settings.value.acme_email"
         :submit="workspace.issue"
       />
-      <ImportCertificateForm :submit="workspace.importCertificate" />
+      <ImportCertificateForm
+        :remote-connections="workspace.remoteConnections.value"
+        :submit="workspace.importCertificate"
+      />
     </div>
   </div>
   <p class="text-muted-foreground text-sm">
-    Files are deployed to the configured directory as
+    Files are copied to the chosen directory, on this machine or over SFTP on a remote one, as
     <code class="font-mono">fullchain.pem</code> and <code class="font-mono">privkey.pem</code>.
   </p>
 </template>

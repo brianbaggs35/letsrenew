@@ -8,17 +8,20 @@ import { certificateStatus, formattedDate } from "@/lib/certificate-status";
 import type { Certificate } from "@/lib/types";
 
 const props = defineProps<{ certificate: Certificate }>();
-defineEmits<{ renew: []; remove: [] }>();
+defineEmits<{ renew: []; check: []; remove: [] }>();
 
 const status = computed(() => certificateStatus(props.certificate));
+const subtitle = computed(() => {
+  const certificate = props.certificate;
+  const where = certificate.remote_connection_name
+    ? `${certificate.remote_connection_name}: ${certificate.remote_deploy_path ?? certificate.cert_path}`
+    : certificate.cert_path;
+  return certificate.domains.join(", ") || where;
+});
 </script>
 
 <template>
-  <ItemRow
-    :title="certificate.name"
-    :subtitle="certificate.domains.join(', ') || certificate.cert_path"
-    :data-status="status.key"
-  >
+  <ItemRow :title="certificate.name" :subtitle="subtitle" :data-status="status.key">
     <template #meta>
       <div class="mr-2 text-left">
         <StatusBadge :tone="status.tone">{{ status.label }}</StatusBadge>
@@ -26,6 +29,9 @@ const status = computed(() => certificateStatus(props.certificate));
           Expires {{ formattedDate(certificate.expires_at) }}
         </p>
       </div>
+      <StatusBadge :tone="certificate.location === 'remote' ? 'brand' : 'neutral'">
+        {{ certificate.location === "remote" ? "Remote" : "Local" }}
+      </StatusBadge>
       <StatusBadge v-if="certificate.serves_app" tone="brand">Serving Let's Renew</StatusBadge>
       <StatusBadge :tone="certificate.managed ? 'success' : 'neutral'">
         {{ certificate.managed ? "Auto-renew" : "Monitor only" }}
@@ -41,6 +47,16 @@ const status = computed(() => certificateStatus(props.certificate));
       >
         <RefreshCw aria-hidden="true" />
         Renew
+      </Button>
+      <Button
+        v-else-if="certificate.location === 'remote'"
+        type="button"
+        size="sm"
+        variant="outline"
+        @click="$emit('check')"
+      >
+        <RefreshCw aria-hidden="true" />
+        Check
       </Button>
       <Button
         type="button"

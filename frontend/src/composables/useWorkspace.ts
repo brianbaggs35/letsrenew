@@ -1,7 +1,14 @@
 import { ref } from "vue";
 import { toast } from "vue-sonner";
 import { errorMessage, type Session } from "@/composables/useSession";
-import type { Certificate, CatalogItem, Provider, RemoteConnection, Settings } from "@/lib/types";
+import type {
+  Certificate,
+  CatalogItem,
+  HostKeyPrompt,
+  Provider,
+  RemoteConnection,
+  Settings,
+} from "@/lib/types";
 
 /** The certificates, DNS providers and provider catalog, and the actions that change them. */
 export function useWorkspace(session: Session) {
@@ -92,6 +99,32 @@ export function useWorkspace(session: Session) {
             : send(`/api/remote-connections/${id}`, "PUT", body),
         "Remote connection saved. Its secrets are encrypted in the database.",
       ),
+    /**
+     * Logs in to the machine. A host seen for the first time returns its key's fingerprint to be
+     * confirmed; call again with that fingerprint to trust it. Returns the prompt, true or false.
+     */
+    testRemoteConnection: async (id: number, trustFingerprint?: string) => {
+      try {
+        const result = await session.api<{ status: "ok" } | HostKeyPrompt>(
+          `/api/remote-connections/${id}/test`,
+          { method: "POST", body: JSON.stringify({ trust_fingerprint: trustFingerprint ?? null }) },
+        );
+        if (result.status !== "ok") return result;
+        toast.success("Connected: the login and SFTP both work, and the host key is trusted.");
+        await load();
+        return true;
+      } catch (reason) {
+        toast.error(errorMessage(reason));
+        return false;
+      }
+    },
+    forgetHostKey: (id: number) =>
+      perform(
+        () => send(`/api/remote-connections/${id}/host-key`, "DELETE"),
+        "Host key forgotten. Test the connection to trust it again.",
+      ),
+    checkCertificate: (id: number) =>
+      perform(() => send(`/api/certificates/${id}/check`, "POST"), "Certificate checked."),
     removeRemoteConnection: (id: number) =>
       perform(() => send(`/api/remote-connections/${id}`, "DELETE"), "Remote connection removed."),
     saveProvider: (body: unknown) =>

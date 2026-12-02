@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { Certificate } from "@/lib/types";
 
 const props = defineProps<{ certificates: Certificate[]; loading: boolean }>();
-const emit = defineEmits<{ renew: [id: number]; remove: [id: number] }>();
+const emit = defineEmits<{ renew: [id: number]; check: [id: number]; remove: [id: number] }>();
 
 const removing = ref<number | null>(null);
 const removingName = computed(
@@ -46,6 +46,7 @@ function confirmRemove() {
         :key="certificate.id"
         :certificate="certificate"
         @renew="$emit('renew', certificate.id)"
+        @check="$emit('check', certificate.id)"
         @remove="askToRemove(certificate.id)"
       />
     </div>
