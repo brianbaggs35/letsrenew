@@ -7,3 +7,8 @@ backend/__pycache__/
 backend/tests/__pycache__/
 __pycache__/
 *.py[cod]
+.venv-local/
+.ruff_cache/
+coverage/
+frontend/coverage/
+frontend/playwright-report/

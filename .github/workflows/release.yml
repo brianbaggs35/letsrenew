@@ -110,7 +110,10 @@ jobs:
           tags: letsrenew:release
           provenance: false
           sbom: false
-          build-args: APT_REFRESH=${{ steps.date.outputs.today }}
+          build-args: |
+            APT_REFRESH=${{ steps.date.outputs.today }}
+            IMAGE_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+            RELEASE=${{ env.VERSION }}
           labels: |
             org.opencontainers.image.title=Let's Renew
             org.opencontainers.image.description=Create, verify and renew Let's Encrypt certificates on local and remote machines
@@ -165,24 +168,22 @@ jobs:
           output: sbom-${{ matrix.arch }}.spdx.json
 
       - name: Start the container and smoke test it
+        env:
+          LETSRENEW_IMAGE: letsrenew:release
         run: |
-          mkdir -p data
-          docker run --detach --name letsrenew --publish 127.0.0.1:8000:8000 \
-            --env APP_PASSWORD --env APP_ENCRYPTION_KEY="$(python3 -c 'import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')" \
-            --user "$(id -u):$(id -g)" --volume "$PWD/data:/data" letsrenew:release
-          for _ in $(seq 1 60); do
-            if [[ "$(docker inspect --format '{{.State.Health.Status}}' letsrenew)" == "healthy" ]]; then break; fi
-            sleep 2
-          done
+          mkdir -p data/certificates data/deploy
+          printf 'APP_PASSWORD=%s\nAPP_ENCRYPTION_KEY=%s\n' "$APP_PASSWORD" \
+            "$(python3 -c 'import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')" > .env
+          APP_UID="$(id -u)" APP_GID="$(id -g)" docker compose up --detach --no-build --wait --wait-timeout 180
           ./.github/scripts/smoke-test.sh
 
       - name: Container logs
         if: ${{ failure() }}
-        run: docker logs letsrenew
+        run: docker compose logs --no-color
 
       - name: Stop the container
         if: ${{ always() }}
-        run: docker rm --force letsrenew
+        run: docker compose down --volumes
 
       # The same build again, from the layers just built and tested, so what's pushed is what
       # was scanned.
@@ -195,7 +196,10 @@ jobs:
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           provenance: false
           sbom: false
-          build-args: APT_REFRESH=${{ steps.date.outputs.today }}
+          build-args: |
+            APT_REFRESH=${{ steps.date.outputs.today }}
+            IMAGE_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+            RELEASE=${{ env.VERSION }}
           labels: |
             org.opencontainers.image.title=Let's Renew
             org.opencontainers.image.description=Create, verify and renew Let's Encrypt certificates on local and remote machines

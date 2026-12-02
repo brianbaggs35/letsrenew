@@ -20,6 +20,7 @@ init:
 
 up: init
 	$(COMPOSE) up -d --build
+	@echo "Let's Renew is starting at https://$${LETSRENEW_SERVER_NAME:-localhost}:$${LETSRENEW_HTTPS_PORT:-8443}"
 
 start:
 	$(COMPOSE) start

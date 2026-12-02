@@ -24,6 +24,22 @@ jobs:
     env:
       APP_PASSWORD: ci-test-password
       APP_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+      LETSRENEW_DATABASE_URL: host=127.0.0.1 dbname=letsrenew user=letsrenew
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: letsrenew
+          POSTGRES_DB: letsrenew
+          # A throwaway database only this job can reach, so no password is kept for it.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U letsrenew"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,6 +142,22 @@ jobs:
       APP_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
       DATA_DIR: /tmp/letsrenew-e2e-data
       E2E_PASSWORD: e2e-test-password
+      LETSRENEW_DATABASE_URL: host=127.0.0.1 dbname=letsrenew user=letsrenew
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: letsrenew
+          POSTGRES_DB: letsrenew
+          # A throwaway database only this job can reach, so no password is kept for it.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U letsrenew"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -190,6 +222,7 @@ jobs:
       security-events: write
     env:
       APP_PASSWORD: ci-container-password
+      LETSRENEW_IMAGE: letsrenew:ci
       # Optional: a Chainguard pull token, which raises the pull limits on cgr.dev.
       CHAINGUARD_PULL_USERNAME: ${{ secrets.CHAINGUARD_PULL_USERNAME }}
     steps:
@@ -200,7 +233,7 @@ jobs:
       - name: Hadolint and ShellCheck
         run: |
           docker run --rm -i hadolint/hadolint:latest-debian < Dockerfile
-          docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:stable .github/scripts/*.sh
+          docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:stable docker/*.sh .github/scripts/*.sh
 
       - name: Trivy scan of dependencies, secrets and the Dockerfile
         id: trivy-source
@@ -317,28 +350,36 @@ jobs:
           exit "$status"
 
       - name: Start the container
+        env:
+          LETSRENEW_IMAGE: letsrenew:ci
+          LETSRENEW_CERTIFICATE_CHECK_SECONDS: "2"
         run: |
           mkdir -p data/certificates data/deploy
-          docker run --detach --name letsrenew --publish 127.0.0.1:8000:8000 \
-            --env APP_PASSWORD --env APP_ENCRYPTION_KEY="$(python3 -c 'import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')" \
-            --user "$(id -u):$(id -g)" --volume "$PWD/data:/data" letsrenew:ci
-          for _ in $(seq 1 60); do
-            if [[ "$(docker inspect --format '{{.State.Health.Status}}' letsrenew)" == "healthy" ]]; then exit 0; fi
-            sleep 2
-          done
-          docker logs letsrenew
-          exit 1
+          printf 'APP_PASSWORD=%s\nAPP_ENCRYPTION_KEY=%s\n' "$APP_PASSWORD" \
+            "$(python3 -c 'import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')" > .env
+          APP_UID="$(id -u)" APP_GID="$(id -g)" docker compose up --detach --no-build --wait --wait-timeout 180
 
       - name: Smoke test
         run: ./.github/scripts/smoke-test.sh
 
+      # A certificate in /data/tls/active (where the app deploys the one it issues for itself) is
+      # served after a reload with no restart, and one that is wrong is refused.
+      - name: Serve and renew the app's own certificate
+        run: ./.github/scripts/own-certificate-test.sh
+
+      - name: Restart on the existing data
+        run: |
+          docker compose down
+          APP_UID="$(id -u)" APP_GID="$(id -g)" docker compose up --detach --no-build --wait --wait-timeout 180
+          ./.github/scripts/smoke-test.sh
+
       - name: Container logs
         if: ${{ failure() }}
-        run: docker logs letsrenew
+        run: docker compose logs --no-color
 
       - name: Stop the container
         if: ${{ always() }}
-        run: docker rm --force letsrenew
+        run: docker compose down --volumes
 
   # SonarQube Cloud: bugs, code smells, security hotspots, duplication and coverage, held to
   # its quality gate. It needs the SONAR_TOKEN secret; without it, as on pull requests from
