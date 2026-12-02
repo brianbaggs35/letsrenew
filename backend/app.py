@@ -893,6 +893,8 @@ class ProviderInput(BaseModel):
 
 
 REMOTE_PATH_PATTERN = r"^/[^\x00]*$"
+# Loads a certificate that Let's Renew renews itself; the id is the only parameter.
+MANAGED_CERTIFICATE_SQL = "SELECT * FROM certificates WHERE id = %s AND managed"
 
 
 class ImportInput(BaseModel):
@@ -1227,9 +1229,7 @@ async def issue(data: IssueInput):
 )
 async def renew(certificate_id: int):
     with db() as connection:
-        row = connection.execute(
-            "SELECT * FROM certificates WHERE id = %s AND managed", (certificate_id,)
-        ).fetchone()
+        row = connection.execute(MANAGED_CERTIFICATE_SQL, (certificate_id,)).fetchone()
     if row is None:
         raise HTTPException(404, "Managed certificate not found")
     result = await asyncio.to_thread(run_renewal, row, True)
@@ -1262,9 +1262,7 @@ class DestinationInput(BaseModel):
 async def change_destination(certificate_id: int, data: DestinationInput):
     """Saves where a managed certificate is copied, and copies its current files there now."""
     with db() as connection:
-        row = connection.execute(
-            "SELECT * FROM certificates WHERE id = %s AND managed", (certificate_id,)
-        ).fetchone()
+        row = connection.execute(MANAGED_CERTIFICATE_SQL, (certificate_id,)).fetchone()
     if row is None:
         raise HTTPException(404, "Managed certificate not found")
     if row["deploy_path"] == str(APP_TLS_DIR):
@@ -1331,9 +1329,7 @@ async def renew_many(data: RenewManyInput):
     results = []
     for certificate_id in data.certificate_ids:
         with db() as connection:
-            row = connection.execute(
-                "SELECT * FROM certificates WHERE id = %s AND managed", (certificate_id,)
-            ).fetchone()
+            row = connection.execute(MANAGED_CERTIFICATE_SQL, (certificate_id,)).fetchone()
         if row is None:
             results.append(
                 {"id": certificate_id, "status": "failed", "detail": "Not a managed certificate"}
