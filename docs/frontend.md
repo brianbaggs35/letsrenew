@@ -1,0 +1,75 @@
+# Frontend guide
+
+The web app is Vue 3 and Vite, styled with Tailwind CSS 4 and built from
+[shadcn/vue](https://www.shadcn-vue.com) components. Everything lives in `frontend/`.
+
+## How it is put together
+
+| Path | What it is |
+| --- | --- |
+| `frontend/src/main.ts` | Mounts the app and loads the styles. |
+| `frontend/src/App.vue` | The page: header, sign-in, summary, and the current view. Owns the session and workspace. |
+| `frontend/src/style.css` | Tailwind, the colour tokens for the light and dark themes, and base styles. Change colours here. |
+| `frontend/src/views/` | One file per page (`CertificatesView.vue`, `ProvidersView.vue`). A view only arranges components. |
+| `frontend/src/components/layout/` | Page chrome: header, sign-in panel, summary cards, theme toggle. |
+| `frontend/src/components/certificates/` | Certificate list, row, and the issue and import forms. |
+| `frontend/src/components/providers/` | DNS provider list and form. |
+| `frontend/src/components/ui/` | The shadcn/vue primitives, listed below. |
+| `frontend/src/composables/` | `useSession` (sign-in and the API client), `useWorkspace` (certificates, providers and their actions), `useTheme` (light and dark). |
+| `frontend/src/lib/` | `utils.ts` (`cn`, the class-name helper every component uses), `types.ts` (API shapes), `certificate-status.ts` (expiry labels and colours). |
+| `frontend/components.json` | shadcn/vue settings, so its CLI knows where to put components. |
+
+## The shadcn/vue primitives (`frontend/src/components/ui/`)
+
+These are the building blocks. Use them instead of raw HTML controls so the app looks and behaves
+the same everywhere. Add more with the CLI, from `frontend/`:
+
+```sh
+npx shadcn-vue@latest add <component>
+```
+
+The CLI copies source into `src/components/ui/`, so the files are ours to read and change. Two
+things to know after running it: change any import of `"cn"` to `"@/lib/utils"`, and run
+`npx prettier --write src`. That folder is excluded from SonarQube because it is generated.
+
+| Component | Folder | Used for |
+| --- | --- | --- |
+| Alert | `ui/alert/` | Inline messages, such as a failed sign-in or the plugin security notice. |
+| Alert dialog | `ui/alert-dialog/` | Confirmations that block until answered (not yet used). |
+| Badge | `ui/badge/` | Small status labels. Variants `success`, `warning` and `danger` were added for certificate status. |
+| Button | `ui/button/` | Every action. Variants: default, secondary, outline, ghost, destructive, link. Sizes include `icon` and `icon-sm`. |
+| Card | `ui/card/` | The panels every page is made of. `CardTitle` takes `as` to pick h2 or h3. |
+| Checkbox | `ui/checkbox/` | On/off choices in forms. |
+| Dialog | `ui/dialog/` | Modal forms and details (not yet used). |
+| Dropdown menu | `ui/dropdown-menu/` | Row action menus (not yet used). |
+| Field | `ui/field/` | A label, control and help text laid out together. Use for every form input. |
+| Input | `ui/input/` | Single-line text. |
+| Label | `ui/label/` | Form labels (`FieldLabel` wraps it). |
+| Native select | `ui/native-select/` | Drop-down lists. It is the browser's own select, so it works well on phones and with a keyboard. |
+| Progress | `ui/progress/` | Progress bars (not yet used). |
+| Select | `ui/select/` | A custom drop-down for when a native one is not enough (not yet used). |
+| Separator | `ui/separator/` | A divider line. |
+| Sheet | `ui/sheet/` | Slide-in panels, such as a mobile menu (not yet used). |
+| Skeleton | `ui/skeleton/` | Loading placeholders. |
+| Sonner | `ui/sonner/` | The toast host, mounted once in `App.vue`. Call `toast.success` or `toast.error` from `vue-sonner`. |
+| Switch | `ui/switch/` | Settings toggles (not yet used). |
+| Table | `ui/table/` | Data tables (not yet used). |
+| Tabs | `ui/tabs/` | Tabbed sections (not yet used). |
+| Textarea | `ui/textarea/` | Multi-line text. |
+| Tooltip | `ui/tooltip/` | Short hints on hover and focus (not yet used). |
+
+## Rules for new UI
+
+- Colours come from the tokens in `style.css` (`bg-primary`, `text-muted-foreground`,
+  `text-destructive`, and so on), never fixed colours, so the dark theme keeps working.
+- Icons come from `@lucide/vue`. Give a decorative icon `aria-hidden="true"`, and an icon-only
+  button an `aria-label`.
+- Every input has a visible label tied to it by `for` and `id`.
+- Lay out with Tailwind's responsive prefixes and check 320px wide; the end-to-end tests fail on
+  sideways scrolling and on accessibility violations in both themes.
+- Report the outcome of an action with a toast; keep errors that belong to a form next to it.
+
+## Checks
+
+From `frontend/`: `npm run lint`, `npm run format:check`, `npm run typecheck`,
+`npm run test:coverage` (90% minimum) and `npm run test:e2e`.
