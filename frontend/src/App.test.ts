@@ -4,7 +4,13 @@ import App from "./App.vue";
 
 const providers = [
   { id: 1, name: "IONOS", plugin: "ionos", package: "certbot-dns-ionos", has_credentials: true },
-  { id: 2, name: "No credentials", plugin: "test", package: "certbot-dns-test", has_credentials: false },
+  {
+    id: 2,
+    name: "No credentials",
+    plugin: "test",
+    package: "certbot-dns-test",
+    has_credentials: false,
+  },
 ];
 const certificate = {
   id: 1,
@@ -154,7 +160,9 @@ describe("LetsRenew app", () => {
   it("configures a preset provider and reports invalid JSON", async () => {
     installFetch();
     const wrapper = await mountApp("test-token");
-    const providersTab = wrapper.findAll("button").find((button) => button.text() === "DNS providers");
+    const providersTab = wrapper
+      .findAll("button")
+      .find((button) => button.text() === "DNS providers");
     await providersTab?.trigger("click");
     await flushPromises();
     const selector = wrapper.find("select");
@@ -172,7 +180,10 @@ describe("LetsRenew app", () => {
   it("saves a provider, issues a certificate, and imports one", async () => {
     const { fetchMock } = installFetch({ "/api/providers": providers });
     const wrapper = await mountApp("test-token");
-    await wrapper.findAll("button").find((button) => button.text() === "DNS providers")?.trigger("click");
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "DNS providers")
+      ?.trigger("click");
     await flushPromises();
     await wrapper.findAll("textarea")[0].setValue('{"dns_ionos_secret":"secret"}');
     await wrapper.findAll("textarea")[1].setValue("{}");
@@ -185,7 +196,10 @@ describe("LetsRenew app", () => {
     expect(wrapper.text()).toContain("DNS provider saved.");
     expect(fetchMock.mock.calls.some((call) => String(call[0]) === "/api/providers")).toBe(true);
 
-    await wrapper.findAll("button").find((button) => button.text() === "Certificates")?.trigger("click");
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Certificates")
+      ?.trigger("click");
     await flushPromises();
     const inputs = wrapper.findAll("input");
     await inputs[0].setValue("example.com");
@@ -206,7 +220,9 @@ describe("LetsRenew app", () => {
     await importForm.trigger("submit");
     await flushPromises();
     expect(wrapper.text()).toContain("Certificate added for expiration monitoring.");
-    const importRequest = fetchMock.mock.calls.find((call) => String(call[0]) === "/api/certificates/import");
+    const importRequest = fetchMock.mock.calls.find(
+      (call) => String(call[0]) === "/api/certificates/import",
+    );
     expect(JSON.parse(String(importRequest?.[1]?.body))).toEqual({
       name: "Imported",
       cert_path: "/certs/fullchain.pem",
@@ -221,7 +237,9 @@ describe("LetsRenew app", () => {
       handlers[`${method} ${path}`] = () => Promise.reject(detail);
     };
 
-    const providerTab = wrapper.findAll("button").find((button) => button.text() === "DNS providers");
+    const providerTab = wrapper
+      .findAll("button")
+      .find((button) => button.text() === "DNS providers");
     await providerTab?.trigger("click");
     await flushPromises();
     failNext("POST", "/api/providers", "provider failed");
@@ -229,7 +247,9 @@ describe("LetsRenew app", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("provider failed");
 
-    const certificatesTab = wrapper.findAll("button").find((button) => button.text() === "Certificates");
+    const certificatesTab = wrapper
+      .findAll("button")
+      .find((button) => button.text() === "Certificates");
     await certificatesTab?.trigger("click");
     await flushPromises();
     failNext("POST", "/api/certificates/issue", "issue failed");
@@ -252,7 +272,10 @@ describe("LetsRenew app", () => {
     await flushPromises();
     expect(wrapper.text()).toContain("import error");
 
-    await wrapper.findAll("button").find((button) => button.text() === "DNS providers")?.trigger("click");
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "DNS providers")
+      ?.trigger("click");
     await flushPromises();
     handlers["/api/providers"] = providers;
     handlers["DELETE /api/providers/1"] = () => Promise.reject("delete failed");
@@ -280,7 +303,10 @@ describe("LetsRenew app", () => {
     const providerView = await mountApp("test-token");
     expect(providerView.text()).toContain("IONOS");
     expect(providerView.text()).toContain("No credentials");
-    await providerView.findAll("button").find((button) => button.text() === "Sign out")?.trigger("click");
+    await providerView
+      .findAll("button")
+      .find((button) => button.text() === "Sign out")
+      ?.trigger("click");
     expect(sessionStorage.getItem("letsrenew-token")).toBeNull();
     expect(providerView.text()).toContain("Welcome back");
   });

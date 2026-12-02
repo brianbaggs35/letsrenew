@@ -10,12 +10,20 @@ test("admin signs in and can add an encrypted DNS provider", async ({ page }) =>
 
   await page.getByRole("button", { name: "DNS providers" }).click();
   await page.getByLabel("Provider preset").selectOption("ionos");
-  await page.getByLabel("Credentials JSON").fill('{"dns_ionos_prefix":"test","dns_ionos_secret":"secret"}');
+  await page
+    .getByLabel("Credentials JSON")
+    .fill('{"dns_ionos_prefix":"test","dns_ionos_secret":"secret"}');
   await page.getByRole("button", { name: "Save encrypted credentials" }).click();
 
   await expect(page.locator(".provider-row").filter({ hasText: "IONOS" }).first()).toBeVisible();
   await expect(
-    page.locator(".provider-row").filter({ hasText: "IONOS" }).first().getByText("Credentials encrypted"),
+    page
+      .locator(".provider-row")
+      .filter({ hasText: "IONOS" })
+      .first()
+      .getByText("Credentials encrypted"),
   ).toBeVisible();
-  await expect(page.getByText("DNS provider saved. Credentials are encrypted in the database.")).toBeVisible();
+  await expect(
+    page.getByText("DNS provider saved. Credentials are encrypted in the database."),
+  ).toBeVisible();
 });

@@ -313,14 +313,17 @@ def test_initialize_validates_configuration_and_cleans_stale_credentials(tmp_pat
         application.initialize()
 
     credentials_dir = tmp_path / "credentials"
-    credentials_dir.mkdir()
-    stale_file = credentials_dir / "provider-99.ini"
-    stale_file.write_text("stale")
-    (credentials_dir / "keep.txt").write_text("keep")
     monkeypatch.setattr(application, "KEY", Fernet.generate_key().decode())
     monkeypatch.setattr(application, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(application, "DB_PATH", tmp_path / "data" / "test.sqlite3")
     monkeypatch.setattr(application, "CREDENTIALS_DIR", credentials_dir)
+    application.initialize()
+    assert not credentials_dir.exists()
+
+    credentials_dir.mkdir()
+    stale_file = credentials_dir / "provider-99.ini"
+    stale_file.write_text("stale")
+    (credentials_dir / "keep.txt").write_text("keep")
     application.initialize()
     assert not stale_file.exists()
     assert (credentials_dir / "keep.txt").exists()

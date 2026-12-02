@@ -1,133 +1,429 @@
+# Checks every pull request and every push to master. Each job can be reproduced locally with
+# the commands in its steps (see "Development and automation" in the README).
 name: CI
 
 on:
+  pull_request:
   push:
     branches: [main, master]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
-  security-events: write
-  actions: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Actions are pinned to full commit SHAs so a moved or hijacked tag can't change what runs.
 jobs:
   backend:
-    runs-on: ubuntu-latest
+    name: Backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      APP_PASSWORD: ci-test-password
+      APP_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          # Same Python as the container image.
           python-version: "3.14.8"
           cache: pip
           cache-dependency-path: backend/requirements*.txt
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Install backend dependencies
+
+      - name: Install dependencies
         run: pip install -r backend/requirements-dev.txt
-      - name: Run backend tests with coverage
-        env:
-          APP_PASSWORD: ci-test-password
-          APP_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
-        run: pytest --cov=app --cov-branch --cov-report=term-missing --cov-report=xml -q backend/tests
-      - name: Lint Python
-        run: ruff check backend
-      - name: Type-check Python
-        env:
-          PYRIGHT_PYTHON_GLOBAL_NODE: "1"
+
+      - name: Ruff lint
+        run: ruff check --output-format=github backend
+
+      - name: Ruff format
+        run: ruff format --check backend
+
+      - name: Pyright
         run: pyright backend
-      - name: Scan Python security
-        run: bandit -r backend -ll
+
+      - name: Bandit
+        run: bandit -r backend -ll -q
+
+      - name: Dependency audit
+        run: pip-audit -r backend/requirements.txt
+
+      - name: Tests with coverage
+        run: pytest
+
+      - name: Upload coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-coverage
+          path: backend/coverage.xml
+          if-no-files-found: ignore
+          retention-days: 14
 
   frontend:
-    runs-on: ubuntu-latest
+    name: Frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # Same Node as the image's frontend build stage.
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # Without running any package's install scripts; none of these need one.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: ESLint
+        run: npm run lint -- --max-warnings=0
+
+      - name: Prettier
+        run: npm run format:check
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Tests with coverage
+        run: npm run test:coverage
+
+      - name: Build
+        run: npm run build
+
+      - name: Dependency audit (fail on high)
+        run: npm audit --audit-level=high
+
+      - name: Upload coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-coverage
+          path: frontend/coverage/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Playwright against the API (serving nothing but /api) and the Vite dev server, on the runner.
+  e2e:
+    name: End-to-end
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      APP_PASSWORD: e2e-test-password
+      APP_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+      DATA_DIR: /tmp/letsrenew-e2e-data
+      E2E_PASSWORD: e2e-test-password
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14.8"
           cache: pip
           cache-dependency-path: backend/requirements*.txt
-      - uses: actions/setup-node@v7
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Set npm version
-        run: npm install --global npm@12.2.1
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: npm ci
-      - name: Install backend for E2E API
+
+      - name: Install the API's dependencies
         run: pip install -r backend/requirements.txt
-      - name: Lint frontend
+
+      - name: Install the web app's dependencies
         working-directory: frontend
-        run: npm run lint
-      - name: Type-check frontend
-        working-directory: frontend
-        run: npm run typecheck
-      - name: Run unit tests with coverage
-        working-directory: frontend
-        run: npm run test:coverage
-      - name: Build frontend
-        working-directory: frontend
-        run: npm run build
-      - name: Install Playwright browser
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Install Chromium for Playwright
         working-directory: frontend
         run: npx playwright install --with-deps chromium
-      - name: Start backend for browser tests
-        env:
-          APP_PASSWORD: e2e-test-password
-          APP_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
-          DATA_DIR: /tmp/letsrenew-e2e-data
+
+      - name: Start the API
         run: |
           mkdir -p "$DATA_DIR"
           PYTHONPATH=backend uvicorn app:app --host 127.0.0.1 --port 8000 > /tmp/letsrenew-api.log 2>&1 &
-          echo $! > /tmp/letsrenew-api.pid
-          for attempt in $(seq 1 30); do
-            if curl --fail -H "Authorization: Bearer $APP_PASSWORD" http://127.0.0.1:8000/api/health; then exit 0; fi
+          for _ in $(seq 1 30); do
+            if curl --fail --silent -H "Authorization: Bearer $APP_PASSWORD" http://127.0.0.1:8000/api/health; then exit 0; fi
             sleep 1
           done
           cat /tmp/letsrenew-api.log
           exit 1
-      - name: Run Playwright E2E specs
+
+      - name: Playwright tests
         working-directory: frontend
-        env:
-          E2E_PASSWORD: e2e-test-password
         run: npm run test:e2e
-      - name: Build container
-        run: docker build -t letsrenew:ci .
 
-  codeql:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: github/codeql-action/init@v4
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          languages: python, javascript-typescript
-      - uses: github/codeql-action/analyze@v4
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
-        with:
-          category: /language:python-javascript-typescript
+          name: e2e-report
+          path: frontend/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 14
 
-  trivy:
-    runs-on: ubuntu-latest
+  # Builds the production image and checks it the way someone running it would: a linter for its
+  # Dockerfile, Trivy over the source and the finished image, then the container itself.
+  # It never pushes anything; the release workflow publishes images.
+  container:
+    name: Container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    env:
+      APP_PASSWORD: ci-container-password
+      # Optional: a Chainguard pull token, which raises the pull limits on cgr.dev.
+      CHAINGUARD_PULL_USERNAME: ${{ secrets.CHAINGUARD_PULL_USERNAME }}
     steps:
-      - uses: actions/checkout@v7
-      - name: Scan repository with Trivy
-        uses: aquasecurity/trivy-action@v0.36.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+
+      - name: Hadolint and ShellCheck
+        run: |
+          docker run --rm -i hadolint/hadolint:latest-debian < Dockerfile
+          docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:stable .github/scripts/*.sh
+
+      - name: Trivy scan of dependencies, secrets and the Dockerfile
+        id: trivy-source
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.1
           scan-type: fs
           scan-ref: .
+          scanners: vuln,secret,misconfig
+          trivyignores: .trivyignore.yaml
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          limit-severities-for-sarif: true
           format: sarif
-          output: trivy-results.sarif
-          scanners: vuln,misconfig,secret
-          severity: CRITICAL,HIGH
+          output: trivy-source.sarif
           exit-code: "1"
-      - name: Upload Trivy results
-        if: always() && hashFiles('trivy-results.sarif') != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false)
-        uses: github/codeql-action/upload-sarif@v4
+        continue-on-error: true
+
+      - name: Show the source scan findings
+        if: ${{ steps.trivy-source.outcome == 'failure' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          sarif_file: trivy-results.sarif
+          version: v0.76.1
+          skip-setup-trivy: true
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          trivyignores: .trivyignore.yaml
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: "0"
+
+      # GitHub makes fork pull requests' tokens read-only, so scan them without uploading.
+      - name: Upload source scan to GitHub code scanning
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-source.sarif
+          category: trivy-source
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to Chainguard
+        if: ${{ env.CHAINGUARD_PULL_USERNAME != '' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: cgr.dev
+          username: ${{ secrets.CHAINGUARD_PULL_USERNAME }}
+          password: ${{ secrets.CHAINGUARD_PULL_PASSWORD }}
+
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: letsrenew:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy scan of the image
+        id: trivy-image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.1
+          skip-setup-trivy: true
+          scan-type: image
+          image-ref: letsrenew:ci
+          trivyignores: .trivyignore.yaml
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          limit-severities-for-sarif: true
+          format: sarif
+          output: trivy-image.sarif
+          exit-code: "1"
+        continue-on-error: true
+
+      # The SARIF report goes to code scanning; this prints the same findings in the log.
+      - name: Show the image scan findings
+        if: ${{ steps.trivy-image.outcome == 'failure' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.1
+          skip-setup-trivy: true
+          scan-type: image
+          image-ref: letsrenew:ci
+          trivyignores: .trivyignore.yaml
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: "0"
+
+      - name: Upload image scan to GitHub code scanning
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+
+      - name: Enforce the Trivy scan threshold
+        if: ${{ !cancelled() }}
+        env:
+          SOURCE_SCAN_OUTCOME: ${{ steps.trivy-source.outcome }}
+          IMAGE_SCAN_OUTCOME: ${{ steps.trivy-image.outcome }}
+        run: |
+          status=0
+          ./.github/scripts/trivy-report.sh source "$SOURCE_SCAN_OUTCOME" trivy-source.sarif || status=1
+          ./.github/scripts/trivy-report.sh image "$IMAGE_SCAN_OUTCOME" trivy-image.sarif || status=1
+          exit "$status"
+
+      - name: Start the container
+        run: |
+          mkdir -p data/certificates data/deploy
+          docker run --detach --name letsrenew --publish 127.0.0.1:8000:8000 \
+            --env APP_PASSWORD --env APP_ENCRYPTION_KEY="$(python3 -c 'import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')" \
+            --user "$(id -u):$(id -g)" --volume "$PWD/data:/data" letsrenew:ci
+          for _ in $(seq 1 60); do
+            if [[ "$(docker inspect --format '{{.State.Health.Status}}' letsrenew)" == "healthy" ]]; then exit 0; fi
+            sleep 2
+          done
+          docker logs letsrenew
+          exit 1
+
+      - name: Smoke test
+        run: ./.github/scripts/smoke-test.sh
+
+      - name: Container logs
+        if: ${{ failure() }}
+        run: docker logs letsrenew
+
+      - name: Stop the container
+        if: ${{ always() }}
+        run: docker rm --force letsrenew
+
+  # SonarQube Cloud: bugs, code smells, security hotspots, duplication and coverage, held to
+  # its quality gate. It needs the SONAR_TOKEN secret; without it, as on pull requests from
+  # forks, the job is skipped.
+  sonarqube:
+    name: SonarQube
+    needs: [backend, frontend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - name: Check for the SonarQube token
+        if: ${{ env.SONAR_TOKEN == '' }}
+        run: echo "::notice::SONAR_TOKEN isn't set, so the SonarQube analysis was skipped."
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ env.SONAR_TOKEN != '' }}
+        with:
+          # The full history, so SonarQube can tell new code from old.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the backend's coverage
+        if: ${{ env.SONAR_TOKEN != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: backend-coverage
+          path: backend
+
+      - name: Download the frontend's coverage
+        if: ${{ env.SONAR_TOKEN != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: frontend-coverage
+          path: frontend/coverage
+
+      # Settings are in sonar-project.properties.
+      - name: SonarQube analysis and quality gate
+        id: scan
+        if: ${{ env.SONAR_TOKEN != '' }}
+        uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
+        with:
+          args: -Dsonar.qualitygate.wait=true
+
+      # Whenever the analysis ran: why the quality gate failed, if it did, and the new code's open
+      # issues and security hotspots, so they can be fixed without opening SonarQube Cloud. The
+      # quality gate lets code smells through, so a pull request with any open issue fails here.
+      - name: What SonarQube found
+        if: ${{ !cancelled() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure') }}
+        env:
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          project="$(sed -n 's/^sonar\.projectKey=//p' sonar-project.properties)"
+          # All of a pull request is new code; on a branch, only what changed lately is.
+          if [[ -n "$PULL_REQUEST" ]]; then
+            scope="pullRequest=$PULL_REQUEST"
+            new_code=""
+          else
+            scope="branch=$BRANCH"
+            new_code="&sinceLeakPeriod=true"
+          fi
+          sonar() {
+            curl -sS -H "Authorization: Bearer $SONAR_TOKEN" "https://sonarcloud.io/api/$1&$scope"
+          }
+          # Prints the heading and the lines piped in, or nothing when there are none.
+          section() {
+            local lines
+            lines="$(cat)"
+            if [[ -n "$lines" ]]; then
+              printf '%s\n%s\n\n' "$1" "$lines"
+            fi
+          }
+          sonar "qualitygates/project_status?projectKey=$project" | jq -r '
+            (.errors[]? | "  \(.msg)"),
+            (.projectStatus.conditions[]? | select(.status == "ERROR") |
+              "  \(.metricKey) is \(.actualValue), needs \(if .comparator == "GT" then "at most" else "at least" end) \(.errorThreshold)")' |
+            section "Quality gate conditions not met:"
+          issues="$(sonar "issues/search?componentKeys=$project&issueStatuses=OPEN,CONFIRMED$new_code&ps=500")"
+          jq -r '
+            (.errors[]? | "  \(.msg)"),
+            (.issues[]? | "  \(.component | sub("^[^:]*:"; "")):\(.line // "-")  \(.rule)  \(.message)")' <<<"$issues" |
+            section "Open issues in new code:"
+          sonar "hotspots/search?projectKey=$project&status=TO_REVIEW$new_code&ps=500" | jq -r '
+            (.errors[]? | "  \(.msg)"),
+            (.hotspots[]? | "  \(.component | sub("^[^:]*:"; "")):\(.line // "-")  \(.ruleKey)  \(.message)")' |
+            section "Security hotspots to review:"
+          open_issues="$(jq '.paging.total // .total // 0' <<<"$issues")"
+          if [[ -n "$PULL_REQUEST" && "$open_issues" -gt 0 ]]; then
+            echo "::error::SonarQube found $open_issues open issues in this pull request. Fix them before merging."
+            exit 1
+          fi
