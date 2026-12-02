@@ -97,18 +97,18 @@ function onSubmit() {
   else next();
 }
 
+const copyTarget = computed(() => {
+  if (remote.value) {
+    return props.remoteConnections.find(
+      (connection) => connection.id === Number(form.value.remote_connection_id),
+    )?.name;
+  }
+  return form.value.serve_app ? "Used for Let's Renew's own HTTPS" : form.value.deploy_path;
+});
+
 const summary = computed(() => [
   { label: "Certificate type", value: remote.value ? "Remote" : "Local" },
-  {
-    label: remote.value ? "Remote connection" : "Copy to directory",
-    value: remote.value
-      ? props.remoteConnections.find(
-          (connection) => connection.id === Number(form.value.remote_connection_id),
-        )?.name
-      : form.value.serve_app
-        ? "Used for Let's Renew's own HTTPS"
-        : form.value.deploy_path,
-  },
+  { label: remote.value ? "Remote connection" : "Copy to directory", value: copyTarget.value },
   {
     label: remote.value ? "Directory on the remote machine" : "Certificate name",
     value: remote.value ? form.value.remote_deploy_path : form.value.name,
