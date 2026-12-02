@@ -49,6 +49,7 @@ async function submit() {
             <Input
               id="admin-password"
               v-model="password"
+              aria-label="Admin password"
               type="password"
               autocomplete="current-password"
               required
