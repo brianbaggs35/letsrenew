@@ -7,3 +7,12 @@ vulnerabilities:
       70.3.0) that pip vendors, which the latest pip still ships. The flaw is a path traversal in
       setuptools' package_index module, which pip does not vendor or call. Remove this entry
       when pip vendors setuptools 78.1.1 or later.
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - Dockerfile
+    statement: >-
+      The container starts as root only so supervisord can start each program as its own
+      unprivileged user (Postgres as postgres, the API as the account of whoever runs the
+      container, nginx workers as nginx). compose.yaml drops every capability except the few
+      needed to switch users and forbids privilege escalation.
