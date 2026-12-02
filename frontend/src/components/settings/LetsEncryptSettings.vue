@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { ref, useId, watch } from "vue";
 import FormField from "@/components/shared/FormField.vue";
 import SectionCard from "@/components/shared/SectionCard.vue";
 import { Button } from "@/components/ui/button";
@@ -7,7 +7,6 @@ import { FieldDescription } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { injectWorkspace } from "@/composables/workspace-context";
-import { useId } from "vue";
 
 const workspace = injectWorkspace();
 const form = ref({ ...workspace.settings.value });

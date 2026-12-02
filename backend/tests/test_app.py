@@ -823,7 +823,8 @@ def test_settings_have_defaults_and_are_saved(client):
     ],
 )
 def test_settings_reject_invalid_values(client, payload):
-    assert client.put("/api/settings", headers=auth(), json=payload).status_code == 422
+    response = client.put("/api/settings", headers=auth(), json=payload)
+    assert response.status_code == 422
 
 
 def test_issue_uses_the_saved_account_email_and_staging(client, monkeypatch):
@@ -838,7 +839,8 @@ def test_issue_uses_the_saved_account_email_and_staging(client, monkeypatch):
     assert not issued
 
     client.put("/api/settings", headers=auth(), json={"acme_email": "saved@example.test"})
-    assert client.post("/api/certificates/issue", headers=auth(), json=body).status_code == 202
+    response = client.post("/api/certificates/issue", headers=auth(), json=body)
+    assert response.status_code == 202
     assert issued[-1][2] == "saved@example.test"
     client.post(
         "/api/certificates/issue", headers=auth(), json={**body, "email": "own@example.test"}
@@ -998,14 +1000,16 @@ def test_remote_connection_update_keeps_secrets_unless_replaced(client):
     identifier = client.post("/api/remote-connections", headers=auth(), json=REMOTE).json()["id"]
     url = f"/api/remote-connections/{identifier}"
     kept = {key: value for key, value in REMOTE.items() if key not in ("private_key", "passphrase")}
-    assert client.put(url, headers=auth(), json={**kept, "port": 22}).status_code == 200
+    response = client.put(url, headers=auth(), json={**kept, "port": 22})
+    assert response.status_code == 200
     summary = client.get("/api/remote-connections", headers=auth()).json()[0]
     assert summary["port"] == 22
     assert summary["has_private_key"] is True
     assert summary["has_passphrase"] is True
 
     switched = {**kept, "auth_method": "password", "password": "pw"}
-    assert client.put(url, headers=auth(), json=switched).status_code == 200
+    response = client.put(url, headers=auth(), json=switched)
+    assert response.status_code == 200
     summary = client.get("/api/remote-connections", headers=auth()).json()[0]
     assert (summary["has_password"], summary["has_private_key"]) == (True, False)
     assert summary["has_passphrase"] is False
@@ -1013,7 +1017,8 @@ def test_remote_connection_update_keeps_secrets_unless_replaced(client):
 
 def test_remote_connection_can_use_a_key_file(client):
     body = {**REMOTE, "private_key": "", "passphrase": "", "key_path": "/keys/id_ed25519"}
-    assert client.post("/api/remote-connections", headers=auth(), json=body).status_code == 200
+    response = client.post("/api/remote-connections", headers=auth(), json=body)
+    assert response.status_code == 200
     summary = client.get("/api/remote-connections", headers=auth()).json()[0]
     assert summary["key_path"] == "/keys/id_ed25519"
     assert summary["has_private_key"] is False
@@ -1022,9 +1027,11 @@ def test_remote_connection_can_use_a_key_file(client):
 def test_remote_connection_validation_and_conflicts(client):
     url = "/api/remote-connections"
     no_key = {**REMOTE, "private_key": "", "passphrase": ""}
-    assert client.post(url, headers=auth(), json=no_key).status_code == 422
+    response = client.post(url, headers=auth(), json=no_key)
+    assert response.status_code == 422
     no_password = {**REMOTE, "auth_method": "password", "private_key": ""}
-    assert client.post(url, headers=auth(), json=no_password).status_code == 422
+    response = client.post(url, headers=auth(), json=no_password)
+    assert response.status_code == 422
     for bad in (
         {"host": "bad host"},
         {"host": "-leading.example"},
@@ -1034,20 +1041,26 @@ def test_remote_connection_validation_and_conflicts(client):
         {"auth_method": "token"},
         {"key_path": "relative/key"},
     ):
-        assert client.post(url, headers=auth(), json={**REMOTE, **bad}).status_code == 422
+        response = client.post(url, headers=auth(), json={**REMOTE, **bad})
+        assert response.status_code == 422
 
     first = client.post(url, headers=auth(), json=REMOTE).json()["id"]
-    assert client.post(url, headers=auth(), json=REMOTE).status_code == 409
+    response = client.post(url, headers=auth(), json=REMOTE)
+    assert response.status_code == 409
     other = client.post(url, headers=auth(), json={**REMOTE, "name": "web-2"}).json()["id"]
     renamed = client.put(f"{url}/{other}", headers=auth(), json=REMOTE)
     assert renamed.status_code == 409
-    assert client.put(f"{url}/{first}", headers=auth(), json=no_key).status_code == 200
-    assert client.put(f"{url}/999", headers=auth(), json=REMOTE).status_code == 404
+    response = client.put(f"{url}/{first}", headers=auth(), json=no_key)
+    assert response.status_code == 200
+    response = client.put(f"{url}/999", headers=auth(), json=REMOTE)
+    assert response.status_code == 404
 
 
 def test_remote_connection_delete(client):
     identifier = client.post("/api/remote-connections", headers=auth(), json=REMOTE).json()["id"]
-    assert client.delete(f"/api/remote-connections/{identifier}", headers=auth()).status_code == 200
-    assert client.delete(f"/api/remote-connections/{identifier}", headers=auth()).status_code == 404
+    response = client.delete(f"/api/remote-connections/{identifier}", headers=auth())
+    assert response.status_code == 200
+    response = client.delete(f"/api/remote-connections/{identifier}", headers=auth())
+    assert response.status_code == 404
     assert client.get("/api/remote-connections", headers=auth()).json() == []
     assert client.get("/api/remote-connections").status_code == 401

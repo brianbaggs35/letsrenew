@@ -44,6 +44,10 @@ KEY = os.environ.get("APP_ENCRYPTION_KEY", "")
 RENEW_BEFORE_DAYS = int(os.environ.get("RENEW_BEFORE_DAYS", "30"))
 
 
+API_TOKEN = "API token"
+API_KEY = "API key"
+
+
 def _field(key: str, label: str, secret: bool = True, optional: bool = False) -> dict[str, Any]:
     return {"key": key, "label": label, "secret": secret, "optional": optional}
 
@@ -84,13 +88,13 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
         "name": "Cloudflare",
         "plugin": "cloudflare",
         "package": "certbot-dns-cloudflare",
-        "fields": [_field("dns_cloudflare_api_token", "API token")],
+        "fields": [_field("dns_cloudflare_api_token", API_TOKEN)],
     },
     {
         "name": "DigitalOcean",
         "plugin": "digitalocean",
         "package": "certbot-dns-digitalocean",
-        "fields": [_field("dns_digitalocean_token", "API token")],
+        "fields": [_field("dns_digitalocean_token", API_TOKEN)],
     },
     {
         "name": "Google Cloud DNS",
@@ -103,14 +107,14 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
         "name": "DNSimple",
         "plugin": "dnsimple",
         "package": "certbot-dns-dnsimple",
-        "fields": [_field("dns_dnsimple_token", "API token")],
+        "fields": [_field("dns_dnsimple_token", API_TOKEN)],
     },
     {
         "name": "DNS Made Easy",
         "plugin": "dnsmadeeasy",
         "package": "certbot-dns-dnsmadeeasy",
         "fields": [
-            _field("dns_dnsmadeeasy_api_key", "API key", secret=False),
+            _field("dns_dnsmadeeasy_api_key", API_KEY, secret=False),
             _field("dns_dnsmadeeasy_secret_key", "Secret key"),
         ],
     },
@@ -119,7 +123,7 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
         "plugin": "gehirn",
         "package": "certbot-dns-gehirn",
         "fields": [
-            _field("dns_gehirn_api_token", "API token", secret=False),
+            _field("dns_gehirn_api_token", API_TOKEN, secret=False),
             _field("dns_gehirn_api_secret", "API secret"),
         ],
     },
@@ -127,7 +131,7 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
         "name": "Linode",
         "plugin": "linode",
         "package": "certbot-dns-linode",
-        "fields": [_field("dns_linode_key", "API key")],
+        "fields": [_field("dns_linode_key", API_KEY)],
     },
     {
         "name": "LuaDNS",
@@ -135,14 +139,14 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
         "package": "certbot-dns-luadns",
         "fields": [
             _field("dns_luadns_email", "Account email", secret=False),
-            _field("dns_luadns_token", "API token"),
+            _field("dns_luadns_token", API_TOKEN),
         ],
     },
     {
         "name": "NS1",
         "plugin": "nsone",
         "package": "certbot-dns-nsone",
-        "fields": [_field("dns_nsone_api_key", "API key")],
+        "fields": [_field("dns_nsone_api_key", API_KEY)],
     },
     {
         "name": "OVH",
@@ -172,7 +176,7 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
         "plugin": "sakuracloud",
         "package": "certbot-dns-sakuracloud",
         "fields": [
-            _field("dns_sakuracloud_api_token", "API token", secret=False),
+            _field("dns_sakuracloud_api_token", API_TOKEN, secret=False),
             _field("dns_sakuracloud_api_secret", "API secret"),
         ],
     },
