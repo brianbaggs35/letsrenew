@@ -4,10 +4,10 @@ import { LoaderCircle } from "@lucide/vue";
 import DescriptionList from "@/components/shared/DescriptionList.vue";
 import FormField from "@/components/shared/FormField.vue";
 import SectionCard from "@/components/shared/SectionCard.vue";
+import DestinationFields from "@/components/certificates/DestinationFields.vue";
 import WizardProgress from "@/components/wizard/WizardProgress.vue";
+import { destinationProblem } from "@/lib/destination";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
@@ -46,10 +46,7 @@ const last = computed(() => current.value === steps.length - 1);
 
 // Each step's check, run before the wizard moves past it.
 const problemAt: Record<number, () => string> = {
-  0: () =>
-    remote.value && (!form.value.remote_connection_id || !form.value.remote_deploy_path.trim())
-      ? "Choose a remote connection and a directory on that machine."
-      : "",
+  0: () => destinationProblem(form.value),
   1: () => {
     if (!/^[a-zA-Z0-9.-]+$/.test(form.value.name.trim())) {
       return "Enter the certificate name, such as example.com.";
@@ -131,83 +128,12 @@ const summary = computed(() => [
     <form class="grid gap-6" novalidate @submit.prevent="onSubmit">
       <WizardProgress :steps="steps" :current="current" />
 
-      <div v-if="current === 0" class="grid gap-4">
-        <FormField
-          v-slot="{ id, label }"
-          label="Certificate type"
-          description="Where the certificate is used. Let's Renew always issues and renews it; a remote certificate is also copied to the other machine each time."
-        >
-          <NativeSelect :id="id" v-model="form.location" :aria-label="label" class="w-full">
-            <NativeSelectOption value="local">Local: this machine</NativeSelectOption>
-            <NativeSelectOption value="remote">Remote: another machine over SSH</NativeSelectOption>
-          </NativeSelect>
-        </FormField>
-        <template v-if="!remote">
-          <FormField
-            v-slot="{ id, label }"
-            label="Copy to directory"
-            optional
-            description="Copied here after every issue and renewal. Leave empty to skip."
-          >
-            <Input
-              :id="id"
-              v-model="form.deploy_path"
-              :aria-label="label"
-              :disabled="form.serve_app"
-              placeholder="/deploy/example.com"
-            />
-          </FormField>
-          <Field orientation="horizontal">
-            <Checkbox id="issue-serve-app" v-model="form.serve_app" />
-            <FieldLabel for="issue-serve-app" class="font-normal">
-              Use this certificate for Let's Renew's own HTTPS
-            </FieldLabel>
-          </Field>
-        </template>
-        <template v-else>
-          <FormField
-            v-slot="{ id, label }"
-            label="Remote connection"
-            :description="
-              remoteConnections.length
-                ? 'Test the connection under Settings first so its host key is trusted.'
-                : 'Add a remote connection under Settings first.'
-            "
-          >
-            <NativeSelect
-              :id="id"
-              v-model="form.remote_connection_id"
-              :aria-label="label"
-              class="w-full"
-              required
-            >
-              <NativeSelectOption :value="0" disabled>Select connection</NativeSelectOption>
-              <NativeSelectOption
-                v-for="connection in remoteConnections"
-                :key="connection.id"
-                :value="connection.id"
-                :disabled="!connection.host_key_fingerprint"
-              >
-                {{ connection.name
-                }}{{ connection.host_key_fingerprint ? "" : " (not tested yet)" }}
-              </NativeSelectOption>
-            </NativeSelect>
-          </FormField>
-          <FormField
-            v-slot="{ id, label }"
-            label="Directory on the remote machine"
-            description="Receives fullchain.pem and privkey.pem over SFTP; it is created if it does not exist."
-          >
-            <Input
-              :id="id"
-              v-model="form.remote_deploy_path"
-              :aria-label="label"
-              placeholder="/etc/ssl/example.com"
-              required
-            />
-          </FormField>
-        </template>
-      </div>
+      <DestinationFields
+        v-if="current === 0"
+        v-model="form"
+        :remote-connections="remoteConnections"
+        allow-serve-app
+      />
 
       <div v-else-if="current === 1" class="grid gap-4">
         <FormField v-slot="{ id, label }" label="Certificate name">

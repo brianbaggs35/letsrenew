@@ -79,6 +79,11 @@ export function useWorkspace(session: Session) {
       ),
     removeProvider: (id: number) =>
       perform(() => send(`/api/providers/${id}`, "DELETE"), "Provider removed."),
+    changeDestination: (id: number, body: unknown) =>
+      perform(
+        () => send(`/api/certificates/${id}/destination`, "PUT", body),
+        "Copy destination saved and the certificate copied there.",
+      ),
     setProviderEnabled: (id: number, enabled: boolean) =>
       perform(
         () => send(`/api/providers/${id}/enabled`, "PUT", { enabled }),
