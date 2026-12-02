@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { RefreshCw, Trash2 } from "@lucide/vue";
-import { Badge } from "@/components/ui/badge";
+import ItemRow from "@/components/shared/ItemRow.vue";
+import StatusBadge from "@/components/shared/StatusBadge.vue";
 import { Button } from "@/components/ui/button";
 import { certificateStatus, formattedDate } from "@/lib/certificate-status";
 import type { Certificate } from "@/lib/types";
@@ -13,29 +14,24 @@ const status = computed(() => certificateStatus(props.certificate));
 </script>
 
 <template>
-  <article
-    class="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border p-4"
+  <ItemRow
+    :title="certificate.name"
+    :subtitle="certificate.domains.join(', ') || certificate.cert_path"
     :data-status="status.key"
   >
-    <div class="min-w-0 flex-1 basis-56">
-      <p class="truncate font-medium">{{ certificate.name }}</p>
-      <p class="text-muted-foreground truncate text-sm">
-        {{ certificate.domains.join(", ") || certificate.cert_path }}
-      </p>
-    </div>
-    <div class="text-right max-sm:text-left">
-      <Badge :variant="status.variant">{{ status.label }}</Badge>
-      <p class="text-muted-foreground mt-1 text-xs">
-        Expires {{ formattedDate(certificate.expires_at) }}
-      </p>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <Badge v-if="certificate.serves_app" variant="default">Serving Let's Renew</Badge>
-      <Badge :variant="certificate.managed ? 'outline' : 'secondary'">
+    <template #meta>
+      <div class="mr-2 text-left">
+        <StatusBadge :tone="status.tone">{{ status.label }}</StatusBadge>
+        <p class="text-muted-foreground mt-1 text-xs">
+          Expires {{ formattedDate(certificate.expires_at) }}
+        </p>
+      </div>
+      <StatusBadge v-if="certificate.serves_app" tone="brand">Serving Let's Renew</StatusBadge>
+      <StatusBadge :tone="certificate.managed ? 'success' : 'neutral'">
         {{ certificate.managed ? "Auto-renew" : "Monitor only" }}
-      </Badge>
-    </div>
-    <div class="ml-auto flex items-center gap-1">
+      </StatusBadge>
+    </template>
+    <template #actions>
       <Button
         v-if="certificate.managed"
         type="button"
@@ -56,6 +52,6 @@ const status = computed(() => certificateStatus(props.certificate));
       >
         <Trash2 aria-hidden="true" />
       </Button>
-    </div>
-  </article>
+    </template>
+  </ItemRow>
 </template>

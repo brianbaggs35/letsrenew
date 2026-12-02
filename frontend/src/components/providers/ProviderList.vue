@@ -1,54 +1,68 @@
 <script setup lang="ts">
+import { computed, ref } from "vue";
 import { KeyRound, Trash2, TriangleAlert } from "@lucide/vue";
+import ConfirmDialog from "@/components/shared/ConfirmDialog.vue";
+import EmptyState from "@/components/shared/EmptyState.vue";
+import ItemRow from "@/components/shared/ItemRow.vue";
+import SectionCard from "@/components/shared/SectionCard.vue";
+import StatusBadge from "@/components/shared/StatusBadge.vue";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Provider } from "@/lib/types";
 
-defineProps<{ providers: Provider[] }>();
-defineEmits<{ remove: [id: number] }>();
+const props = defineProps<{ providers: Provider[] }>();
+const emit = defineEmits<{ remove: [id: number] }>();
+
+const removing = ref<number | null>(null);
+const removingName = computed(
+  () => props.providers.find((provider) => provider.id === removing.value)?.name ?? "",
+);
+// The dialog closes itself before `confirm` fires, so the id stays set after it closes.
+const confirmOpen = ref(false);
+
+function askToRemove(id: number) {
+  removing.value = id;
+  confirmOpen.value = true;
+}
+
+function confirmRemove() {
+  if (removing.value !== null) emit("remove", removing.value);
+}
 </script>
 
 <template>
-  <Card>
-    <CardHeader>
-      <CardTitle as="h2">DNS providers</CardTitle>
-      <CardDescription>Saved configurations used to prove you own a domain.</CardDescription>
-    </CardHeader>
-    <CardContent class="grid gap-3">
-      <div
-        v-if="!providers.length"
-        class="text-muted-foreground flex flex-col items-center gap-2 rounded-lg border border-dashed px-6 py-10 text-center text-sm"
-      >
-        <KeyRound class="size-8 opacity-60" aria-hidden="true" />
-        <p>No DNS providers configured.</p>
-      </div>
-      <article
+  <SectionCard
+    title="DNS providers"
+    description="Saved configurations used to prove you own a domain."
+  >
+    <div class="grid gap-3">
+      <EmptyState v-if="!providers.length" :icon="KeyRound">
+        No DNS providers configured.
+      </EmptyState>
+      <ItemRow
         v-for="provider in providers"
         :key="provider.id"
-        class="flex flex-wrap items-center gap-3 rounded-lg border p-4"
+        :title="provider.name"
+        :subtitle="`${provider.package} · dns-${provider.plugin}`"
       >
-        <div class="min-w-0 flex-1 basis-48">
-          <p class="truncate font-medium">{{ provider.name }}</p>
-          <p class="text-muted-foreground truncate text-sm">
-            {{ provider.package }} · dns-{{ provider.plugin }}
-          </p>
-        </div>
-        <Badge :variant="provider.has_credentials ? 'success' : 'secondary'">
-          {{ provider.has_credentials ? "Credentials encrypted" : "No credentials" }}
-        </Badge>
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          title="Delete provider"
-          aria-label="Delete provider"
-          @click="$emit('remove', provider.id)"
-        >
-          <Trash2 aria-hidden="true" />
-        </Button>
-      </article>
+        <template #meta>
+          <StatusBadge :tone="provider.has_credentials ? 'success' : 'neutral'">
+            {{ provider.has_credentials ? "Credentials encrypted" : "No credentials" }}
+          </StatusBadge>
+        </template>
+        <template #actions>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            title="Delete provider"
+            aria-label="Delete provider"
+            @click="askToRemove(provider.id)"
+          >
+            <Trash2 aria-hidden="true" />
+          </Button>
+        </template>
+      </ItemRow>
       <Alert>
         <TriangleAlert aria-hidden="true" />
         <AlertTitle>Plugin security</AlertTitle>
@@ -58,6 +72,14 @@ defineEmits<{ remove: [id: number] }>();
           encryption key safe.
         </AlertDescription>
       </Alert>
-    </CardContent>
-  </Card>
+    </div>
+    <ConfirmDialog
+      v-model:open="confirmOpen"
+      :title="`Delete ${removingName}?`"
+      description="The saved credentials are deleted. Certificates that use this provider can't be renewed until you add another."
+      confirm-label="Delete provider"
+      destructive
+      @confirm="confirmRemove"
+    />
+  </SectionCard>
 </template>

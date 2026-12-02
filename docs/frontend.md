@@ -11,6 +11,7 @@ The web app is Vue 3 and Vite, styled with Tailwind CSS 4 and built from
 | `frontend/src/App.vue` | The page: header, sign-in, summary, and the current view. Owns the session and workspace. |
 | `frontend/src/style.css` | Tailwind, the colour tokens for the light and dark themes, and base styles. Change colours here. |
 | `frontend/src/views/` | One file per page (`CertificatesView.vue`, `ProvidersView.vue`). A view only arranges components. |
+| `frontend/src/components/shared/` | The shared components below. Build pages from these before writing new markup. |
 | `frontend/src/components/layout/` | Page chrome: header, sign-in panel, summary cards, theme toggle. |
 | `frontend/src/components/certificates/` | Certificate list, row, and the issue and import forms. |
 | `frontend/src/components/providers/` | DNS provider list and form. |
@@ -18,6 +19,25 @@ The web app is Vue 3 and Vite, styled with Tailwind CSS 4 and built from
 | `frontend/src/composables/` | `useSession` (sign-in and the API client), `useWorkspace` (certificates, providers and their actions), `useTheme` (light and dark). |
 | `frontend/src/lib/` | `utils.ts` (`cn`, the class-name helper every component uses), `types.ts` (API shapes), `certificate-status.ts` (expiry labels and colours). |
 | `frontend/components.json` | shadcn/vue settings, so its CLI knows where to put components. |
+
+## Shared components (`frontend/src/components/shared/`)
+
+Reusable pieces built from the primitives. Each has its own tests in `shared.test.ts` and is used
+by more than one page; if you find yourself copying markup between pages, add one here.
+
+| Component | File | Used for |
+| --- | --- | --- |
+| PageHeader | `shared/PageHeader.vue` | The top of a page: small label, heading, description, and an `actions` slot for buttons. |
+| SectionCard | `shared/SectionCard.vue` | A titled panel (h2 with description) with an `actions` slot beside the title. Every page section is one. |
+| StatCard | `shared/StatCard.vue` | A headline number with an icon and label; shows a skeleton while loading. |
+| EmptyState | `shared/EmptyState.vue` | The message and icon for a list with nothing in it, with an optional `action` slot. |
+| ItemRow | `shared/ItemRow.vue` | One bordered row in a list: title, subtitle, a `meta` slot for badges and an `actions` slot for buttons. |
+| StatusBadge | `shared/StatusBadge.vue` | A coloured status label; `tone` is success, warning, danger, neutral or brand. |
+| FormField | `shared/FormField.vue` | A label, control, hint and error tied together. The control takes the slot's `id` and `label`. |
+| ConfirmDialog | `shared/ConfirmDialog.vue` | "Are you sure?" before something that can't be undone. `v-model:open`, emits `confirm`. |
+
+Certificate-specific pieces (`certificates/CertificateRow.vue`, `lib/certificate-status.ts`) build
+on these and live with their feature.
 
 ## The shadcn/vue primitives (`frontend/src/components/ui/`)
 
@@ -35,7 +55,7 @@ things to know after running it: change any import of `"cn"` to `"@/lib/utils"`,
 | Component | Folder | Used for |
 | --- | --- | --- |
 | Alert | `ui/alert/` | Inline messages, such as a failed sign-in or the plugin security notice. |
-| Alert dialog | `ui/alert-dialog/` | Confirmations that block until answered (not yet used). |
+| Alert dialog | `ui/alert-dialog/` | The dialog behind `ConfirmDialog`. |
 | Badge | `ui/badge/` | Small status labels. Variants `success`, `warning` and `danger` were added for certificate status. |
 | Button | `ui/button/` | Every action. Variants: default, secondary, outline, ghost, destructive, link. Sizes include `icon` and `icon-sm`. |
 | Card | `ui/card/` | The panels every page is made of. `CardTitle` takes `as` to pick h2 or h3. |

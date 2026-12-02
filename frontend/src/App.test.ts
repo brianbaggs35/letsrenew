@@ -88,6 +88,12 @@ async function login(wrapper: Wrapper) {
   await flushPromises();
 }
 
+/** The control that the label starting with this text belongs to. */
+function field(wrapper: Wrapper, label: string) {
+  const match = wrapper.findAll("label").find((candidate) => candidate.text().startsWith(label));
+  return wrapper.get(`[id="${match?.attributes("for")}"]`);
+}
+
 const buttonWithText = (wrapper: Wrapper, text: string) =>
   wrapper.findAll("button").find((button) => button.text() === text);
 
@@ -98,6 +104,14 @@ async function openProviders(wrapper: Wrapper) {
 
 async function openCertificates(wrapper: Wrapper) {
   await buttonWithText(wrapper, "Certificates")?.trigger("click");
+  await flushPromises();
+}
+
+async function chooseInDialog(text: string) {
+  const button = [...document.body.querySelectorAll("button")].find(
+    (candidate) => candidate.textContent?.trim() === text,
+  );
+  button?.click();
   await flushPromises();
 }
 
@@ -175,6 +189,12 @@ describe("LetsRenew app", () => {
 
     await wrapper.findAll('button[aria-label="Remove from tracking"]')[0].trigger("click");
     await flushPromises();
+    expect(document.body.textContent).toContain("Stop tracking example.com?");
+    await chooseInDialog("Cancel");
+    expect(toast.success).not.toHaveBeenCalledWith("Certificate removed from tracking.");
+    await wrapper.findAll('button[aria-label="Remove from tracking"]')[0].trigger("click");
+    await flushPromises();
+    await chooseInDialog("Stop tracking");
     expect(toast.success).toHaveBeenCalledWith("Certificate removed from tracking.");
   });
 
@@ -198,30 +218,39 @@ describe("LetsRenew app", () => {
     installFetch();
     const wrapper = await mountApp("test-token");
     await openProviders(wrapper);
-    const preset = wrapper.get("#provider-preset");
+    const preset = field(wrapper, "Provider preset");
     await preset.setValue("cloudflare");
-    expect((wrapper.get("#provider-name").element as HTMLInputElement).value).toBe("Cloudflare");
-    expect((wrapper.get("#provider-package").element as HTMLInputElement).value).toBe(
+    expect((field(wrapper, "Configuration name").element as HTMLInputElement).value).toBe(
+      "Cloudflare",
+    );
+    expect((field(wrapper, "Python package").element as HTMLInputElement).value).toBe(
       "certbot-dns-cloudflare",
     );
     await preset.setValue("");
-    expect((wrapper.get("#provider-name").element as HTMLInputElement).value).toBe("Cloudflare");
+    expect((field(wrapper, "Configuration name").element as HTMLInputElement).value).toBe(
+      "Cloudflare",
+    );
 
-    await wrapper.get("#provider-credentials").setValue("{invalid");
+    await field(wrapper, "Credentials JSON").setValue("{invalid");
     await wrapper.get("form").trigger("submit");
     await flushPromises();
-    expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).toContain("JSON");
+    expect(wrapper.text()).toContain("Enter valid JSON");
+    await field(wrapper, "Credentials JSON").setValue("{}");
+    await field(wrapper, "Plugin options JSON").setValue("nope");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.text()).toContain("Enter valid JSON");
   });
 
   it("saves a provider, issues a certificate, and imports one", async () => {
     const { fetchMock } = installFetch({ "/api/providers": providers });
     const wrapper = await mountApp("test-token");
     await openProviders(wrapper);
-    await wrapper.get("#provider-credentials").setValue('{"dns_ionos_secret":"secret"}');
-    await wrapper.get("#provider-options").setValue("{}");
-    await wrapper.get("#provider-name").setValue("Test IONOS");
-    await wrapper.get("#provider-plugin").setValue("custom-ionos");
-    await wrapper.get("#provider-package").setValue("certbot-dns-custom-ionos");
+    await field(wrapper, "Credentials JSON").setValue('{"dns_ionos_secret":"secret"}');
+    await field(wrapper, "Plugin options JSON").setValue("{}");
+    await field(wrapper, "Configuration name").setValue("Test IONOS");
+    await field(wrapper, "Plugin identifier").setValue("custom-ionos");
+    await field(wrapper, "Python package").setValue("certbot-dns-custom-ionos");
     await wrapper.get("form").trigger("submit");
     await flushPromises();
     expect(toast.success).toHaveBeenCalledWith(
@@ -235,11 +264,11 @@ describe("LetsRenew app", () => {
     });
 
     await openCertificates(wrapper);
-    await wrapper.get("#issue-name").setValue("example.com");
-    await wrapper.get("#issue-domains").setValue("example.com, www.example.com");
-    await wrapper.get("#issue-email").setValue("admin@example.com");
-    await wrapper.get("#issue-provider").setValue("1");
-    await wrapper.get("#issue-deploy").setValue("/deploy/example.com");
+    await field(wrapper, "Certificate name").setValue("example.com");
+    await field(wrapper, "Domains").setValue("example.com, www.example.com");
+    await field(wrapper, "Account email").setValue("admin@example.com");
+    await field(wrapper, "DNS provider").setValue("1");
+    await field(wrapper, "Deployment directory").setValue("/deploy/example.com");
     const issueForm = wrapper.findAll("form")[0];
     await issueForm.trigger("submit");
     await flushPromises();
@@ -254,14 +283,14 @@ describe("LetsRenew app", () => {
     });
 
     await wrapper.get("#issue-serve-app").trigger("click");
-    expect(wrapper.get("#issue-deploy").attributes("disabled")).toBeDefined();
+    expect(field(wrapper, "Deployment directory").attributes("disabled")).toBeDefined();
     await issueForm.trigger("submit");
     await flushPromises();
     expect(bodyOf(fetchMock, "/api/certificates/issue").serve_app).toBe(true);
 
-    await wrapper.get("#import-name").setValue("Imported");
-    await wrapper.get("#import-cert").setValue("/certs/fullchain.pem");
-    await wrapper.get("#import-key").setValue("/certs/privkey.pem");
+    await field(wrapper, "Label").setValue("Imported");
+    await field(wrapper, "Certificate file path").setValue("/certs/fullchain.pem");
+    await field(wrapper, "Private key file path").setValue("/certs/privkey.pem");
     await wrapper.findAll("form")[1].trigger("submit");
     await flushPromises();
     expect(toast.success).toHaveBeenCalledWith("Certificate added for expiration monitoring.");
@@ -271,7 +300,7 @@ describe("LetsRenew app", () => {
       key_path: "/certs/privkey.pem",
     });
 
-    await wrapper.get("#import-key").setValue("");
+    await field(wrapper, "Private key file path").setValue("");
     await wrapper.findAll("form")[1].trigger("submit");
     await flushPromises();
     expect(bodyOf(fetchMock, "/api/certificates/import").key_path).toBeNull();
@@ -316,14 +345,17 @@ describe("LetsRenew app", () => {
     handlers["DELETE /api/providers/1"] = () => Promise.reject("delete failed");
     await wrapper.findAll('button[aria-label="Delete provider"]')[0].trigger("click");
     await flushPromises();
+    await chooseInDialog("Delete provider");
     expect(lastError()).toBe("delete failed");
     handlers["DELETE /api/providers/1"] = response({ detail: "delete error" }, 502);
     await wrapper.findAll('button[aria-label="Delete provider"]')[0].trigger("click");
     await flushPromises();
+    await chooseInDialog("Delete provider");
     expect(lastError()).toBe("delete error");
     handlers["DELETE /api/providers/1"] = {};
     await wrapper.findAll('button[aria-label="Delete provider"]')[0].trigger("click");
     await flushPromises();
+    await chooseInDialog("Delete provider");
     expect(toast.success).toHaveBeenCalledWith("Provider removed.");
   });
 
