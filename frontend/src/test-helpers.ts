@@ -5,12 +5,20 @@ import App from "./App.vue";
 import { createAppRouter } from "./router";
 
 export const providers = [
-  { id: 1, name: "IONOS", plugin: "ionos", package: "certbot-dns-ionos", has_credentials: true },
+  {
+    id: 1,
+    name: "IONOS",
+    plugin: "ionos",
+    package: "certbot-dns-ionos",
+    enabled: true,
+    has_credentials: true,
+  },
   {
     id: 2,
     name: "No credentials",
     plugin: "test",
     package: "certbot-dns-test",
+    enabled: true,
     has_credentials: false,
   },
 ];

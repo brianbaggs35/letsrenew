@@ -183,6 +183,23 @@ describe("Certificates index and certificate page", () => {
     expect(wrapper.get('nav[aria-label="breadcrumb"]').text()).toContain("New certificate");
   });
 
+  it("offers only enabled DNS providers when issuing a certificate", async () => {
+    install({ "/api/providers": [{ ...providers[0], enabled: false }, providers[1]] });
+    const wrapper = await mountApp("test-token", "/certificates/new");
+    const options = wrapper.findAll("select option").map((option) => option.text());
+    expect(options).not.toContain("IONOS");
+    expect(options).toContain("No credentials");
+  });
+
+  it("asks for an enabled DNS provider when none is enabled", async () => {
+    install({ "/api/providers": [{ ...providers[0], enabled: false }] });
+    const wrapper = await mountApp("test-token", "/certificates/new");
+    expect(wrapper.text()).toContain(
+      "Add and enable a DNS provider in the DNS providers tab first.",
+    );
+    expect(wrapper.get('button[type="submit"]').attributes("disabled")).toBeDefined();
+  });
+
   it("renews, checks and stops tracking from the list", async () => {
     install({
       "POST /api/certificates/2/check": {},

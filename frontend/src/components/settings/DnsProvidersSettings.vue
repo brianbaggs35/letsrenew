@@ -9,6 +9,10 @@ const workspace = injectWorkspace();
 <template>
   <div class="grid items-start gap-6 lg:grid-cols-2">
     <ProviderForm :catalog="workspace.catalog.value" :submit="workspace.saveProvider" />
-    <ProviderList :providers="workspace.providers.value" @remove="workspace.removeProvider" />
+    <ProviderList
+      :providers="workspace.providers.value"
+      @remove="workspace.removeProvider"
+      @toggle="workspace.setProviderEnabled"
+    />
   </div>
 </template>

@@ -261,7 +261,9 @@ describe("LetsRenew app", () => {
 
     handlers["/api/certificates"] = [];
     const signedIn = await mountApp("test-token", "/certificates/new");
-    expect(signedIn.text()).toContain("Add DNS credentials in the DNS providers tab first.");
+    expect(signedIn.text()).toContain(
+      "Add and enable a DNS provider in the DNS providers tab first.",
+    );
     expect(buttonWithText(signedIn, "Issue certificate")?.attributes("disabled")).toBeDefined();
     await buttonWithText(signedIn, "Sign out")?.trigger("click");
     expect(sessionStorage.getItem("letsrenew-token")).toBeNull();

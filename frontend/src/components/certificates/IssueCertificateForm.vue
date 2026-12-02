@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import FormField from "@/components/shared/FormField.vue";
 import SectionCard from "@/components/shared/SectionCard.vue";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,9 @@ const props = defineProps<{
   defaultEmail: string;
   submit: (body: unknown) => Promise<boolean>;
 }>();
+
+// Only enabled providers can verify a new certificate; disabled ones stay saved.
+const enabledProviders = computed(() => props.providers.filter((provider) => provider.enabled));
 
 const form = ref({
   name: "",
@@ -97,7 +100,9 @@ async function issue() {
         v-slot="{ id, label }"
         label="DNS provider"
         :description="
-          providers.length ? undefined : 'Add DNS credentials in the DNS providers tab first.'
+          enabledProviders.length
+            ? undefined
+            : 'Add and enable a DNS provider in the DNS providers tab first.'
         "
       >
         <NativeSelect
@@ -108,7 +113,11 @@ async function issue() {
           required
         >
           <NativeSelectOption :value="0" disabled>Select provider</NativeSelectOption>
-          <NativeSelectOption v-for="provider in providers" :key="provider.id" :value="provider.id">
+          <NativeSelectOption
+            v-for="provider in enabledProviders"
+            :key="provider.id"
+            :value="provider.id"
+          >
             {{ provider.name }}
           </NativeSelectOption>
         </NativeSelect>
@@ -187,7 +196,7 @@ async function issue() {
           />
         </FormField>
       </template>
-      <Button type="submit" class="w-full" :disabled="busy || !providers.length">
+      <Button type="submit" class="w-full" :disabled="busy || !enabledProviders.length">
         {{ busy ? "Issuing certificate…" : "Issue certificate" }}
       </Button>
     </form>

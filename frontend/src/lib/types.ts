@@ -29,6 +29,7 @@ export type Provider = {
   name: string;
   plugin: string;
   package: string;
+  enabled: boolean;
   has_credentials: boolean;
 };
 

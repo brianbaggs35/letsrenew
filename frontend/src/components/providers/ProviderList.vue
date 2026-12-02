@@ -8,10 +8,11 @@ import SectionCard from "@/components/shared/SectionCard.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import type { Provider } from "@/lib/types";
 
 const props = defineProps<{ providers: Provider[] }>();
-const emit = defineEmits<{ remove: [id: number] }>();
+const emit = defineEmits<{ remove: [id: number]; toggle: [id: number, enabled: boolean] }>();
 
 const removing = ref<number | null>(null);
 const removingName = computed(
@@ -33,7 +34,7 @@ function confirmRemove() {
 <template>
   <SectionCard
     title="DNS providers"
-    description="Saved configurations used to prove you own a domain."
+    description="Saved configurations used to prove you own a domain. Enabled providers can verify new certificates."
   >
     <div class="grid gap-3">
       <EmptyState v-if="!providers.length" :icon="KeyRound">
@@ -49,8 +50,16 @@ function confirmRemove() {
           <StatusBadge :tone="provider.has_credentials ? 'success' : 'neutral'">
             {{ provider.has_credentials ? "Credentials encrypted" : "No credentials" }}
           </StatusBadge>
+          <StatusBadge :tone="provider.enabled ? 'success' : 'neutral'">
+            {{ provider.enabled ? "Enabled" : "Disabled" }}
+          </StatusBadge>
         </template>
         <template #actions>
+          <Switch
+            :model-value="provider.enabled"
+            :aria-label="`Enable ${provider.name}`"
+            @update:model-value="(enabled: boolean) => emit('toggle', provider.id, enabled)"
+          />
           <Button
             type="button"
             size="icon-sm"
