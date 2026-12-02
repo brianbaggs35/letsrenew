@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `make up` prints the address with the HTTPS port and server name from `.env`, so a custom port such as `4433` is shown correctly. The README explains how to set one (LR-21).
 - Renew several managed certificates at once from a page on the certificates list: pick the certificates and an enabled DNS provider, then see each one's outcome. One failure does not stop the others (LR-18).
 - Change where a managed certificate is copied from its page: a wizard saves the new local or remote directory and copies the current files there at once; later renewals copy there (LR-2).
 - A certificate wizard for issuing a certificate, in four steps: where it goes (local or remote), its name and domains, the DNS provider that verifies it, and a review before it is issued (LR-8).

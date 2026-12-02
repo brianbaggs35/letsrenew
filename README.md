@@ -28,6 +28,8 @@ Settings in `.env` (all optional):
 | `LETSRENEW_BIND` | `127.0.0.1` | The host address the ports are published on. Use `0.0.0.0` to reach it from other computers. |
 | `LETSRENEW_HTTPS_PORT`, `LETSRENEW_HTTP_PORT` | `8443`, `8080` | The host ports. Plain HTTP only redirects to HTTPS. Use `443` and `80` to serve on the standard ports. |
 
+If another service already uses a port, add a line such as `LETSRENEW_HTTPS_PORT=4433` to `.env`, then run `make up` again. `make up` prints the address with the port from `.env`, and the HTTP redirect uses it too.
+
 The container starts as root only to prepare its volumes; nginx workers, PostgreSQL and the API each run as their own unprivileged user, and the API runs as the UID/GID that runs `make up`, so a host Let's Encrypt directory can be shared with it. The database lives in the `letsrenew-db` Docker volume; everything else is in `./data`.
 
 ### HTTPS for Let's Renew itself
