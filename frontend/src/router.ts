@@ -1,6 +1,8 @@
 import { createRouter, createWebHashHistory, type RouterHistory } from "vue-router";
 import DashboardView from "@/views/DashboardView.vue";
 import CertificatesView from "@/views/CertificatesView.vue";
+import CertificateDetailView from "@/views/CertificateDetailView.vue";
+import NewCertificateView from "@/views/NewCertificateView.vue";
 import SettingsView from "@/views/SettingsView.vue";
 import DnsProvidersSettings from "@/components/settings/DnsProvidersSettings.vue";
 import LetsEncryptSettings from "@/components/settings/LetsEncryptSettings.vue";
@@ -16,6 +18,12 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
     routes: [
       { path: "/", name: "dashboard", component: DashboardView },
       { path: "/certificates", name: "certificates", component: CertificatesView },
+      { path: "/certificates/new", name: "certificate-new", component: NewCertificateView },
+      {
+        path: "/certificates/:id(\\d+)",
+        name: "certificate",
+        component: CertificateDetailView,
+      },
       {
         path: "/settings",
         component: SettingsView,

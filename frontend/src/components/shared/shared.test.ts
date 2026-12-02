@@ -3,7 +3,9 @@ import { Box } from "@lucide/vue";
 import { describe, expect, it } from "vitest";
 import EmptyState from "./EmptyState.vue";
 import FormField from "./FormField.vue";
+import DescriptionList from "./DescriptionList.vue";
 import ItemRow from "./ItemRow.vue";
+import PageBreadcrumb from "./PageBreadcrumb.vue";
 import PageHeader from "./PageHeader.vue";
 import SectionCard from "./SectionCard.vue";
 import StatCard from "./StatCard.vue";
@@ -88,5 +90,29 @@ describe("shared components", () => {
     const plain = mount(FormField, { props: { label: "Name" } });
     expect(plain.find('[role="alert"]').exists()).toBe(false);
     expect(plain.text()).toBe("Name");
+  });
+
+  it("PageBreadcrumb links every item but the last", () => {
+    const wrapper = mount(PageBreadcrumb, {
+      props: { items: [{ label: "Certificates", to: "/certificates" }, { label: "example.com" }] },
+      global: { stubs: { RouterLink: { props: ["to"], template: '<a :href="to"><slot /></a>' } } },
+    });
+    expect(wrapper.get("a").attributes("href")).toBe("/certificates");
+    expect(wrapper.findAll("li").map((item) => item.text())).toContain("example.com");
+    expect(wrapper.findAll("a")).toHaveLength(1);
+    expect(wrapper.get('[aria-current="page"]').text()).toBe("example.com");
+  });
+
+  it("DescriptionList shows a dash for an empty value", () => {
+    const wrapper = mount(DescriptionList, {
+      props: {
+        items: [
+          { label: "Issuer", value: "Let's Encrypt" },
+          { label: "Key", value: null },
+        ],
+      },
+    });
+    expect(wrapper.findAll("dt").map((item) => item.text())).toEqual(["Issuer", "Key"]);
+    expect(wrapper.findAll("dd").map((item) => item.text())).toEqual(["Let's Encrypt", "—"]);
   });
 });

@@ -29,7 +29,7 @@ const needAttention = computed(
   >
     <template #actions>
       <Button as-child>
-        <RouterLink to="/certificates"><Plus aria-hidden="true" />New certificate</RouterLink>
+        <RouterLink to="/certificates/new"><Plus aria-hidden="true" />New certificate</RouterLink>
       </Button>
     </template>
   </PageHeader>
