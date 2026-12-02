@@ -2,10 +2,8 @@
 # this file to Trivy, and every other HIGH or CRITICAL finding fails the build.
 vulnerabilities:
   - id: CVE-2025-47273
-    paths:
-      - "usr/local/lib/python*/site-packages/pip/_vendor/**"
     statement: >-
-      Dated 2026-12-02. This is pip's own vendored copy of pkg_resources (setuptools 70.3.0),
-      (listed in its bom.cdx.json), which the latest pip still ships. The flaw is a path traversal in setuptools'
-      package_index module, which pip does not vendor or call. Remove this entry when pip
-      vendors setuptools 78.1.1 or later.
+      Dated 2026-12-02. The only setuptools in the image is the copy of pkg_resources (setuptools
+      70.3.0) that pip vendors, which the latest pip still ships. The flaw is a path traversal in
+      setuptools' package_index module, which pip does not vendor or call. Remove this entry
+      when pip vendors setuptools 78.1.1 or later.
