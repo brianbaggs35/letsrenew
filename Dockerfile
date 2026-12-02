@@ -21,7 +21,9 @@ RUN echo "$APT_REFRESH" > /dev/null \
     && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 COPY backend/requirements.txt ./
-# pip is upgraded first: its vendored packages (certifi, msgpack) get security fixes too.
+# pip is upgraded first, unpinned on purpose: its vendored packages (certifi, msgpack) get
+# security fixes too.
+# hadolint ignore=DL3013
 RUN pip install --upgrade pip && pip install -r requirements.txt
 COPY backend/app.py ./app.py
 COPY --from=frontend /build/dist ./static
