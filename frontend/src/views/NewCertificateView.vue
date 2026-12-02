@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useRouter } from "vue-router";
 import ImportCertificateForm from "@/components/certificates/ImportCertificateForm.vue";
-import IssueCertificateForm from "@/components/certificates/IssueCertificateForm.vue";
+import CertificateWizard from "@/components/certificates/CertificateWizard.vue";
 import PageBreadcrumb from "@/components/shared/PageBreadcrumb.vue";
 import PageHeader from "@/components/shared/PageHeader.vue";
 import { injectWorkspace } from "@/composables/workspace-context";
@@ -29,7 +29,7 @@ function thenShowList(action: (body: unknown) => Promise<boolean>) {
     description="Issue a Let's Encrypt certificate that Let's Renew keeps renewing, or add one you already have to watch its expiry. Either can be local or remote."
   />
   <div class="grid items-start gap-6 lg:grid-cols-2">
-    <IssueCertificateForm
+    <CertificateWizard
       :providers="workspace.providers.value"
       :remote-connections="workspace.remoteConnections.value"
       :default-email="workspace.settings.value.acme_email"

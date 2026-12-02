@@ -3,6 +3,7 @@ import { toast } from "vue-sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   bodyOf,
+  nextStep,
   certificate,
   chooseInDialog,
   field,
@@ -51,10 +52,6 @@ describe("Remote certificates", () => {
     });
     const wrapper = await mountApp("test-token", "/certificates/new");
     expect(wrapper.text()).toContain("Copied here after every issue and renewal");
-    await field(wrapper, "Certificate name").setValue("remote.example");
-    await field(wrapper, "Domains").setValue("remote.example");
-    await field(wrapper, "Account email").setValue("admin@example.com");
-    await field(wrapper, "DNS provider").setValue("1");
     await field(wrapper, "Certificate type").setValue("remote");
     expect(wrapper.text()).not.toContain("Use this certificate for Let's Renew's own HTTPS");
     const options = field(wrapper, "Remote connection").findAll("option");
@@ -66,8 +63,14 @@ describe("Remote certificates", () => {
     expect(options[2].attributes("disabled")).toBeDefined();
     await field(wrapper, "Remote connection").setValue("7");
     await field(wrapper, "Directory on the remote machine").setValue("/etc/ssl/remote.example");
-    await wrapper.findAll("form")[0].trigger("submit");
-    await flushPromises();
+    await nextStep(wrapper);
+    await field(wrapper, "Certificate name").setValue("remote.example");
+    await field(wrapper, "Domains").setValue("remote.example");
+    await field(wrapper, "Account email").setValue("admin@example.com");
+    await nextStep(wrapper);
+    await field(wrapper, "DNS provider").setValue("1");
+    await nextStep(wrapper);
+    await nextStep(wrapper);
     expect(bodyOf(fetchMock, "/api/certificates/issue")).toEqual({
       name: "remote.example",
       domains: ["remote.example"],

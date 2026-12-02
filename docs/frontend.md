@@ -42,6 +42,11 @@ by more than one page; if you find yourself copying markup between pages, add on
 | PageBreadcrumb  | `shared/PageBreadcrumb.vue`  | The path to a nested page; every item but the last links back.                                           |
 | DescriptionList | `shared/DescriptionList.vue` | Labels with their values, such as the facts about one certificate; an empty value shows a dash.          |
 
+Wizards (multi-step flows) share `wizard/WizardProgress.vue`: a progress bar, the current step's
+name and the list of steps. Each wizard keeps its own step checks, and its Back and Next buttons
+sit below the step's fields. The certificate wizard (`certificates/CertificateWizard.vue`) is the
+first one; new wizards should use the same progress component so they look the same.
+
 Certificate-specific pieces (`certificates/CertificateRow.vue`, `lib/certificate-status.ts`) build
 on these and live with their feature.
 

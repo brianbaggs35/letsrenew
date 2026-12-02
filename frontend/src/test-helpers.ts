@@ -159,6 +159,12 @@ export async function go(wrapper: Wrapper, path: string) {
   await flushPromises();
 }
 
+/** Moves a wizard to its next step by submitting its form, as Next or Enter does. */
+export async function nextStep(wrapper: Wrapper) {
+  await wrapper.findAll("form")[0].trigger("submit");
+  await flushPromises();
+}
+
 export async function chooseInDialog(text: string) {
   const button = [
     ...document.body.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
