@@ -1,0 +1,150 @@
+"""A small in-process SSH and SFTP server, so the remote features run against a real protocol.
+
+It serves a directory of the test machine as the "remote" file system, accepts one password and
+one public key, and speaks the same SFTP that OpenSSH does.
+"""
+
+import os
+import socket
+import threading
+from pathlib import Path
+
+import paramiko
+from paramiko import SFTPAttributes, SFTPHandle, SFTPServer, SFTPServerInterface
+
+PASSWORD = "remote-password"
+USERNAME = "deploy"
+
+
+class StubServer(paramiko.ServerInterface):
+    def __init__(self, authorized_key: paramiko.PKey):
+        self.authorized_key = authorized_key
+
+    def check_channel_request(self, kind, chanid):
+        return paramiko.OPEN_SUCCEEDED
+
+    def get_allowed_auths(self, username):
+        return "password,publickey"
+
+    def check_auth_password(self, username, password):
+        ok = username == USERNAME and password == PASSWORD
+        return paramiko.AUTH_SUCCESSFUL if ok else paramiko.AUTH_FAILED
+
+    def check_auth_publickey(self, username, key):
+        ok = username == USERNAME and key == self.authorized_key
+        return paramiko.AUTH_SUCCESSFUL if ok else paramiko.AUTH_FAILED
+
+
+class StubHandle(SFTPHandle):
+    def stat(self):
+        return SFTPAttributes.from_stat(os.fstat(self.readfile.fileno()))
+
+    def chattr(self, attr):
+        SFTPServer.set_file_attr(self.filename, attr)
+        return paramiko.SFTP_OK
+
+
+class StubSFTP(SFTPServerInterface):
+    root = ""
+
+    def _real(self, path):
+        return self.root + self.canonicalize(path)
+
+    def list_folder(self, path):
+        real = self._real(path)
+        entries = []
+        for name in os.listdir(real):
+            attributes = SFTPAttributes.from_stat(os.stat(os.path.join(real, name)))
+            attributes.filename = name
+            entries.append(attributes)
+        return entries
+
+    def stat(self, path):
+        try:
+            return SFTPAttributes.from_stat(os.stat(self._real(path)))
+        except OSError as exc:
+            return SFTPServer.convert_errno(exc.errno)
+
+    lstat = stat
+
+    def open(self, path, flags, attr):
+        real = self._real(path)
+        try:
+            descriptor = os.open(real, flags, 0o666)
+            mode = "wb" if flags & os.O_WRONLY else "rb"
+            handle = StubHandle(flags)
+            handle.filename = real
+            file_object = os.fdopen(descriptor, mode)
+        except OSError as exc:
+            return SFTPServer.convert_errno(exc.errno)
+        handle.readfile = file_object
+        handle.writefile = file_object
+        return handle
+
+    def remove(self, path):
+        os.remove(self._real(path))
+        return paramiko.SFTP_OK
+
+    def rename(self, oldpath, newpath):
+        os.rename(self._real(oldpath), self._real(newpath))
+        return paramiko.SFTP_OK
+
+    def posix_rename(self, oldpath, newpath):
+        os.replace(self._real(oldpath), self._real(newpath))
+        return paramiko.SFTP_OK
+
+    def mkdir(self, path, attr):
+        try:
+            os.mkdir(self._real(path))
+        except OSError as exc:
+            return SFTPServer.convert_errno(exc.errno)
+        return paramiko.SFTP_OK
+
+    def chattr(self, path, attr):
+        try:
+            SFTPServer.set_file_attr(self._real(path), attr)
+        except OSError as exc:
+            return SFTPServer.convert_errno(exc.errno)
+        return paramiko.SFTP_OK
+
+
+class RemoteMachine:
+    """Listens on a free local port. `files` is the directory it exposes as its file system."""
+
+    def __init__(self, files: Path, authorized_key: paramiko.PKey):
+        self.files = files
+        self.host_key = paramiko.ECDSAKey.generate()
+        self.authorized_key = authorized_key
+        self.socket = socket.socket()
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.socket.bind(("127.0.0.1", 0))
+        self.socket.listen(10)
+        self.port = self.socket.getsockname()[1]
+        self.transports: list[paramiko.Transport] = []
+        StubSFTP.root = str(files)
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        while True:
+            try:
+                connection, _ = self.socket.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.handle, args=(connection,), daemon=True).start()
+
+    def handle(self, connection):
+        transport = paramiko.Transport(connection)
+        transport.add_server_key(self.host_key)
+        transport.set_subsystem_handler("sftp", SFTPServer, StubSFTP)
+        self.transports.append(transport)
+        try:
+            transport.start_server(server=StubServer(self.authorized_key))
+        except (paramiko.SSHException, OSError, EOFError):
+            # A client that only reads the host key hangs up before the login.
+            transport.close()
+
+    def close(self):
+        self.socket.close()
+        for transport in self.transports:
+            transport.close()

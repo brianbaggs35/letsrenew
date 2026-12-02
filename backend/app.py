@@ -1,27 +1,34 @@
 import asyncio
+import base64
+import hashlib
 import hmac
 import importlib.metadata
+import io
 import json
 import os
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Iterator
+import uuid
+from collections.abc import Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+import paramiko
 import psycopg
 from cryptography import x509
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from paramiko.hostkeys import HostKeyEntry
 from psycopg.rows import DictRow, dict_row
 from pydantic import BaseModel, Field
 
@@ -36,7 +43,10 @@ APP_TLS_DIR = Path(os.environ.get("LETSRENEW_TLS_DIR", "/data/tls/active"))
 LE_DIR = DATA_DIR / "letsencrypt"
 APP_VERSION = "1.0.2"
 PROVIDER_NOT_FOUND = "DNS provider not found"
+CERTIFICATE_NOT_FOUND = "Certificate not found"
 PRIVATE_KEY_FILENAME = "privkey.pem"
+REMOTE_NOT_FOUND = "Remote connection not found"
+SSH_TIMEOUT = 15
 CERTIFICATES_DIR = Path(os.environ.get("CERTIFICATES_DIR", "/certificates"))
 CREDENTIALS_DIR = Path(tempfile.gettempdir()) / "letsrenew-credentials"
 PASSWORD = os.environ.get("APP_PASSWORD", "")
@@ -249,6 +259,15 @@ def initialize() -> Fernet:
                 created_at TEXT NOT NULL
             )"""
         )
+        # Columns added after the first release, so upgraded databases get them too.
+        connection.execute(
+            "ALTER TABLE certificates "
+            "ADD COLUMN IF NOT EXISTS location TEXT NOT NULL DEFAULT 'local', "
+            "ADD COLUMN IF NOT EXISTS remote_connection_id BIGINT, "
+            "ADD COLUMN IF NOT EXISTS remote_deploy_path TEXT, "
+            "ADD COLUMN IF NOT EXISTS remote_info TEXT"
+        )
+        connection.execute("ALTER TABLE remote_connections ADD COLUMN IF NOT EXISTS host_key TEXT")
         import_legacy_sqlite(connection)
     return cipher
 
@@ -334,21 +353,53 @@ def catalog_entry(plugin: str) -> dict[str, Any]:
     return next((item for item in PROVIDER_CATALOG if item["plugin"] == plugin), {})
 
 
+def certificate_summary(cert: x509.Certificate) -> dict[str, str]:
+    names = cert.issuer.get_attributes_for_oid(
+        x509.oid.NameOID.ORGANIZATION_NAME
+    ) or cert.issuer.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)
+    return {
+        "issued_at": cert.not_valid_before_utc.isoformat(),
+        "expires_at": cert.not_valid_after_utc.isoformat(),
+        "issuer": str(names[0].value) if names else "",
+    }
+
+
 def certificate_details(row: DictRow) -> dict[str, Any]:
     result = dict(row)
-    cert_path = Path(result["cert_path"])
+    remote_info = result.pop("remote_info", None)
+    result["location"] = result.get("location") or "local"
+    result.setdefault("remote_connection_id", None)
+    result.setdefault("remote_deploy_path", None)
+    result.setdefault("remote_connection_name", None)
     try:
-        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
-        expiry = cert.not_valid_after_utc
-        days_left = (expiry - datetime.now(UTC)).total_seconds() / 86400
+        # An imported remote certificate lives on the other machine, so what was read from it
+        # when it was imported or last checked is shown.
+        if result["location"] == "remote" and not result["managed"]:
+            info = json.loads(remote_info or "{}")
+            summary = {key: info[key] for key in ("issued_at", "expires_at", "issuer")}
+            available = True
+        else:
+            cert_path = Path(result["cert_path"])
+            summary = certificate_summary(x509.load_pem_x509_certificate(cert_path.read_bytes()))
+            available = cert_path.is_file()
+        days_left = (
+            datetime.fromisoformat(summary["expires_at"]) - datetime.now(UTC)
+        ).total_seconds() / 86400
         result.update(
-            expires_at=expiry.isoformat(),
+            summary,
             days_left=max(0, int(days_left)),
             expired=days_left <= 0,
-            available=cert_path.is_file(),
+            available=available,
         )
-    except (OSError, ValueError):
-        result.update(expires_at=None, days_left=None, expired=None, available=False)
+    except (OSError, ValueError, KeyError):
+        result.update(
+            issued_at=None,
+            expires_at=None,
+            issuer=None,
+            days_left=None,
+            expired=None,
+            available=False,
+        )
     result["managed"] = bool(result["managed"])
     result["serves_app"] = result["deploy_path"] == str(APP_TLS_DIR)
     result["domains"] = json.loads(result["domains"])
@@ -417,6 +468,8 @@ def issue_certificate(
     email: str,
     provider_id: int,
     deploy_path: str | None,
+    remote_connection_id: int | None = None,
+    remote_deploy_path: str | None = None,
 ) -> None:
     with db() as connection:
         provider = connection.execute(
@@ -477,15 +530,28 @@ def issue_certificate(
 
     cert_path = LE_DIR / "live" / name / "fullchain.pem"
     key_path = LE_DIR / "live" / name / PRIVATE_KEY_FILENAME
-    deploy_certificate(cert_path, key_path, deploy_path)
+    location = "remote" if remote_connection_id else "local"
+    deliver_certificate(
+        {
+            "location": location,
+            "cert_path": cert_path,
+            "key_path": key_path,
+            "deploy_path": deploy_path,
+            "remote_connection_id": remote_connection_id,
+            "remote_deploy_path": remote_deploy_path,
+        }
+    )
     with db() as connection:
         connection.execute(
             """INSERT INTO certificates
-            (name, domains, cert_path, key_path, deploy_path, managed, provider_id, created_at)
-            VALUES (%s, %s, %s, %s, %s, TRUE, %s, %s)
+            (name, domains, cert_path, key_path, deploy_path, managed, provider_id, created_at,
+             location, remote_connection_id, remote_deploy_path, remote_info)
+            VALUES (%s, %s, %s, %s, %s, TRUE, %s, %s, %s, %s, %s, NULL)
             ON CONFLICT(name) DO UPDATE SET domains=excluded.domains,
                 cert_path=excluded.cert_path, key_path=excluded.key_path,
-                deploy_path=excluded.deploy_path, managed=TRUE, provider_id=excluded.provider_id""",
+                deploy_path=excluded.deploy_path, managed=TRUE, provider_id=excluded.provider_id,
+                location=excluded.location, remote_connection_id=excluded.remote_connection_id,
+                remote_deploy_path=excluded.remote_deploy_path, remote_info=NULL""",
             (
                 name,
                 json.dumps(domains),
@@ -494,8 +560,169 @@ def issue_certificate(
                 deploy_path,
                 provider_id,
                 datetime.now(UTC).isoformat(),
+                location,
+                remote_connection_id,
+                remote_deploy_path,
             ),
         )
+
+
+def host_key_name(host: str, port: int) -> str:
+    return host if port == 22 else f"[{host}]:{port}"
+
+
+def host_key_fingerprint(key: paramiko.PKey) -> str:
+    # The same SHA256 form that `ssh-keygen -l` and OpenSSH's first-connection prompt print.
+    digest = hashlib.sha256(key.asbytes()).digest()
+    return "SHA256:" + base64.b64encode(digest).decode().rstrip("=")
+
+
+def stored_host_key(row: DictRow) -> paramiko.PKey | None:
+    if not row["host_key"]:
+        return None
+    entry = HostKeyEntry.from_line(f"{host_key_name(row['host'], row['port'])} {row['host_key']}")
+    return entry.key if entry else None
+
+
+def fetch_host_key(host: str, port: int) -> paramiko.PKey:
+    try:
+        with socket.create_connection((host, port), timeout=SSH_TIMEOUT) as sock:
+            transport = paramiko.Transport(sock)
+            try:
+                transport.start_client(timeout=SSH_TIMEOUT)
+                return transport.get_remote_server_key()
+            finally:
+                transport.close()
+    except (paramiko.SSHException, OSError) as exc:
+        raise HTTPException(502, f"Could not reach {host}:{port}: {exc}") from exc
+
+
+def load_remote_connection(connection_id: int) -> DictRow:
+    with db() as connection:
+        row = connection.execute(
+            "SELECT * FROM remote_connections WHERE id = %s", (connection_id,)
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, REMOTE_NOT_FOUND)
+    return row
+
+
+def load_trusted_connection(connection_id: int) -> DictRow:
+    row = load_remote_connection(connection_id)
+    if not row["host_key"]:
+        raise HTTPException(
+            409,
+            f"Test the connection to {row['name']} and trust its host key under "
+            "Settings > Remote connections first",
+        )
+    return row
+
+
+def private_key_for(row: DictRow, secrets: dict[str, Any]) -> paramiko.PKey:
+    passphrase = secrets.get("passphrase") or None
+    if not secrets.get("private_key"):
+        return paramiko.PKey.from_path(row["key_path"], passphrase)
+    for key_class in (paramiko.Ed25519Key, paramiko.ECDSAKey, paramiko.RSAKey):
+        try:
+            return key_class.from_private_key(io.StringIO(secrets["private_key"]), passphrase)
+        except paramiko.SSHException:
+            continue
+    raise paramiko.SSHException("the private key could not be read; check the key and passphrase")
+
+
+@contextmanager
+def ssh_session(row: DictRow) -> Iterator[paramiko.SSHClient]:
+    """Opens an SSH connection that only talks to the host whose key was trusted earlier."""
+    secrets = decrypt_config(row["secrets"])
+    trusted = stored_host_key(row)
+    if trusted is None:
+        raise HTTPException(409, f"The host key of {row['name']} has not been trusted yet")
+    client = paramiko.SSHClient()
+    client.get_host_keys().add(host_key_name(row["host"], row["port"]), trusted.get_name(), trusted)
+    client.set_missing_host_key_policy(paramiko.RejectPolicy())
+    options: dict[str, Any] = {
+        "hostname": row["host"],
+        "port": row["port"],
+        "username": row["username"],
+        "timeout": SSH_TIMEOUT,
+        "banner_timeout": SSH_TIMEOUT,
+        "auth_timeout": SSH_TIMEOUT,
+        "allow_agent": False,
+        "look_for_keys": False,
+    }
+    try:
+        if row["auth_method"] == "password":
+            options["password"] = secrets.get("password", "")
+        else:
+            options["pkey"] = private_key_for(row, secrets)
+        client.connect(**options)
+        try:
+            yield client
+        finally:
+            client.close()
+    except (paramiko.SSHException, OSError, EOFError) as exc:
+        raise HTTPException(502, f"SSH connection to {row['name']} failed: {exc}") from exc
+
+
+def make_remote_directories(sftp: paramiko.SFTPClient, directory: str) -> None:
+    current = ""
+    for part in directory.strip("/").split("/"):
+        current = f"{current}/{part}"
+        try:
+            sftp.stat(current)
+        except FileNotFoundError:
+            sftp.mkdir(current, 0o755)
+
+
+def deploy_remote_certificate(
+    connection_id: int, directory: str, cert_path: Path, key_path: Path
+) -> None:
+    """Copies the certificate and key to a directory on another machine over SFTP (SSH).
+
+    SFTP rides on the same encrypted, host-key-checked SSH connection, so nothing is sent in the
+    clear and there is no shell involved. Each file is written under a temporary name with its
+    final permissions and then renamed, so a reader never sees a half-written file.
+    """
+    files = []
+    for source, filename, mode in (
+        (cert_path, "fullchain.pem", 0o644),
+        (key_path, PRIVATE_KEY_FILENAME, 0o600),
+    ):
+        if not source.is_file():
+            raise HTTPException(500, f"Certificate file is missing: {source}")
+        files.append((source.read_bytes(), filename, mode))
+    with ssh_session(load_trusted_connection(connection_id)) as client, client.open_sftp() as sftp:
+        make_remote_directories(sftp, directory)
+        for contents, filename, mode in files:
+            temporary = f"{directory.rstrip('/')}/.{filename}.{uuid.uuid4().hex}.tmp"
+            with sftp.open(temporary, "wb") as handle:
+                sftp.chmod(temporary, mode)
+                handle.write(contents)
+            sftp.posix_rename(temporary, f"{directory.rstrip('/')}/{filename}")
+
+
+def read_remote_certificate(connection_id: int, remote_path: str) -> dict[str, str]:
+    with ssh_session(load_trusted_connection(connection_id)) as client, client.open_sftp() as sftp:
+        try:
+            with sftp.open(remote_path, "rb") as handle:
+                contents = handle.read(1_000_000)
+        except OSError as exc:
+            raise HTTPException(422, f"Could not read {remote_path} on the remote machine") from exc
+    try:
+        return certificate_summary(x509.load_pem_x509_certificate(contents))
+    except ValueError as exc:
+        raise HTTPException(422, "The remote file is not a valid PEM certificate") from exc
+
+
+def deliver_certificate(target: Mapping[str, Any]) -> None:
+    """Copies a renewed certificate to its optional destination: a local or a remote directory."""
+    cert_path, key_path = Path(target["cert_path"]), Path(target["key_path"])
+    if target.get("location") == "remote":
+        deploy_remote_certificate(
+            target["remote_connection_id"], target["remote_deploy_path"], cert_path, key_path
+        )
+    else:
+        deploy_certificate(cert_path, key_path, target["deploy_path"])
 
 
 def deploy_certificate(cert_path: Path, key_path: Path, destination: str | None) -> None:
@@ -561,6 +788,28 @@ def run_renewal(row: DictRow, force: bool = False) -> subprocess.CompletedProces
                 credential_file.unlink(missing_ok=True)
 
 
+def refresh_remote_certificate(row: DictRow) -> None:
+    summary = read_remote_certificate(row["remote_connection_id"], row["cert_path"])
+    with db() as connection:
+        connection.execute(
+            "UPDATE certificates SET remote_info = %s WHERE id = %s",
+            (json.dumps(summary), row["id"]),
+        )
+
+
+def refresh_remote_certificates() -> None:
+    """Re-reads the expiry of the imported certificates that live on other machines."""
+    with db() as connection:
+        rows = connection.execute(
+            "SELECT * FROM certificates WHERE location = 'remote' AND NOT managed"
+        ).fetchall()
+    for row in rows:
+        try:
+            refresh_remote_certificate(row)
+        except Exception as exc:
+            print(f"Could not check {row['name']} on its remote machine: {exc}", flush=True)
+
+
 def renew_due_certificates() -> None:
     with db() as connection:
         rows = connection.execute("SELECT * FROM certificates WHERE managed").fetchall()
@@ -574,9 +823,10 @@ def renew_due_certificates() -> None:
             if result.returncode:
                 print(f"Renewal failed for {row['name']}: {result.stderr[-1000:]}", flush=True)
                 continue
-            deploy_certificate(Path(row["cert_path"]), Path(row["key_path"]), row["deploy_path"])
+            deliver_certificate(row)
         except Exception as exc:
             print(f"Renewal failed for {row['name']}: {exc}", flush=True)
+    refresh_remote_certificates()
 
 
 async def renewal_loop() -> None:
@@ -628,11 +878,18 @@ class ProviderInput(BaseModel):
     options: dict[str, str] = {}
 
 
+REMOTE_PATH_PATTERN = r"^/[^\x00]*$"
+
+
 class ImportInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
+    # A local certificate is a path inside the mounted certificate directory; a remote one is a
+    # path on the machine behind `remote_connection_id`.
     cert_path: str
     key_path: str | None = None
     deploy_path: str | None = None
+    location: Literal["local", "remote"] = "local"
+    remote_connection_id: int | None = None
 
 
 class IssueInput(BaseModel):
@@ -645,6 +902,13 @@ class IssueInput(BaseModel):
     # Deploys the certificate where the container's nginx picks it up, so Let's Renew serves
     # HTTPS with a certificate that it issues and renews itself.
     serve_app: bool = False
+    # A remote certificate is issued here and copied to a directory on another machine over SFTP
+    # each time it is issued or renewed.
+    location: Literal["local", "remote"] = "local"
+    remote_connection_id: int | None = None
+    remote_deploy_path: str | None = Field(
+        default=None, max_length=1024, pattern=REMOTE_PATH_PATTERN
+    )
 
 
 def resolve_certificate_path(path: str) -> Path:
@@ -672,7 +936,12 @@ def login(data: LoginInput):
 @app.get("/api/certificates")
 def list_certificates():
     with db() as connection:
-        rows = connection.execute("SELECT * FROM certificates ORDER BY name").fetchall()
+        rows = connection.execute(
+            "SELECT certificates.*, remote_connections.name AS remote_connection_name "
+            "FROM certificates LEFT JOIN remote_connections "
+            "ON remote_connections.id = certificates.remote_connection_id "
+            "ORDER BY certificates.name"
+        ).fetchall()
     return [certificate_details(row) for row in rows]
 
 
@@ -681,6 +950,8 @@ def list_certificates():
     responses={422: {"description": "A path is outside the mounted directory or unreadable"}},
 )
 def import_certificate(data: ImportInput):
+    if data.location == "remote":
+        return import_remote_certificate(data)
     cert_path = resolve_certificate_path(data.cert_path)
     try:
         certificate_contents = cert_path.read_bytes()
@@ -698,10 +969,12 @@ def import_certificate(data: ImportInput):
     with db() as connection:
         connection.execute(
             """INSERT INTO certificates
-            (name, domains, cert_path, key_path, deploy_path, managed, created_at)
-            VALUES (%s, '[]', %s, %s, %s, FALSE, %s)
+            (name, domains, cert_path, key_path, deploy_path, managed, created_at, location)
+            VALUES (%s, '[]', %s, %s, %s, FALSE, %s, 'local')
             ON CONFLICT(name) DO UPDATE SET cert_path=excluded.cert_path,
-                key_path=excluded.key_path, deploy_path=excluded.deploy_path, managed=FALSE""",
+                key_path=excluded.key_path, deploy_path=excluded.deploy_path, managed=FALSE,
+                location='local', remote_connection_id=NULL, remote_deploy_path=NULL,
+                remote_info=NULL""",
             (
                 data.name,
                 data.cert_path,
@@ -713,6 +986,54 @@ def import_certificate(data: ImportInput):
     return {"status": "imported"}
 
 
+def import_remote_certificate(data: ImportInput) -> dict[str, str]:
+    if data.remote_connection_id is None:
+        raise HTTPException(422, "Choose the remote connection that holds the certificate")
+    if not re.fullmatch(REMOTE_PATH_PATTERN, data.cert_path):
+        raise HTTPException(422, "The certificate path on the remote machine must be absolute")
+    summary = read_remote_certificate(data.remote_connection_id, data.cert_path)
+    with db() as connection:
+        connection.execute(
+            """INSERT INTO certificates
+            (name, domains, cert_path, key_path, deploy_path, managed, created_at, location,
+             remote_connection_id, remote_info)
+            VALUES (%s, '[]', %s, NULL, NULL, FALSE, %s, 'remote', %s, %s)
+            ON CONFLICT(name) DO UPDATE SET cert_path=excluded.cert_path, key_path=NULL,
+                deploy_path=NULL, managed=FALSE, location='remote',
+                remote_connection_id=excluded.remote_connection_id,
+                remote_deploy_path=NULL, remote_info=excluded.remote_info""",
+            (
+                data.name,
+                data.cert_path,
+                datetime.now(UTC).isoformat(),
+                data.remote_connection_id,
+                json.dumps(summary),
+            ),
+        )
+    return {"status": "imported"}
+
+
+@app.post(
+    "/api/certificates/{certificate_id}/check",
+    responses={
+        404: {"description": "The certificate is not tracked"},
+        409: {"description": "Only imported remote certificates are read from the other machine"},
+        502: {"description": "The remote machine could not be reached"},
+    },
+)
+async def check_certificate(certificate_id: int):
+    with db() as connection:
+        row = connection.execute(
+            "SELECT * FROM certificates WHERE id = %s", (certificate_id,)
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, CERTIFICATE_NOT_FOUND)
+    if row["location"] != "remote" or row["managed"]:
+        raise HTTPException(409, "Only imported remote certificates can be checked")
+    await asyncio.to_thread(refresh_remote_certificate, row)
+    return {"status": "checked"}
+
+
 @app.delete(
     "/api/certificates/{certificate_id}",
     responses={404: {"description": "The certificate is not tracked"}},
@@ -721,7 +1042,7 @@ def delete_certificate(certificate_id: int):
     with db() as connection:
         cursor = connection.execute("DELETE FROM certificates WHERE id = %s", (certificate_id,))
     if not cursor.rowcount:
-        raise HTTPException(404, "Certificate not found")
+        raise HTTPException(404, CERTIFICATE_NOT_FOUND)
     return {"status": "deleted"}
 
 
@@ -825,9 +1146,24 @@ async def issue(data: IssueInput):
         raise HTTPException(
             422, "Enter an account email, or save one under Settings > Let's Encrypt"
         )
+    remote_connection_id = None
+    if data.location == "remote":
+        if data.serve_app or data.deploy_path:
+            raise HTTPException(422, "A remote certificate is copied to the remote machine only")
+        if data.remote_connection_id is None or not data.remote_deploy_path:
+            raise HTTPException(422, "Choose a remote connection and a directory on that machine")
+        await asyncio.to_thread(load_trusted_connection, data.remote_connection_id)
+        remote_connection_id = data.remote_connection_id
     deploy_path = str(APP_TLS_DIR) if data.serve_app else data.deploy_path
     await asyncio.to_thread(
-        issue_certificate, data.name, domains, email, data.provider_id, deploy_path
+        issue_certificate,
+        data.name,
+        domains,
+        email,
+        data.provider_id,
+        deploy_path,
+        remote_connection_id,
+        data.remote_deploy_path if remote_connection_id else None,
     )
     return {"status": "issued"}
 
@@ -851,9 +1187,7 @@ async def renew(certificate_id: int):
     result = await asyncio.to_thread(run_renewal, row, True)
     if result.returncode:
         raise HTTPException(502, f"Certificate renewal failed: {result.stderr[-3000:]}")
-    await asyncio.to_thread(
-        deploy_certificate, Path(row["cert_path"]), Path(row["key_path"]), row["deploy_path"]
-    )
+    await asyncio.to_thread(deliver_certificate, row)
     return {"status": "renewed"}
 
 
@@ -881,7 +1215,6 @@ def save_settings(data: SettingsInput):
 
 
 REMOTE_HOST_PATTERN = r"^[A-Za-z0-9]([A-Za-z0-9.:-]*[A-Za-z0-9])?$"
-REMOTE_NOT_FOUND = "Remote connection not found"
 
 
 class RemoteConnectionInput(BaseModel):
@@ -901,7 +1234,10 @@ class RemoteConnectionInput(BaseModel):
 
 def remote_connection_summary(row: DictRow) -> dict[str, Any]:
     secrets = decrypt_config(row["secrets"])
+    trusted = stored_host_key(row)
     return {
+        "host_key_type": trusted.get_name() if trusted else None,
+        "host_key_fingerprint": host_key_fingerprint(trusted) if trusted else None,
         "id": row["id"],
         "name": row["name"],
         "host": row["host"],
@@ -984,7 +1320,7 @@ def create_remote_connection(data: RemoteConnectionInput):
 def update_remote_connection(connection_id: int, data: RemoteConnectionInput):
     with db() as connection:
         row = connection.execute(
-            "SELECT secrets FROM remote_connections WHERE id = %s", (connection_id,)
+            "SELECT secrets, host, port FROM remote_connections WHERE id = %s", (connection_id,)
         ).fetchone()
     if row is None:
         raise HTTPException(404, REMOTE_NOT_FOUND)
@@ -995,7 +1331,8 @@ def update_remote_connection(connection_id: int, data: RemoteConnectionInput):
         with db() as connection:
             connection.execute(
                 "UPDATE remote_connections SET name = %s, host = %s, port = %s, username = %s, "
-                "auth_method = %s, key_path = %s, secrets = %s WHERE id = %s",
+                "auth_method = %s, key_path = %s, secrets = %s, "
+                "host_key = CASE WHEN host = %s AND port = %s THEN host_key END WHERE id = %s",
                 (
                     data.name,
                     data.host,
@@ -1004,6 +1341,8 @@ def update_remote_connection(connection_id: int, data: RemoteConnectionInput):
                     data.auth_method,
                     data.key_path,
                     encrypted,
+                    data.host,
+                    data.port,
                     connection_id,
                 ),
             )
@@ -1014,16 +1353,83 @@ def update_remote_connection(connection_id: int, data: RemoteConnectionInput):
 
 @app.delete(
     "/api/remote-connections/{connection_id}",
-    responses={404: {"description": "The remote connection does not exist"}},
+    responses={
+        404: {"description": "The remote connection does not exist"},
+        409: {"description": "Certificates still use the remote connection"},
+    },
 )
 def delete_remote_connection(connection_id: int):
     with db() as connection:
+        in_use = connection.execute(
+            "SELECT COUNT(*) AS total FROM certificates WHERE remote_connection_id = %s",
+            (connection_id,),
+        ).fetchone()
+        if in_use and in_use["total"]:
+            raise HTTPException(
+                409, "Certificates still use this remote connection; remove or change them first"
+            )
         cursor = connection.execute(
             "DELETE FROM remote_connections WHERE id = %s", (connection_id,)
         )
     if not cursor.rowcount:
         raise HTTPException(404, REMOTE_NOT_FOUND)
     return {"status": "deleted"}
+
+
+class TrustInput(BaseModel):
+    # The fingerprint the person confirmed, taken from an earlier answer of the same endpoint.
+    trust_fingerprint: str | None = Field(default=None, max_length=100)
+
+
+@app.post(
+    "/api/remote-connections/{connection_id}/test",
+    responses={
+        404: {"description": "The remote connection does not exist"},
+        409: {"description": "The host key is not trusted yet"},
+        502: {"description": "The remote machine could not be reached or refused the login"},
+    },
+)
+def try_remote_connection(connection_id: int, data: TrustInput):
+    """Logs in over SSH and opens SFTP. A host seen for the first time must be trusted first.
+
+    The first call returns the host key's fingerprint without logging in; the person compares it
+    with the machine's own and calls again with `trust_fingerprint`, which pins the key. Every
+    later connection is refused if the machine presents a different key.
+    """
+    row = load_remote_connection(connection_id)
+    if not row["host_key"]:
+        key = fetch_host_key(row["host"], row["port"])
+        fingerprint = host_key_fingerprint(key)
+        if data.trust_fingerprint != fingerprint:
+            return {
+                "status": "untrusted_host_key",
+                "key_type": key.get_name(),
+                "fingerprint": fingerprint,
+            }
+        with db() as connection:
+            connection.execute(
+                "UPDATE remote_connections SET host_key = %s WHERE id = %s",
+                (f"{key.get_name()} {key.get_base64()}", connection_id),
+            )
+        row = load_remote_connection(connection_id)
+    with ssh_session(row) as client, client.open_sftp() as sftp:
+        sftp.normalize(".")
+    return {"status": "ok"}
+
+
+@app.delete(
+    "/api/remote-connections/{connection_id}/host-key",
+    responses={404: {"description": "The remote connection does not exist"}},
+)
+def forget_host_key(connection_id: int):
+    """Un-trusts the pinned host key, for a machine whose key legitimately changed."""
+    with db() as connection:
+        cursor = connection.execute(
+            "UPDATE remote_connections SET host_key = NULL WHERE id = %s", (connection_id,)
+        )
+    if not cursor.rowcount:
+        raise HTTPException(404, REMOTE_NOT_FOUND)
+    return {"status": "forgotten"}
 
 
 @app.get("/api/health")
