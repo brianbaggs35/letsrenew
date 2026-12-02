@@ -45,4 +45,6 @@ git push origin v1.0.0
 gh release create v1.0.0 --generate-notes
 ```
 
+Python dependencies are locked with hashes: edit `backend/requirements.in` (or `requirements-dev.in`) and regenerate with `uv pip compile requirements.in --python-version 3.14 --generate-hashes --only-binary :all: -o requirements.txt` (and the same for `requirements-dev.in`) from `backend/`. Install with `pip install --require-hashes --only-binary :all: -r requirements.txt`.
+
 The current frontend toolchain uses Node 24, npm 12.2.1, Vue 3, Vite 8, and TypeScript 6.0.3. The app/test image uses Python 3.14.8.

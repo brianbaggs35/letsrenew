@@ -193,13 +193,16 @@ def test_certificate_details_reports_missing_and_expired_files(tmp_path):
 
 
 def test_database_rolls_back_exceptions():
-    with pytest.raises(RuntimeError, match="rollback"):
+    def fail_inside_transaction():
         with db() as connection:
             connection.execute(
                 "INSERT INTO providers "
                 "(name, plugin, package, config) VALUES ('rollback', 'p', 'p', 'x')"
             )
             raise RuntimeError("rollback")
+
+    with pytest.raises(RuntimeError, match="rollback"):
+        fail_inside_transaction()
     with db() as connection:
         assert connection.execute("SELECT COUNT(*) FROM providers").fetchone()[0] == 0
 
@@ -584,7 +587,8 @@ def test_certificate_import_errors_and_upsert(client, tmp_path, monkeypatch):
         == 200
     )
     tracked = client.get("/api/certificates", headers=headers).json()
-    assert len(tracked) == 1 and tracked[0]["cert_path"] == str(replacement)
+    assert len(tracked) == 1
+    assert tracked[0]["cert_path"] == str(replacement)
 
     outside_certificate = make_certificate(tmp_path / "outside.pem")
     escaped_path = certificate_dir / "escaped.pem"

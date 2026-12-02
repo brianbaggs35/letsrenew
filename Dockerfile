@@ -1,7 +1,7 @@
 FROM node:24-alpine AS frontend
 WORKDIR /build
 COPY frontend/package*.json ./
-RUN npm install --global npm@12.2.1 && npm ci
+RUN npm install --global --ignore-scripts npm@12.2.1 && npm ci --ignore-scripts
 COPY frontend/ ./
 RUN npm run build
 
@@ -21,10 +21,10 @@ RUN echo "$APT_REFRESH" > /dev/null \
     && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 COPY backend/requirements.txt ./
-# pip is upgraded first, unpinned on purpose: its vendored packages (certifi, msgpack) get
-# security fixes too.
-# hadolint ignore=DL3013
-RUN pip install --upgrade pip && pip install -r requirements.txt
+# Every package, pip itself included, is locked by version and hash in requirements.txt (see
+# backend/requirements.in) and only installed as a prebuilt wheel, so installing runs no setup
+# scripts. pip is in the lock because its vendored packages (certifi, msgpack) get security fixes.
+RUN pip install --require-hashes --only-binary :all: -r requirements.txt
 COPY backend/app.py ./app.py
 COPY --from=frontend /build/dist ./static
 RUN mkdir -p /data && chown -R 10001:10001 /data
