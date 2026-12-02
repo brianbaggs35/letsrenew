@@ -4,38 +4,18 @@ import os
 import sqlite3
 import stat
 import subprocess
-import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
+import app as application
 import pytest
+from app import db
 from cryptography import x509
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
-from fastapi.testclient import TestClient
-
-TEST_DATA_DIR = tempfile.TemporaryDirectory(prefix="letsrenew-test-")
-os.environ["DATA_DIR"] = TEST_DATA_DIR.name
-os.environ.setdefault("LETSRENEW_DATABASE_URL", "host=127.0.0.1 dbname=letsrenew user=letsrenew")
-os.environ["CERTIFICATES_DIR"] = TEST_DATA_DIR.name
-os.environ["APP_PASSWORD"] = "test-admin-password"
-os.environ["APP_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
-
-import app as application  # noqa: E402
-from app import app, db  # noqa: E402
-
-
-@pytest.fixture
-def client():
-    with db() as connection:
-        connection.execute(
-            "TRUNCATE certificates, providers, settings, remote_connections RESTART IDENTITY"
-        )
-    with TestClient(app) as test_client:
-        yield test_client
 
 
 def auth(password="test-admin-password"):
@@ -991,6 +971,8 @@ def test_remote_connections_are_saved_with_encrypted_secrets(client):
             "has_password": False,
             "has_private_key": True,
             "has_passphrase": True,
+            "host_key_type": None,
+            "host_key_fingerprint": None,
         }
     ]
     assert "secret-key-material" not in str(listed)
