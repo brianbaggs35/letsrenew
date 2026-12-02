@@ -37,7 +37,7 @@ jobs:
           cache-dependency-path: backend/requirements*.txt
 
       - name: Install dependencies
-        run: pip install -r backend/requirements-dev.txt
+        run: pip install --require-hashes --only-binary :all: -r backend/requirements-dev.txt
 
       - name: Ruff lint
         run: ruff check --output-format=github backend
@@ -144,7 +144,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install the API's dependencies
-        run: pip install -r backend/requirements.txt
+        run: pip install --require-hashes --only-binary :all: -r backend/requirements.txt
 
       - name: Install the web app's dependencies
         working-directory: frontend
@@ -152,7 +152,7 @@ jobs:
 
       - name: Install Chromium for Playwright
         working-directory: frontend
-        run: npx playwright install --with-deps chromium
+        run: ./node_modules/.bin/playwright install --with-deps chromium
 
       - name: Start the API
         run: |

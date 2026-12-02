@@ -18,12 +18,15 @@ from typing import Any
 from cryptography import x509
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 DB_PATH = DATA_DIR / "letsrenew.sqlite3"
 LE_DIR = DATA_DIR / "letsencrypt"
+PROVIDER_NOT_FOUND = "DNS provider not found"
+PRIVATE_KEY_FILENAME = "privkey.pem"
 CERTIFICATES_DIR = Path(os.environ.get("CERTIFICATES_DIR", "/certificates"))
 CREDENTIALS_DIR = Path(tempfile.gettempdir()) / "letsrenew-credentials"
 PASSWORD = os.environ.get("APP_PASSWORD", "")
@@ -107,7 +110,7 @@ cipher = initialize()
 def decrypt_config(value: str) -> dict[str, Any]:
     try:
         return json.loads(cipher.decrypt(value.encode()).decode())
-    except (InvalidToken, ValueError, json.JSONDecodeError) as exc:
+    except (InvalidToken, ValueError) as exc:
         raise HTTPException(500, "Could not decrypt saved provider credentials") from exc
 
 
@@ -175,7 +178,7 @@ def issue_certificate(
             "SELECT * FROM providers WHERE id = ?", (provider_id,)
         ).fetchone()
     if provider is None:
-        raise HTTPException(404, "DNS provider not found")
+        raise HTTPException(404, PROVIDER_NOT_FOUND)
     config = decrypt_config(provider["config"])
     plugin = provider["plugin"]
     ensure_plugin(provider["package"])
@@ -221,7 +224,7 @@ def issue_certificate(
         raise HTTPException(502, f"Certificate issuance failed: {result.stderr[-3000:]}")
 
     cert_path = LE_DIR / "live" / name / "fullchain.pem"
-    key_path = LE_DIR / "live" / name / "privkey.pem"
+    key_path = LE_DIR / "live" / name / PRIVATE_KEY_FILENAME
     deploy_certificate(cert_path, key_path, deploy_path)
     with db() as connection:
         connection.execute(
@@ -248,7 +251,7 @@ def deploy_certificate(cert_path: Path, key_path: Path, destination: str | None)
         return
     target_dir = Path(destination)
     target_dir.mkdir(parents=True, exist_ok=True)
-    for source, filename in ((cert_path, "fullchain.pem"), (key_path, "privkey.pem")):
+    for source, filename in ((cert_path, "fullchain.pem"), (key_path, PRIVATE_KEY_FILENAME)):
         if not source.is_file():
             raise HTTPException(500, f"Certificate file is missing: {source}")
         destination_file = target_dir / filename
@@ -260,17 +263,18 @@ def deploy_certificate(cert_path: Path, key_path: Path, destination: str | None)
         with tempfile.NamedTemporaryFile(dir=target_file.parent, delete=False) as temporary:
             temporary_path = Path(temporary.name)
         shutil.copyfile(source, temporary_path)
-        temporary_path.chmod(0o600 if filename == "privkey.pem" else 0o644)
+        temporary_path.chmod(0o600 if filename == PRIVATE_KEY_FILENAME else 0o644)
         temporary_path.replace(target_file)
 
 
 def run_renewal(row: sqlite3.Row, force: bool = False) -> subprocess.CompletedProcess[str]:
+    certificate = dict(row)
     with db() as connection:
         provider = connection.execute(
-            "SELECT * FROM providers WHERE id = ?", (row["provider_id"],)
+            "SELECT * FROM providers WHERE id = ?", (certificate["provider_id"],)
         ).fetchone()
     if provider is None:
-        raise HTTPException(409, f"DNS provider for {row['name']} is missing")
+        raise HTTPException(409, f"DNS provider for {certificate['name']} is missing")
     ensure_plugin(provider["package"])
     config = decrypt_config(provider["config"])
     command = [
@@ -278,7 +282,7 @@ def run_renewal(row: sqlite3.Row, force: bool = False) -> subprocess.CompletedPr
         "renew",
         "--non-interactive",
         "--cert-name",
-        row["name"],
+        certificate["name"],
         "--config-dir",
         str(LE_DIR),
         "--work-dir",
@@ -325,12 +329,11 @@ async def renewal_loop() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     task = asyncio.create_task(renewal_loop())
-    yield
-    task.cancel()
     try:
-        await task
-    except asyncio.CancelledError:
-        pass
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 app = FastAPI(title="LetsRenew", lifespan=lifespan)
@@ -343,13 +346,11 @@ async def authenticate(request: Request, call_next):
     authorization = request.headers.get("authorization", "")
     supplied = authorization.removeprefix("Bearer ")
     if not hmac.compare_digest(supplied, PASSWORD):
-        return await unauthorized()
+        return unauthorized()
     return await call_next(request)
 
 
-async def unauthorized():
-    from fastapi.responses import JSONResponse
-
+def unauthorized() -> JSONResponse:
     return JSONResponse({"detail": "Authentication required"}, status_code=401)
 
 
@@ -395,7 +396,7 @@ def resolve_certificate_path(path: str) -> Path:
     return Path(resolved_path)
 
 
-@app.post("/api/login")
+@app.post("/api/login", responses={401: {"description": "The password is incorrect"}})
 def login(data: LoginInput):
     if not hmac.compare_digest(data.password, PASSWORD):
         raise HTTPException(401, "Incorrect password")
@@ -409,7 +410,10 @@ def list_certificates():
     return [certificate_details(row) for row in rows]
 
 
-@app.post("/api/certificates/import")
+@app.post(
+    "/api/certificates/import",
+    responses={422: {"description": "A path is outside the mounted directory or unreadable"}},
+)
 def import_certificate(data: ImportInput):
     cert_path = resolve_certificate_path(data.cert_path)
     try:
@@ -443,7 +447,10 @@ def import_certificate(data: ImportInput):
     return {"status": "imported"}
 
 
-@app.delete("/api/certificates/{certificate_id}")
+@app.delete(
+    "/api/certificates/{certificate_id}",
+    responses={404: {"description": "The certificate is not tracked"}},
+)
 def delete_certificate(certificate_id: int):
     with db() as connection:
         cursor = connection.execute("DELETE FROM certificates WHERE id = ?", (certificate_id,))
@@ -492,7 +499,13 @@ def save_provider(data: ProviderInput):
     return {"id": provider_id}
 
 
-@app.delete("/api/providers/{provider_id}")
+@app.delete(
+    "/api/providers/{provider_id}",
+    responses={
+        404: {"description": "The DNS provider does not exist"},
+        409: {"description": "Managed certificates still use the DNS provider"},
+    },
+)
 def delete_provider(provider_id: int):
     with db() as connection:
         managed_certificates = connection.execute(
@@ -505,23 +518,38 @@ def delete_provider(provider_id: int):
             )
         cursor = connection.execute("DELETE FROM providers WHERE id = ?", (provider_id,))
     if not cursor.rowcount:
-        raise HTTPException(404, "DNS provider not found")
+        raise HTTPException(404, PROVIDER_NOT_FOUND)
     return {"status": "deleted"}
 
 
-@app.post("/api/providers/{provider_id}/install")
+@app.post(
+    "/api/providers/{provider_id}/install",
+    responses={
+        404: {"description": "The DNS provider does not exist"},
+        502: {"description": "The DNS plugin package could not be installed"},
+    },
+)
 def install_provider(provider_id: int):
     with db() as connection:
         provider = connection.execute(
             "SELECT package FROM providers WHERE id = ?", (provider_id,)
         ).fetchone()
     if provider is None:
-        raise HTTPException(404, "DNS provider not found")
+        raise HTTPException(404, PROVIDER_NOT_FOUND)
     ensure_plugin(provider["package"])
     return {"status": "installed"}
 
 
-@app.post("/api/certificates/issue", status_code=202)
+@app.post(
+    "/api/certificates/issue",
+    status_code=202,
+    responses={
+        404: {"description": "The chosen DNS provider does not exist"},
+        422: {"description": "A domain name or DNS plugin option is invalid"},
+        500: {"description": "The saved provider credentials could not be decrypted"},
+        502: {"description": "The DNS plugin or Certbot failed"},
+    },
+)
 async def issue(data: IssueInput):
     domains = [domain.strip().lower() for domain in data.domains]
     if any(not re.fullmatch(r"\*\.[a-z0-9.-]+|[a-z0-9.-]+", domain) for domain in domains):
@@ -532,7 +560,15 @@ async def issue(data: IssueInput):
     return {"status": "issued"}
 
 
-@app.post("/api/certificates/{certificate_id}/renew")
+@app.post(
+    "/api/certificates/{certificate_id}/renew",
+    responses={
+        404: {"description": "No managed certificate has this id"},
+        409: {"description": "The certificate's DNS provider was removed"},
+        500: {"description": "Saved credentials or certificate files are unreadable"},
+        502: {"description": "The DNS plugin or Certbot failed"},
+    },
+)
 async def renew(certificate_id: int):
     with db() as connection:
         row = connection.execute(
