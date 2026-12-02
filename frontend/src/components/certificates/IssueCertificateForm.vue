@@ -50,7 +50,13 @@ async function issue() {
       <form class="grid gap-4" @submit.prevent="issue">
         <Field>
           <FieldLabel for="issue-name">Certificate name</FieldLabel>
-          <Input id="issue-name" v-model="form.name" placeholder="example.com" required />
+          <Input
+            id="issue-name"
+            aria-label="Certificate name"
+            v-model="form.name"
+            placeholder="example.com"
+            required
+          />
         </Field>
         <Field>
           <FieldLabel for="issue-domains">Domains</FieldLabel>

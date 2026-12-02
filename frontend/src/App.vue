@@ -16,7 +16,7 @@ const view = ref<View>("certificates");
 onMounted(workspace.load);
 // Signing in swaps the login panel out, so loading is tied to the session, not to a login event.
 watch(session.authenticated, (signedIn) => {
-  if (signedIn) workspace.load();
+  if (signedIn) void workspace.load();
 });
 </script>
 

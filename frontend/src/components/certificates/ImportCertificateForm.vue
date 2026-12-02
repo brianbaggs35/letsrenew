@@ -24,12 +24,19 @@ async function importCertificate() {
       <form class="grid gap-4" @submit.prevent="importCertificate">
         <Field>
           <FieldLabel for="import-name">Label</FieldLabel>
-          <Input id="import-name" v-model="form.name" placeholder="Internal API" required />
+          <Input
+            id="import-name"
+            aria-label="Label"
+            v-model="form.name"
+            placeholder="Internal API"
+            required
+          />
         </Field>
         <Field>
           <FieldLabel for="import-cert">Certificate file path</FieldLabel>
           <Input
             id="import-cert"
+            aria-label="Certificate file path"
             v-model="form.cert_path"
             placeholder="/certificates/live/example.com/fullchain.pem"
             required
@@ -42,6 +49,7 @@ async function importCertificate() {
           </FieldLabel>
           <Input
             id="import-key"
+            aria-label="Private key file path"
             v-model="form.key_path"
             placeholder="/certificates/live/example.com/privkey.pem"
           />
