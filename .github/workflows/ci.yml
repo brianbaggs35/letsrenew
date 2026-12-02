@@ -252,12 +252,17 @@ jobs:
           username: ${{ secrets.CHAINGUARD_PULL_USERNAME }}
           password: ${{ secrets.CHAINGUARD_PULL_PASSWORD }}
 
+      - name: Today's date, to refresh the image's OS packages daily
+        id: date
+        run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
       - name: Build the image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           load: true
           tags: letsrenew:ci
+          build-args: APT_REFRESH=${{ steps.date.outputs.today }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -398,14 +403,15 @@ jobs:
             new_code="&sinceLeakPeriod=true"
           fi
           sonar() {
-            curl -sS -H "Authorization: Bearer $SONAR_TOKEN" "https://sonarcloud.io/api/$1&$scope"
+            local path="$1"
+            curl -sS -H "Authorization: Bearer $SONAR_TOKEN" "https://sonarcloud.io/api/$path&$scope"
           }
           # Prints the heading and the lines piped in, or nothing when there are none.
           section() {
-            local lines
+            local heading="$1" lines
             lines="$(cat)"
             if [[ -n "$lines" ]]; then
-              printf '%s\n%s\n\n' "$1" "$lines"
+              printf '%s\n%s\n\n' "$heading" "$lines"
             fi
           }
           sonar "qualitygates/project_status?projectKey=$project" | jq -r '

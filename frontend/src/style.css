@@ -92,7 +92,9 @@ body {
   font-size: 12px;
 }
 .summary-number {
-  font: 700 29px Manrope;
+  font:
+    700 29px Manrope,
+    sans-serif;
   color: #102a43;
 }
 .summary-caption {
@@ -124,7 +126,9 @@ body {
   background: none;
   color: #8393a3;
   padding: 12px 2px;
-  font: 600 13px "DM Sans";
+  font:
+    600 13px "DM Sans",
+    sans-serif;
   cursor: pointer;
   border-bottom: 2px solid transparent;
 }
@@ -149,7 +153,9 @@ body {
 }
 .section-heading h2,
 .form-panel h2 {
-  font: 700 17px Manrope;
+  font:
+    700 17px Manrope,
+    sans-serif;
   margin: 0 0 5px;
 }
 .form-panel > p:not(.eyebrow) {
@@ -213,19 +219,21 @@ body {
   border-radius: 20px;
   padding: 5px 8px;
   font-size: 9px;
-  color: #718293;
+  color: #566676;
   white-space: nowrap;
 }
 .badge.managed {
   background: #e8f7f0;
-  color: #16805e;
+  color: #0f6b4d;
 }
 .button {
   border: 1px solid #d9e3eb;
   background: #fff;
   border-radius: 6px;
   padding: 9px 13px;
-  font: 600 11px "DM Sans";
+  font:
+    600 11px "DM Sans",
+    sans-serif;
   color: #395268;
   cursor: pointer;
 }
@@ -293,7 +301,9 @@ select {
   border: 1px solid #dce5ec;
   border-radius: 5px;
   padding: 9px 10px;
-  font: 12px "DM Sans";
+  font:
+    12px "DM Sans",
+    sans-serif;
   color: #243b50;
   background: #fff;
   outline: none;
