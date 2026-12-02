@@ -1,3 +1,11 @@
 # Findings Trivy reports that are deliberate. Each one needs a statement saying why; CI passes
 # this file to Trivy, and every other HIGH or CRITICAL finding fails the build.
-vulnerabilities: []
+vulnerabilities:
+  - id: CVE-2025-47273
+    paths:
+      - "usr/local/lib/python*/site-packages/pip/_vendor/pkg_resources/**"
+    statement: >-
+      Dated 2026-12-02. This is pip's own vendored copy of pkg_resources (setuptools 70.3.0),
+      which the latest pip still ships. The flaw is a path traversal in setuptools'
+      package_index module, which pip does not vendor or call. Remove this entry when pip
+      vendors setuptools 78.1.1 or later.
