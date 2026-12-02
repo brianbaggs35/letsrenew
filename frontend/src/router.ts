@@ -1,0 +1,39 @@
+import { createRouter, createWebHashHistory, type RouterHistory } from "vue-router";
+import CertificatesView from "@/views/CertificatesView.vue";
+import SettingsView from "@/views/SettingsView.vue";
+import DnsProvidersSettings from "@/components/settings/DnsProvidersSettings.vue";
+import LetsEncryptSettings from "@/components/settings/LetsEncryptSettings.vue";
+import RemoteConnectionsSettings from "@/components/settings/RemoteConnectionsSettings.vue";
+
+/**
+ * The app's pages. Hash URLs (`/#/settings`) keep every address working without the web server
+ * having to know about them. A history can be passed in for tests.
+ */
+export function createAppRouter(history: RouterHistory = createWebHashHistory()) {
+  return createRouter({
+    history,
+    routes: [
+      { path: "/", redirect: "/certificates" },
+      { path: "/certificates", name: "certificates", component: CertificatesView },
+      {
+        path: "/settings",
+        component: SettingsView,
+        redirect: "/settings/letsencrypt",
+        children: [
+          { path: "letsencrypt", name: "settings-letsencrypt", component: LetsEncryptSettings },
+          {
+            path: "dns-providers",
+            name: "settings-dns-providers",
+            component: DnsProvidersSettings,
+          },
+          {
+            path: "remote-connections",
+            name: "settings-remote-connections",
+            component: RemoteConnectionsSettings,
+          },
+        ],
+      },
+      { path: "/:pathMatch(.*)*", redirect: "/certificates" },
+    ],
+  });
+}

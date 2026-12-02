@@ -11,15 +11,30 @@ async function signIn(page: Page) {
   await expect(page.getByRole("heading", { name: "Your certificates" })).toBeVisible();
 }
 
-test("admin signs in and can add an encrypted DNS provider", async ({ page }) => {
+/** Opens a page from the menu, which is behind the menu button on a phone. */
+async function openFromMenu(page: Page, name: string) {
+  const link = page.getByRole("link", { name, exact: true });
+  if (!(await link.isVisible())) {
+    await page.getByRole("button", { name: "Collapse or expand the menu" }).click();
+  }
+  await link.click();
+}
+
+async function expectNoViolations(page: Page, scope?: string) {
+  const builder = new AxeBuilder({ page });
+  const results = await (scope ? builder.include(scope) : builder).analyze();
+  expect(results.violations).toEqual([]);
+}
+
+test("admin signs in and can add and delete an encrypted DNS provider", async ({ page }) => {
   await signIn(page);
   await expect(page.getByText("No certificates tracked yet.")).toBeVisible();
 
-  await page.getByRole("button", { name: "DNS providers" }).click();
-  await page.getByLabel("Provider preset").selectOption("ionos");
-  await page
-    .getByLabel("Credentials JSON")
-    .fill('{"dns_ionos_prefix":"test","dns_ionos_secret":"secret"}');
+  await openFromMenu(page, "Settings");
+  await page.getByRole("tab", { name: "DNS providers" }).click();
+  await page.getByLabel("Provider", { exact: true }).selectOption("ionos");
+  await page.getByLabel("API key prefix").fill("test");
+  await page.getByLabel("API key secret").fill("secret");
   await page.getByRole("button", { name: "Save encrypted credentials" }).click();
 
   await expect(
@@ -32,12 +47,47 @@ test("admin signs in and can add an encrypted DNS provider", async ({ page }) =>
   await provider.getByRole("button", { name: "Delete provider" }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("Delete IONOS?");
-  const violations = (await new AxeBuilder({ page }).include('[role="alertdialog"]').analyze())
-    .violations;
-  expect(violations).toEqual([]);
+  await expectNoViolations(page, '[role="alertdialog"]');
   await dialog.getByRole("button", { name: "Delete provider" }).click();
   await expect(page.getByText("Provider removed.").first()).toBeVisible();
   await expect(page.getByText("No DNS providers configured.")).toBeVisible();
+});
+
+test("the Let's Encrypt settings are saved and kept", async ({ page }) => {
+  await signIn(page);
+  await openFromMenu(page, "Settings");
+  await page.getByLabel("Account email").fill("admin@example.com");
+  await page.getByLabel("Renew this many days before expiry").fill("21");
+  await page.getByRole("switch", { name: "Use the staging environment" }).click();
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Settings saved.").first()).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByLabel("Account email")).toHaveValue("admin@example.com");
+  await expect(page.getByLabel("Renew this many days before expiry")).toHaveValue("21");
+  await expect(page.getByRole("switch", { name: "Use the staging environment" })).toBeChecked();
+});
+
+test("a remote connection is saved without exposing its secrets, then removed", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/#/settings/remote-connections");
+  await page.getByLabel("Name", { exact: true }).fill("Web 1");
+  await page.getByLabel("Host").fill("web1.example.com");
+  await page.getByLabel("SSH port").fill("2222");
+  await page.getByLabel("Username").fill("deploy");
+  await page.getByLabel("Private key", { exact: true }).fill("-----BEGIN OPENSSH PRIVATE KEY-----");
+  await page.getByRole("button", { name: "Save remote connection" }).click();
+  await expect(page.getByText(/Remote connection saved/).first()).toBeVisible();
+
+  const row = page.locator("article").filter({ hasText: "Web 1" });
+  await expect(row).toContainText("deploy@web1.example.com:2222");
+  await expect(page.locator("body")).not.toContainText("BEGIN OPENSSH PRIVATE KEY");
+
+  await row.getByRole("button", { name: "Delete Web 1" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete connection" }).click();
+  await expect(page.getByText("Remote connection removed.").first()).toBeVisible();
 });
 
 test("the theme can be switched and is remembered", async ({ page }) => {
@@ -48,14 +98,35 @@ test("the theme can be switched and is remembered", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(dark);
 });
 
+test("the menu collapses and expands", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  const sidebar = page.locator('[data-slot="sidebar"]');
+  await expect(sidebar).toHaveAttribute("data-state", "expanded");
+  await page.getByRole("button", { name: "Collapse or expand the menu" }).click();
+  await expect(sidebar).toHaveAttribute("data-state", "collapsed");
+  await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
+  await page.getByRole("button", { name: "Collapse or expand the menu" }).click();
+  await expect(sidebar).toHaveAttribute("data-state", "expanded");
+});
+
 for (const width of [320, 390, 768, 1280]) {
-  test(`the layout fits a ${width}px wide screen without scrolling sideways`, async ({ page }) => {
+  test(`every page fits a ${width}px wide screen without scrolling sideways`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await signIn(page);
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    );
-    expect(overflow).toBeLessThanOrEqual(0);
+    for (const path of [
+      "/#/certificates",
+      "/#/settings/letsencrypt",
+      "/#/settings/dns-providers",
+      "/#/settings/remote-connections",
+    ]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow, path).toBeLessThanOrEqual(0);
+    }
   });
 }
 
@@ -64,14 +135,18 @@ for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
-    const login = await new AxeBuilder({ page }).analyze();
-    expect(login.violations).toEqual([]);
+    await expectNoViolations(page);
 
     await signIn(page);
-    for (const view of ["Certificates", "DNS providers"]) {
-      await page.getByRole("button", { name: view }).click();
-      const results = await new AxeBuilder({ page }).analyze();
-      expect(results.violations).toEqual([]);
+    for (const path of [
+      "/#/certificates",
+      "/#/settings/letsencrypt",
+      "/#/settings/dns-providers",
+      "/#/settings/remote-connections",
+    ]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await expectNoViolations(page);
     }
   });
 }

@@ -17,7 +17,7 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.{ts,vue}"],
-      exclude: ["src/**/*.test.ts", "src/components/ui/**"],
+      exclude: ["src/**/*.test.ts", "src/test-helpers.ts", "src/components/ui/**"],
       reporter: ["text", "html", "lcov", "json"],
       thresholds: { statements: 90, branches: 90, functions: 90, lines: 90 },
     },
