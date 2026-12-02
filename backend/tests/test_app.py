@@ -679,7 +679,11 @@ def test_delete_certificate_and_health(client):
     certificate_id = insert_certificate()
     assert client.delete(f"/api/certificates/{certificate_id}", headers=auth()).status_code == 200
     assert client.delete("/api/certificates/999", headers=auth()).status_code == 404
-    assert client.get("/api/health", headers=auth()).json() == {"status": "ok"}
+    assert client.get("/api/health", headers=auth()).json() == {
+        "status": "ok",
+        "version": application.APP_VERSION,
+    }
+    assert application.APP_VERSION == "1.0.2"
 
 
 def test_static_file_mount_uses_existing_directory(tmp_path):
