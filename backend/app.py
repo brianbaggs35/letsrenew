@@ -45,6 +45,7 @@ APP_VERSION = "1.0.2"
 PROVIDER_NOT_FOUND = "DNS provider not found"
 CERTIFICATE_NOT_FOUND = "Certificate not found"
 PRIVATE_KEY_FILENAME = "privkey.pem"
+CERTIFICATE_FILENAME = "fullchain.pem"
 REMOTE_NOT_FOUND = "Remote connection not found"
 SSH_TIMEOUT = 15
 CERTIFICATES_DIR = Path(os.environ.get("CERTIFICATES_DIR", "/certificates"))
@@ -528,7 +529,7 @@ def issue_certificate(
     if result.returncode:
         raise HTTPException(502, f"Certificate issuance failed: {result.stderr[-3000:]}")
 
-    cert_path = LE_DIR / "live" / name / "fullchain.pem"
+    cert_path = LE_DIR / "live" / name / CERTIFICATE_FILENAME
     key_path = LE_DIR / "live" / name / PRIVATE_KEY_FILENAME
     location = "remote" if remote_connection_id else "local"
     deliver_certificate(
@@ -685,7 +686,7 @@ def deploy_remote_certificate(
     """
     files = []
     for source, filename, mode in (
-        (cert_path, "fullchain.pem", 0o644),
+        (cert_path, CERTIFICATE_FILENAME, 0o644),
         (key_path, PRIVATE_KEY_FILENAME, 0o600),
     ):
         if not source.is_file():
@@ -730,7 +731,7 @@ def deploy_certificate(cert_path: Path, key_path: Path, destination: str | None)
         return
     target_dir = Path(destination)
     target_dir.mkdir(parents=True, exist_ok=True)
-    for source, filename in ((cert_path, "fullchain.pem"), (key_path, PRIVATE_KEY_FILENAME)):
+    for source, filename in ((cert_path, CERTIFICATE_FILENAME), (key_path, PRIVATE_KEY_FILENAME)):
         if not source.is_file():
             raise HTTPException(500, f"Certificate file is missing: {source}")
         destination_file = target_dir / filename
@@ -947,7 +948,12 @@ def list_certificates():
 
 @app.post(
     "/api/certificates/import",
-    responses={422: {"description": "A path is outside the mounted directory or unreadable"}},
+    responses={
+        404: {"description": "The remote connection does not exist"},
+        409: {"description": "The remote connection's host key is not trusted yet"},
+        422: {"description": "A path is outside the mounted directory or unreadable"},
+        502: {"description": "The remote machine could not be reached or refused the login"},
+    },
 )
 def import_certificate(data: ImportInput):
     if data.location == "remote":
@@ -1018,6 +1024,7 @@ def import_remote_certificate(data: ImportInput) -> dict[str, str]:
     responses={
         404: {"description": "The certificate is not tracked"},
         409: {"description": "Only imported remote certificates are read from the other machine"},
+        422: {"description": "The certificate file on the remote machine cannot be read"},
         502: {"description": "The remote machine could not be reached"},
     },
 )
@@ -1131,7 +1138,8 @@ def install_provider(provider_id: int):
     "/api/certificates/issue",
     status_code=202,
     responses={
-        404: {"description": "The chosen DNS provider does not exist"},
+        404: {"description": "The chosen DNS provider or remote connection does not exist"},
+        409: {"description": "The remote connection's host key is not trusted yet"},
         422: {"description": "A domain name, DNS plugin option or the account email is invalid"},
         500: {"description": "The saved provider credentials could not be decrypted"},
         502: {"description": "The DNS plugin or Certbot failed"},
