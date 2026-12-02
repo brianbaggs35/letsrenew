@@ -179,7 +179,9 @@ onMounted(load);
     <header class="topbar">
       <a class="brand" href="/">LetsRenew<span>.</span></a>
       <span class="subtitle">Certificate operations</span>
-      <button v-if="authenticated" class="button subtle" @click="logout">Sign out</button>
+      <button v-if="authenticated" class="button subtle" type="button" @click="logout">
+        Sign out
+      </button>
     </header>
 
     <section v-if="!authenticated" class="login-panel panel">
@@ -220,10 +222,14 @@ onMounted(load);
       <p v-if="error" class="alert error">{{ error }}</p>
 
       <nav class="tabs">
-        <button :class="{ selected: tab === 'certificates' }" @click="tab = 'certificates'">
+        <button
+          :class="{ selected: tab === 'certificates' }"
+          type="button"
+          @click="tab = 'certificates'"
+        >
           Certificates
         </button>
-        <button :class="{ selected: tab === 'providers' }" @click="tab = 'providers'">
+        <button :class="{ selected: tab === 'providers' }" type="button" @click="tab = 'providers'">
           DNS providers
         </button>
       </nav>
@@ -268,6 +274,7 @@ onMounted(load);
             <button
               v-if="cert.managed"
               class="button small"
+              type="button"
               @click="
                 action(
                   `/api/certificates/${cert.id}/renew`,
@@ -280,6 +287,7 @@ onMounted(load);
             </button>
             <button
               class="icon-button"
+              type="button"
               title="Remove from tracking"
               @click="
                 action(
@@ -323,7 +331,7 @@ onMounted(load);
                 v-model="issueForm.deploy_path"
                 placeholder="/deploy/example.com"
             /></label>
-            <button class="button primary full" :disabled="busy || !providers.length">
+            <button class="button primary full" type="submit" :disabled="busy || !providers.length">
               {{ busy ? "Issuing certificate…" : "Issue certificate" }}
             </button>
             <small v-if="!providers.length"
@@ -403,7 +411,7 @@ onMounted(load);
                 placeholder='{"propagation-seconds":"60"}'
               ></textarea>
             </label>
-            <button class="button primary full">Save encrypted credentials</button>
+            <button class="button primary full" type="submit">Save encrypted credentials</button>
           </form>
         </div>
         <div class="panel">
@@ -425,6 +433,7 @@ onMounted(load);
             }}</span>
             <button
               class="icon-button"
+              type="button"
               title="Delete provider"
               @click="action(`/api/providers/${provider.id}`, 'DELETE', 'Provider removed.')"
             >

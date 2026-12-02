@@ -96,6 +96,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Today's date, to refresh the image's OS packages daily
+        id: date
+        run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
       - name: Build the image
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -106,6 +110,7 @@ jobs:
           tags: letsrenew:release
           provenance: false
           sbom: false
+          build-args: APT_REFRESH=${{ steps.date.outputs.today }}
           labels: |
             org.opencontainers.image.title=Let's Renew
             org.opencontainers.image.description=Create, verify and renew Let's Encrypt certificates on local and remote machines
@@ -190,6 +195,7 @@ jobs:
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           provenance: false
           sbom: false
+          build-args: APT_REFRESH=${{ steps.date.outputs.today }}
           labels: |
             org.opencontainers.image.title=Let's Renew
             org.opencontainers.image.description=Create, verify and renew Let's Encrypt certificates on local and remote machines
