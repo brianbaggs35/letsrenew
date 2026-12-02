@@ -26,8 +26,8 @@ async function importCertificate() {
           <FieldLabel for="import-name">Label</FieldLabel>
           <Input
             id="import-name"
-            aria-label="Label"
             v-model="form.name"
+            aria-label="Label"
             placeholder="Internal API"
             required
           />
@@ -36,8 +36,8 @@ async function importCertificate() {
           <FieldLabel for="import-cert">Certificate file path</FieldLabel>
           <Input
             id="import-cert"
-            aria-label="Certificate file path"
             v-model="form.cert_path"
+            aria-label="Certificate file path"
             placeholder="/certificates/live/example.com/fullchain.pem"
             required
           />
@@ -49,8 +49,8 @@ async function importCertificate() {
           </FieldLabel>
           <Input
             id="import-key"
-            aria-label="Private key file path"
             v-model="form.key_path"
+            aria-label="Private key file path"
             placeholder="/certificates/live/example.com/privkey.pem"
           />
         </Field>
