@@ -143,7 +143,7 @@ describe("Certificates index and certificate page", () => {
     expect(text).toContain("Remote");
     expect(text).toContain("Web 1");
     expect(text).toContain("Monitor only");
-    expect(wrapper.get('[role="status"]').text()).toBe("Showing 4 of 4 certificates");
+    expect(wrapper.get("output").text()).toBe("Showing 4 of 4 certificates");
     expect(wrapper.find('a[href="/certificates/new"]').exists()).toBe(true);
   });
 
@@ -152,7 +152,7 @@ describe("Certificates index and certificate page", () => {
     const wrapper = await mountApp("test-token");
     await field(wrapper, "Type").setValue("remote");
     expect(rows(wrapper)).toEqual(["far.example"]);
-    expect(wrapper.get('[role="status"]').text()).toBe("Showing 1 of 4 certificates");
+    expect(wrapper.get("output").text()).toBe("Showing 1 of 4 certificates");
 
     await field(wrapper, "Search").setValue("nothing like it");
     expect(wrapper.text()).toContain("No certificates match these filters.");

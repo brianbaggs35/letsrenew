@@ -39,7 +39,7 @@ function askToRemove(id: number) {
 }
 
 function confirmRemove() {
-  if (removing.value !== null) workspace.remove(removing.value);
+  if (removing.value !== null) void workspace.remove(removing.value);
 }
 </script>
 

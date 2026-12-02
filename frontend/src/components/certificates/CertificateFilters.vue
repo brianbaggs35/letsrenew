@@ -67,9 +67,9 @@ defineEmits<{ clear: [] }>();
       </FormField>
     </div>
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <p class="text-muted-foreground text-sm" role="status">
+      <output class="text-muted-foreground text-sm">
         Showing {{ shown }} of {{ total }} {{ total === 1 ? "certificate" : "certificates" }}
-      </p>
+      </output>
       <Button
         v-if="isFiltering(filter)"
         type="button"
