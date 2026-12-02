@@ -57,7 +57,13 @@ async function save() {
       <form class="grid gap-4" @submit.prevent="save">
         <Field>
           <FieldLabel for="provider-preset">Provider preset</FieldLabel>
-          <NativeSelect id="provider-preset" v-model="preset" class="w-full" @change="choosePreset">
+          <NativeSelect
+            id="provider-preset"
+            v-model="preset"
+            aria-label="Provider preset"
+            class="w-full"
+            @change="choosePreset"
+          >
             <NativeSelectOption value="">Custom plugin…</NativeSelectOption>
             <NativeSelectOption v-for="item in catalog" :key="item.plugin" :value="item.plugin">
               {{ item.name }}
@@ -66,18 +72,25 @@ async function save() {
         </Field>
         <Field>
           <FieldLabel for="provider-name">Configuration name</FieldLabel>
-          <Input id="provider-name" v-model="form.name" required />
+          <Input id="provider-name" v-model="form.name" aria-label="Configuration name" required />
         </Field>
         <div class="grid gap-4 sm:grid-cols-2">
           <Field>
             <FieldLabel for="provider-plugin">Plugin identifier</FieldLabel>
-            <Input id="provider-plugin" v-model="form.plugin" placeholder="ionos" required />
+            <Input
+              id="provider-plugin"
+              v-model="form.plugin"
+              aria-label="Plugin identifier"
+              placeholder="ionos"
+              required
+            />
           </Field>
           <Field>
             <FieldLabel for="provider-package">Python package</FieldLabel>
             <Input
               id="provider-package"
               v-model="form.package"
+              aria-label="Python package"
               placeholder="certbot-dns-ionos"
               required
             />
@@ -88,6 +101,7 @@ async function save() {
           <Textarea
             id="provider-credentials"
             v-model="form.credentials"
+            aria-label="Credentials JSON"
             class="font-mono"
             rows="4"
             placeholder='{"dns_ionos_prefix":"…","dns_ionos_secret":"…"}'
@@ -100,6 +114,7 @@ async function save() {
           <Textarea
             id="provider-options"
             v-model="form.options"
+            aria-label="Plugin options JSON"
             class="font-mono"
             rows="3"
             placeholder='{"propagation-seconds":"60"}'

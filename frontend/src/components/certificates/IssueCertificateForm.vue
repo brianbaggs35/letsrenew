@@ -63,6 +63,7 @@ async function issue() {
           <Textarea
             id="issue-domains"
             v-model="form.domains"
+            aria-label="Domains"
             placeholder="example.com, www.example.com"
             required
             rows="2"
@@ -70,11 +71,23 @@ async function issue() {
         </Field>
         <Field>
           <FieldLabel for="issue-email">Account email</FieldLabel>
-          <Input id="issue-email" v-model="form.email" type="email" required />
+          <Input
+            id="issue-email"
+            v-model="form.email"
+            aria-label="Account email"
+            type="email"
+            required
+          />
         </Field>
         <Field>
           <FieldLabel for="issue-provider">DNS provider</FieldLabel>
-          <NativeSelect id="issue-provider" v-model="form.provider_id" class="w-full" required>
+          <NativeSelect
+            id="issue-provider"
+            v-model="form.provider_id"
+            aria-label="DNS provider"
+            class="w-full"
+            required
+          >
             <NativeSelectOption :value="0" disabled>Select provider</NativeSelectOption>
             <NativeSelectOption
               v-for="provider in providers"
@@ -93,6 +106,7 @@ async function issue() {
           <Input
             id="issue-deploy"
             v-model="form.deploy_path"
+            aria-label="Deployment directory"
             :disabled="form.serve_app"
             placeholder="/deploy/example.com"
           />
