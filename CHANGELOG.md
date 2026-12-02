@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.3
 
 - The web app is rebuilt with shadcn/vue, Tailwind CSS and Vite: a responsive layout, a light and dark theme, toasts for results, and a summary of expiring certificates (LR-9). The components are documented in docs/frontend.md.
 - Shared components (page header, section card, stat card, empty state, item row, status badge, form field, confirm dialog); removing a certificate or DNS provider now asks for confirmation (LR-7).
