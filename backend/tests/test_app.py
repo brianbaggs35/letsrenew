@@ -31,7 +31,9 @@ from app import app, db  # noqa: E402
 @pytest.fixture
 def client():
     with db() as connection:
-        connection.execute("TRUNCATE certificates, providers RESTART IDENTITY")
+        connection.execute(
+            "TRUNCATE certificates, providers, settings, remote_connections RESTART IDENTITY"
+        )
     with TestClient(app) as test_client:
         yield test_client
 
@@ -791,3 +793,261 @@ def test_initialize_leaves_a_sqlite_database_alone_when_postgres_has_rows(
         names = [row["name"] for row in connection.execute("SELECT name FROM providers")]
     assert "Old DNS" not in names
     assert legacy_path.exists()
+
+
+def test_settings_have_defaults_and_are_saved(client):
+    assert client.get("/api/settings", headers=auth()).json() == {
+        "acme_email": "",
+        "acme_staging": False,
+        "renew_before_days": application.RENEW_BEFORE_DAYS,
+    }
+    saved = client.put(
+        "/api/settings",
+        headers=auth(),
+        json={"acme_email": "admin@example.test", "acme_staging": True, "renew_before_days": 21},
+    )
+    assert saved.status_code == 200
+    expected = {"acme_email": "admin@example.test", "acme_staging": True, "renew_before_days": 21}
+    assert saved.json() == expected
+    assert client.get("/api/settings", headers=auth()).json() == expected
+    client.put("/api/settings", headers=auth(), json={"acme_email": ""})
+    assert client.get("/api/settings", headers=auth()).json()["acme_email"] == ""
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"acme_email": "not-an-email"},
+        {"renew_before_days": 0},
+        {"renew_before_days": 90},
+    ],
+)
+def test_settings_reject_invalid_values(client, payload):
+    assert client.put("/api/settings", headers=auth(), json=payload).status_code == 422
+
+
+def test_issue_uses_the_saved_account_email_and_staging(client, monkeypatch):
+    provider_id = create_provider(client)
+    issued = []
+    monkeypatch.setattr(application, "issue_certificate", lambda *args: issued.append(args))
+    body = {"name": "a.example", "domains": ["a.example"], "provider_id": provider_id}
+
+    missing = client.post("/api/certificates/issue", headers=auth(), json=body)
+    assert missing.status_code == 422
+    assert "Settings" in missing.json()["detail"]
+    assert not issued
+
+    client.put("/api/settings", headers=auth(), json={"acme_email": "saved@example.test"})
+    assert client.post("/api/certificates/issue", headers=auth(), json=body).status_code == 202
+    assert issued[-1][2] == "saved@example.test"
+    client.post(
+        "/api/certificates/issue", headers=auth(), json={**body, "email": "own@example.test"}
+    )
+    assert issued[-1][2] == "own@example.test"
+
+
+def test_staging_setting_adds_the_certbot_staging_flag(client, monkeypatch, tmp_path):
+    provider_id = create_provider(client)
+    monkeypatch.setattr(application, "ensure_plugin", lambda package: None)
+    monkeypatch.setattr(application, "LE_DIR", tmp_path / "letsencrypt")
+    commands = []
+
+    def record(command, **kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(application.subprocess, "run", record)
+    application.issue_certificate("one.example", ["one.example"], "a@b.test", provider_id, None)
+    client.put("/api/settings", headers=auth(), json={"acme_staging": True})
+    application.issue_certificate("two.example", ["two.example"], "a@b.test", provider_id, None)
+    assert "--staging" not in commands[0]
+    assert "--staging" in commands[1]
+
+
+def test_renewal_threshold_comes_from_the_settings(client, monkeypatch):
+    provider_id = create_provider(client)
+    insert_certificate("soon.example", provider_id=provider_id)
+    monkeypatch.setattr(application, "certificate_details", lambda row: {"days_left": 20})
+    renewed = []
+
+    def renew(row):
+        renewed.append(row["name"])
+        return subprocess.CompletedProcess([], 1, "", "failed")
+
+    monkeypatch.setattr(application, "run_renewal", renew)
+    client.put("/api/settings", headers=auth(), json={"renew_before_days": 10})
+    application.renew_due_certificates()
+    assert renewed == []
+    client.put("/api/settings", headers=auth(), json={"renew_before_days": 25})
+    application.renew_due_certificates()
+    assert renewed == ["soon.example"]
+
+
+def test_provider_catalog_describes_the_credential_fields(client):
+    catalog = client.get("/api/providers/catalog", headers=auth()).json()
+    by_plugin = {item["plugin"]: item for item in catalog}
+    assert {"ionos", "route53", "cloudflare"} <= set(by_plugin)
+    assert all(item["fields"] for item in catalog)
+    assert by_plugin["route53"]["mode"] == "env"
+    assert by_plugin["ionos"]["fields"][1] == {
+        "key": "dns_ionos_secret",
+        "label": "API key secret",
+        "secret": True,
+        "optional": False,
+    }
+
+
+def test_prepare_credentials_for_each_plugin_style(tmp_path, monkeypatch):
+    monkeypatch.setattr(application, "CREDENTIALS_DIR", tmp_path / "secure")
+    ini, environment = application.prepare_credentials(
+        3, "cloudflare", {"dns_cloudflare_api_token": "token"}
+    )
+    assert ini is not None
+    assert ini.read_text() == "dns_cloudflare_api_token = token\n"
+    assert environment == {}
+
+    none, environment = application.prepare_credentials(
+        4,
+        "route53",
+        {"aws_access_key_id": "AKIA", "aws_secret_access_key": "secret", "ignored": "x"},
+    )
+    assert none is None
+    assert environment == {"AWS_ACCESS_KEY_ID": "AKIA", "AWS_SECRET_ACCESS_KEY": "secret"}
+
+    document = '{"type": "service_account"}'
+    google, environment = application.prepare_credentials(
+        5, "google", {"service_account_json": document}
+    )
+    assert google is not None
+    assert google.read_text() == document
+    assert stat.S_IMODE(google.stat().st_mode) == 0o600
+    assert environment == {}
+
+
+def test_route53_certbot_gets_aws_environment_and_no_credentials_file(
+    client, monkeypatch, tmp_path
+):
+    client.post(
+        "/api/providers",
+        headers=auth(),
+        json={
+            "name": "AWS",
+            "plugin": "route53",
+            "package": "certbot-dns-route53",
+            "credentials": {"aws_access_key_id": "AKIA", "aws_secret_access_key": "secret"},
+        },
+    )
+    monkeypatch.setattr(application, "ensure_plugin", lambda package: None)
+    monkeypatch.setattr(application, "LE_DIR", tmp_path / "letsencrypt")
+    seen = []
+
+    def record(command, **kwargs):
+        seen.append((command, kwargs["env"]))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(application.subprocess, "run", record)
+    application.issue_certificate("aws.example", ["aws.example"], "a@b.test", 1, None)
+    command, environment = seen[0]
+    assert "dns-route53" in command
+    assert not any(part.startswith("--dns-route53-credentials") for part in command)
+    assert environment["AWS_ACCESS_KEY_ID"] == "AKIA"
+    with db() as connection:
+        row = connection.execute("SELECT * FROM certificates WHERE name = 'aws.example'").fetchone()
+    application.run_renewal(row)
+    assert seen[-1][1]["AWS_SECRET_ACCESS_KEY"] == "secret"
+
+
+REMOTE = {
+    "name": "web-1",
+    "host": "web1.example.test",
+    "port": 2222,
+    "username": "deploy",
+    "auth_method": "key",
+    "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret-key-material\n",
+    "passphrase": "the-passphrase",
+}
+
+
+def test_remote_connections_are_saved_with_encrypted_secrets(client):
+    created = client.post("/api/remote-connections", headers=auth(), json=REMOTE)
+    assert created.status_code == 200
+    with db() as connection:
+        stored = connection.execute("SELECT * FROM remote_connections").fetchone()
+    assert "secret-key-material" not in str(dict(stored))
+    assert "the-passphrase" not in str(dict(stored))
+
+    listed = client.get("/api/remote-connections", headers=auth()).json()
+    assert listed == [
+        {
+            "id": created.json()["id"],
+            "name": "web-1",
+            "host": "web1.example.test",
+            "port": 2222,
+            "username": "deploy",
+            "auth_method": "key",
+            "key_path": None,
+            "has_password": False,
+            "has_private_key": True,
+            "has_passphrase": True,
+        }
+    ]
+    assert "secret-key-material" not in str(listed)
+
+
+def test_remote_connection_update_keeps_secrets_unless_replaced(client):
+    identifier = client.post("/api/remote-connections", headers=auth(), json=REMOTE).json()["id"]
+    url = f"/api/remote-connections/{identifier}"
+    kept = {key: value for key, value in REMOTE.items() if key not in ("private_key", "passphrase")}
+    assert client.put(url, headers=auth(), json={**kept, "port": 22}).status_code == 200
+    summary = client.get("/api/remote-connections", headers=auth()).json()[0]
+    assert summary["port"] == 22
+    assert summary["has_private_key"] is True
+    assert summary["has_passphrase"] is True
+
+    switched = {**kept, "auth_method": "password", "password": "pw"}
+    assert client.put(url, headers=auth(), json=switched).status_code == 200
+    summary = client.get("/api/remote-connections", headers=auth()).json()[0]
+    assert (summary["has_password"], summary["has_private_key"]) == (True, False)
+    assert summary["has_passphrase"] is False
+
+
+def test_remote_connection_can_use_a_key_file(client):
+    body = {**REMOTE, "private_key": "", "passphrase": "", "key_path": "/keys/id_ed25519"}
+    assert client.post("/api/remote-connections", headers=auth(), json=body).status_code == 200
+    summary = client.get("/api/remote-connections", headers=auth()).json()[0]
+    assert summary["key_path"] == "/keys/id_ed25519"
+    assert summary["has_private_key"] is False
+
+
+def test_remote_connection_validation_and_conflicts(client):
+    url = "/api/remote-connections"
+    no_key = {**REMOTE, "private_key": "", "passphrase": ""}
+    assert client.post(url, headers=auth(), json=no_key).status_code == 422
+    no_password = {**REMOTE, "auth_method": "password", "private_key": ""}
+    assert client.post(url, headers=auth(), json=no_password).status_code == 422
+    for bad in (
+        {"host": "bad host"},
+        {"host": "-leading.example"},
+        {"port": 0},
+        {"port": 70000},
+        {"username": "root; rm"},
+        {"auth_method": "token"},
+        {"key_path": "relative/key"},
+    ):
+        assert client.post(url, headers=auth(), json={**REMOTE, **bad}).status_code == 422
+
+    first = client.post(url, headers=auth(), json=REMOTE).json()["id"]
+    assert client.post(url, headers=auth(), json=REMOTE).status_code == 409
+    other = client.post(url, headers=auth(), json={**REMOTE, "name": "web-2"}).json()["id"]
+    renamed = client.put(f"{url}/{other}", headers=auth(), json=REMOTE)
+    assert renamed.status_code == 409
+    assert client.put(f"{url}/{first}", headers=auth(), json=no_key).status_code == 200
+    assert client.put(f"{url}/999", headers=auth(), json=REMOTE).status_code == 404
+
+
+def test_remote_connection_delete(client):
+    identifier = client.post("/api/remote-connections", headers=auth(), json=REMOTE).json()["id"]
+    assert client.delete(f"/api/remote-connections/{identifier}", headers=auth()).status_code == 200
+    assert client.delete(f"/api/remote-connections/{identifier}", headers=auth()).status_code == 404
+    assert client.get("/api/remote-connections", headers=auth()).json() == []
+    assert client.get("/api/remote-connections").status_code == 401
