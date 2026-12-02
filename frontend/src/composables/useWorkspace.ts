@@ -1,0 +1,81 @@
+import { ref } from "vue";
+import { toast } from "vue-sonner";
+import { errorMessage, type Session } from "@/composables/useSession";
+import type { Certificate, CatalogItem, Provider } from "@/lib/types";
+
+/** The certificates, DNS providers and provider catalog, and the actions that change them. */
+export function useWorkspace(session: Session) {
+  const certificates = ref<Certificate[]>([]);
+  const providers = ref<Provider[]>([]);
+  const catalog = ref<CatalogItem[]>([]);
+  const loading = ref(false);
+
+  async function load() {
+    if (!session.authenticated.value) return;
+    loading.value = true;
+    try {
+      [certificates.value, providers.value, catalog.value] = await Promise.all([
+        session.api<Certificate[]>("/api/certificates"),
+        session.api<Provider[]>("/api/providers"),
+        session.api<CatalogItem[]>("/api/providers/catalog"),
+      ]);
+    } catch (reason) {
+      toast.error(errorMessage(reason));
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  /** Runs an API call, reports the outcome in a toast and reloads. Returns whether it worked. */
+  async function perform(call: () => Promise<unknown>, success: string) {
+    try {
+      await call();
+      toast.success(success);
+      await load();
+      return true;
+    } catch (reason) {
+      toast.error(errorMessage(reason));
+      return false;
+    }
+  }
+
+  const send = (url: string, method: string, body?: unknown) =>
+    session.api(url, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+
+  return {
+    certificates,
+    providers,
+    catalog,
+    loading,
+    load,
+    renew: (id: number) =>
+      perform(
+        () => send(`/api/certificates/${id}/renew`, "POST"),
+        "Renewal completed and files deployed.",
+      ),
+    remove: (id: number) =>
+      perform(
+        () => send(`/api/certificates/${id}`, "DELETE"),
+        "Certificate removed from tracking.",
+      ),
+    removeProvider: (id: number) =>
+      perform(() => send(`/api/providers/${id}`, "DELETE"), "Provider removed."),
+    issue: (body: unknown) =>
+      perform(
+        () => send("/api/certificates/issue", "POST", body),
+        "Certificate issued and deployed.",
+      ),
+    importCertificate: (body: unknown) =>
+      perform(
+        () => send("/api/certificates/import", "POST", body),
+        "Certificate added for expiration monitoring.",
+      ),
+    saveProvider: (body: unknown) =>
+      perform(
+        () => send("/api/providers", "POST", body),
+        "DNS provider saved. Credentials are encrypted in the database.",
+      ),
+  };
+}
+
+export type Workspace = ReturnType<typeof useWorkspace>;

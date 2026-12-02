@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The web app is rebuilt with shadcn/vue, Tailwind CSS and Vite: a responsive layout, a light and dark theme, toasts for results, and a summary of expiring certificates (LR-9). The components are documented in docs/frontend.md.
+
 ## 1.0.2
 
 - The API reports its version in the OpenAPI document and the health check.

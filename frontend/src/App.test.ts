@@ -1,6 +1,12 @@
 import { mount, flushPromises } from "@vue/test-utils";
+import { toast } from "vue-sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App.vue";
+
+vi.mock("vue-sonner", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vue-sonner")>()),
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
 
 const providers = [
   { id: 1, name: "IONOS", plugin: "ionos", package: "certbot-dns-ionos", has_credentials: true },
@@ -69,35 +75,58 @@ function installFetch(overrides: Record<string, unknown> = {}) {
 
 async function mountApp(token?: string) {
   if (token) sessionStorage.setItem("letsrenew-token", token);
-  const wrapper = mount(App);
+  const wrapper = mount(App, { attachTo: document.body });
   await flushPromises();
   return wrapper;
 }
 
-async function login(wrapper: ReturnType<typeof mount>) {
+type Wrapper = Awaited<ReturnType<typeof mountApp>>;
+
+async function login(wrapper: Wrapper) {
   await wrapper.get('input[type="password"]').setValue("correct");
   await wrapper.get("form").trigger("submit");
   await flushPromises();
 }
 
+const buttonWithText = (wrapper: Wrapper, text: string) =>
+  wrapper.findAll("button").find((button) => button.text() === text);
+
+async function openProviders(wrapper: Wrapper) {
+  await buttonWithText(wrapper, "DNS providers")?.trigger("click");
+  await flushPromises();
+}
+
+async function openCertificates(wrapper: Wrapper) {
+  await buttonWithText(wrapper, "Certificates")?.trigger("click");
+  await flushPromises();
+}
+
+function bodyOf(fetchMock: ReturnType<typeof installFetch>["fetchMock"], path: string) {
+  const call = fetchMock.mock.calls
+    .filter((entry) => String(entry[0]) === path && entry[1]?.body)
+    .at(-1);
+  return JSON.parse(String(call?.[1]?.body));
+}
+
 describe("LetsRenew app", () => {
   beforeEach(() => {
     sessionStorage.clear();
-    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+    vi.clearAllMocks();
   });
 
   it("shows sign-in, reports invalid credentials, and logs in", async () => {
-    const { handlers } = installFetch();
+    const { handlers, fetchMock } = installFetch();
     handlers["/api/login"] = response({ detail: "Incorrect password" }, 401);
     const wrapper = await mountApp();
     expect(wrapper.text()).toContain("Welcome back");
     expect(wrapper.text()).toContain("make up");
     await login(wrapper);
-    await flushPromises();
-    expect(wrapper.text()).toContain("Incorrect password");
+    expect(wrapper.get('[role="alert"]').text()).toContain("Incorrect password");
 
     handlers["/api/login"] = { token: "test-token" };
     await login(wrapper);
+    expect(fetchMock.mock.calls.map((call) => String(call[0]))).toContain("/api/certificates");
     expect(wrapper.text()).toContain("Your certificates");
     expect(sessionStorage.getItem("letsrenew-token")).toBe("test-token");
     expect(wrapper.text()).toContain("No certificates tracked yet.");
@@ -118,33 +147,39 @@ describe("LetsRenew app", () => {
           available: false,
         },
         { ...certificate, id: 4, name: "monitor", managed: false, days_left: 31 },
-        { ...certificate, id: 5, name: "no domains", domains: [] },
+        { ...certificate, id: 5, name: "no domains", domains: [], days_left: 30 },
         { ...certificate, id: 6, name: "app", serves_app: true },
       ],
       "/api/providers": providers,
     });
     const wrapper = await mountApp("test-token");
-    expect(wrapper.text()).toContain("45 days");
-    expect(wrapper.text()).toContain("Expired");
-    expect(wrapper.text()).toContain("Unavailable");
-    expect(wrapper.text()).toContain("Monitor only");
-    expect(wrapper.text().match(/Serving Let's Renew/g)).toHaveLength(1);
-    expect(wrapper.findAll("button").some((button) => button.text() === "Renew")).toBe(true);
+    const text = wrapper.text();
+    expect(text).toContain("45 days");
+    expect(text).toContain("Expired");
+    expect(text).toContain("Unavailable");
+    expect(text).toContain("Monitor only");
+    expect(text.match(/Serving Let's Renew/g)).toHaveLength(1);
+    expect(wrapper.findAll('[data-status="expiring"]')).toHaveLength(1);
+    expect(wrapper.findAll('[data-status="valid"]')).toHaveLength(3);
 
-    const actions = wrapper.findAll("button").filter((button) => button.text() === "Renew");
-    await actions[0].trigger("click");
-    await flushPromises();
-    expect(wrapper.text()).toContain("Renewal completed and files deployed.");
-    expect(wrapper.text()).toContain("Expires");
+    const stats = wrapper.get('section[aria-label="Certificate summary"]').text();
+    expect(stats).toMatch(/6\s*Tracked certificates/);
+    expect(stats).toMatch(/1\s*Expiring within 30 days/);
+    expect(stats).toMatch(/1\s*Expired/);
+    expect(stats).toMatch(/4\s*Auto-renewing/);
 
-    const removeButtons = wrapper.findAll('button[title="Remove from tracking"]');
-    await removeButtons[0].trigger("click");
+    const renewButtons = wrapper.findAll("button").filter((button) => button.text() === "Renew");
+    await renewButtons[0].trigger("click");
     await flushPromises();
-    expect(wrapper.text()).toContain("Certificate removed from tracking.");
+    expect(toast.success).toHaveBeenCalledWith("Renewal completed and files deployed.");
+
+    await wrapper.findAll('button[aria-label="Remove from tracking"]')[0].trigger("click");
+    await flushPromises();
+    expect(toast.success).toHaveBeenCalledWith("Certificate removed from tracking.");
   });
 
   it("handles expired sessions and API error bodies that cannot be parsed", async () => {
-    const { handlers } = installFetch({
+    installFetch({
       "/api/certificates": () => ({
         ok: false,
         status: 401,
@@ -154,98 +189,92 @@ describe("LetsRenew app", () => {
       }),
     });
     const wrapper = await mountApp("stale-token");
-    await flushPromises();
     expect(sessionStorage.getItem("letsrenew-token")).toBeNull();
-    expect(wrapper.text()).toContain("Request failed (401)");
-    expect(handlers["/api/providers"]).toBeDefined();
+    expect(toast.error).toHaveBeenCalledWith("Request failed (401)");
+    expect(wrapper.text()).toContain("Welcome back");
   });
 
   it("configures a preset provider and reports invalid JSON", async () => {
     installFetch();
     const wrapper = await mountApp("test-token");
-    const providersTab = wrapper
-      .findAll("button")
-      .find((button) => button.text() === "DNS providers");
-    await providersTab?.trigger("click");
-    await flushPromises();
-    const selector = wrapper.find("select");
-    await selector.setValue("ionos");
-    expect((wrapper.findAll("input")[0].element as HTMLInputElement).value).toBe("IONOS");
-    await selector.setValue("");
+    await openProviders(wrapper);
+    const preset = wrapper.get("#provider-preset");
+    await preset.setValue("cloudflare");
+    expect((wrapper.get("#provider-name").element as HTMLInputElement).value).toBe("Cloudflare");
+    expect((wrapper.get("#provider-package").element as HTMLInputElement).value).toBe(
+      "certbot-dns-cloudflare",
+    );
+    await preset.setValue("");
+    expect((wrapper.get("#provider-name").element as HTMLInputElement).value).toBe("Cloudflare");
 
-    const credentials = wrapper.findAll("textarea")[0];
-    await credentials.setValue("{invalid");
+    await wrapper.get("#provider-credentials").setValue("{invalid");
     await wrapper.get("form").trigger("submit");
     await flushPromises();
-    expect(wrapper.text()).toContain("JSON");
+    expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).toContain("JSON");
   });
 
   it("saves a provider, issues a certificate, and imports one", async () => {
     const { fetchMock } = installFetch({ "/api/providers": providers });
     const wrapper = await mountApp("test-token");
-    await wrapper
-      .findAll("button")
-      .find((button) => button.text() === "DNS providers")
-      ?.trigger("click");
+    await openProviders(wrapper);
+    await wrapper.get("#provider-credentials").setValue('{"dns_ionos_secret":"secret"}');
+    await wrapper.get("#provider-options").setValue("{}");
+    await wrapper.get("#provider-name").setValue("Test IONOS");
+    await wrapper.get("#provider-plugin").setValue("custom-ionos");
+    await wrapper.get("#provider-package").setValue("certbot-dns-custom-ionos");
+    await wrapper.get("form").trigger("submit");
     await flushPromises();
-    await wrapper.findAll("textarea")[0].setValue('{"dns_ionos_secret":"secret"}');
-    await wrapper.findAll("textarea")[1].setValue("{}");
-    const providerInputs = wrapper.findAll("input");
-    await providerInputs[0].setValue("Test IONOS");
-    await providerInputs[1].setValue("custom-ionos");
-    await providerInputs[2].setValue("certbot-dns-custom-ionos");
-    await wrapper.findAll("form")[0].trigger("submit");
-    await flushPromises();
-    expect(wrapper.text()).toContain("DNS provider saved.");
-    expect(fetchMock.mock.calls.some((call) => String(call[0]) === "/api/providers")).toBe(true);
+    expect(toast.success).toHaveBeenCalledWith(
+      "DNS provider saved. Credentials are encrypted in the database.",
+    );
+    expect(bodyOf(fetchMock, "/api/providers")).toMatchObject({
+      name: "Test IONOS",
+      plugin: "custom-ionos",
+      credentials: { dns_ionos_secret: "secret" },
+      options: {},
+    });
 
-    await wrapper
-      .findAll("button")
-      .find((button) => button.text() === "Certificates")
-      ?.trigger("click");
-    await flushPromises();
-    const inputs = wrapper.findAll("input");
-    await inputs[0].setValue("example.com");
-    await wrapper.find("textarea").setValue("example.com, www.example.com");
-    await inputs[1].setValue("admin@example.com");
-    await wrapper.find("select").setValue("1");
-    await inputs[2].setValue("/deploy/example.com");
+    await openCertificates(wrapper);
+    await wrapper.get("#issue-name").setValue("example.com");
+    await wrapper.get("#issue-domains").setValue("example.com, www.example.com");
+    await wrapper.get("#issue-email").setValue("admin@example.com");
+    await wrapper.get("#issue-provider").setValue("1");
+    await wrapper.get("#issue-deploy").setValue("/deploy/example.com");
     const issueForm = wrapper.findAll("form")[0];
     await issueForm.trigger("submit");
     await flushPromises();
-    expect(wrapper.text()).toContain("Certificate issued and deployed.");
+    expect(toast.success).toHaveBeenCalledWith("Certificate issued and deployed.");
+    expect(bodyOf(fetchMock, "/api/certificates/issue")).toEqual({
+      name: "example.com",
+      domains: ["example.com", "www.example.com"],
+      email: "admin@example.com",
+      provider_id: 1,
+      deploy_path: "/deploy/example.com",
+      serve_app: false,
+    });
 
-    const issueRequest = fetchMock.mock.calls.find(
-      (call) => String(call[0]) === "/api/certificates/issue",
-    );
-    expect(JSON.parse(String(issueRequest?.[1]?.body)).serve_app).toBe(false);
-    await wrapper.find('input[type="checkbox"]').setValue(true);
-    expect(
-      wrapper.find('input[placeholder="/deploy/example.com"]').attributes("disabled"),
-    ).toBeDefined();
+    await wrapper.get("#issue-serve-app").trigger("click");
+    expect(wrapper.get("#issue-deploy").attributes("disabled")).toBeDefined();
     await issueForm.trigger("submit");
     await flushPromises();
-    const lastIssue = fetchMock.mock.calls
-      .filter((call) => String(call[0]) === "/api/certificates/issue")
-      .at(-1);
-    expect(JSON.parse(String(lastIssue?.[1]?.body)).serve_app).toBe(true);
+    expect(bodyOf(fetchMock, "/api/certificates/issue").serve_app).toBe(true);
 
-    const importForm = wrapper.findAll("form")[1];
-    const importInputs = importForm.findAll("input");
-    await importInputs[0].setValue("Imported");
-    await importInputs[1].setValue("/certs/fullchain.pem");
-    await importInputs[2].setValue("/certs/privkey.pem");
-    await importForm.trigger("submit");
+    await wrapper.get("#import-name").setValue("Imported");
+    await wrapper.get("#import-cert").setValue("/certs/fullchain.pem");
+    await wrapper.get("#import-key").setValue("/certs/privkey.pem");
+    await wrapper.findAll("form")[1].trigger("submit");
     await flushPromises();
-    expect(wrapper.text()).toContain("Certificate added for expiration monitoring.");
-    const importRequest = fetchMock.mock.calls.find(
-      (call) => String(call[0]) === "/api/certificates/import",
-    );
-    expect(JSON.parse(String(importRequest?.[1]?.body))).toEqual({
+    expect(toast.success).toHaveBeenCalledWith("Certificate added for expiration monitoring.");
+    expect(bodyOf(fetchMock, "/api/certificates/import")).toEqual({
       name: "Imported",
       cert_path: "/certs/fullchain.pem",
       key_path: "/certs/privkey.pem",
     });
+
+    await wrapper.get("#import-key").setValue("");
+    await wrapper.findAll("form")[1].trigger("submit");
+    await flushPromises();
+    expect(bodyOf(fetchMock, "/api/certificates/import").key_path).toBeNull();
   });
 
   it("reports issue, import, provider, and action failures", async () => {
@@ -254,56 +283,48 @@ describe("LetsRenew app", () => {
     const failNext = (method: string, path: string, detail: string) => {
       handlers[`${method} ${path}`] = () => Promise.reject(detail);
     };
+    const lastError = () => vi.mocked(toast.error).mock.calls.at(-1)?.[0];
 
-    const providerTab = wrapper
-      .findAll("button")
-      .find((button) => button.text() === "DNS providers");
-    await providerTab?.trigger("click");
-    await flushPromises();
+    await openProviders(wrapper);
     failNext("POST", "/api/providers", "provider failed");
-    await wrapper.findAll("form")[0].trigger("submit");
+    await wrapper.get("form").trigger("submit");
     await flushPromises();
-    expect(wrapper.text()).toContain("provider failed");
+    expect(lastError()).toBe("provider failed");
 
-    const certificatesTab = wrapper
-      .findAll("button")
-      .find((button) => button.text() === "Certificates");
-    await certificatesTab?.trigger("click");
-    await flushPromises();
+    await openCertificates(wrapper);
     failNext("POST", "/api/certificates/issue", "issue failed");
     await wrapper.findAll("form")[0].trigger("submit");
     await flushPromises();
-    expect(wrapper.text()).toContain("issue failed");
+    expect(lastError()).toBe("issue failed");
 
     handlers["POST /api/certificates/issue"] = response({ detail: "issue error" }, 502);
     await wrapper.findAll("form")[0].trigger("submit");
     await flushPromises();
-    expect(wrapper.text()).toContain("issue error");
+    expect(lastError()).toBe("issue error");
 
     failNext("POST", "/api/certificates/import", "import failed");
     await wrapper.findAll("form")[1].trigger("submit");
     await flushPromises();
-    expect(wrapper.text()).toContain("import failed");
+    expect(lastError()).toBe("import failed");
 
     handlers["POST /api/certificates/import"] = response({ detail: "import error" }, 502);
     await wrapper.findAll("form")[1].trigger("submit");
     await flushPromises();
-    expect(wrapper.text()).toContain("import error");
+    expect(lastError()).toBe("import error");
 
-    await wrapper
-      .findAll("button")
-      .find((button) => button.text() === "DNS providers")
-      ?.trigger("click");
-    await flushPromises();
-    handlers["/api/providers"] = providers;
+    await openProviders(wrapper);
     handlers["DELETE /api/providers/1"] = () => Promise.reject("delete failed");
-    await wrapper.findAll('button[title="Delete provider"]')[0].trigger("click");
+    await wrapper.findAll('button[aria-label="Delete provider"]')[0].trigger("click");
     await flushPromises();
-    expect(wrapper.text()).toContain("delete failed");
+    expect(lastError()).toBe("delete failed");
     handlers["DELETE /api/providers/1"] = response({ detail: "delete error" }, 502);
-    await wrapper.findAll('button[title="Delete provider"]')[0].trigger("click");
+    await wrapper.findAll('button[aria-label="Delete provider"]')[0].trigger("click");
     await flushPromises();
-    expect(wrapper.text()).toContain("delete error");
+    expect(lastError()).toBe("delete error");
+    handlers["DELETE /api/providers/1"] = {};
+    await wrapper.findAll('button[aria-label="Delete provider"]')[0].trigger("click");
+    await flushPromises();
+    expect(toast.success).toHaveBeenCalledWith("Provider removed.");
   });
 
   it("handles non-Error login and loading failures, provider lists, and sign out", async () => {
@@ -314,19 +335,46 @@ describe("LetsRenew app", () => {
     expect(wrapper.text()).toContain("login failed");
 
     handlers["/api/certificates"] = () => Promise.reject("load failed");
-    const authenticated = await mountApp("test-token");
-    expect(authenticated.text()).toContain("load failed");
+    await mountApp("test-token");
+    expect(toast.error).toHaveBeenCalledWith("load failed");
     handlers["/api/certificates"] = [];
     handlers["/api/providers"] = providers;
     const providerView = await mountApp("test-token");
+    await openProviders(providerView);
     expect(providerView.text()).toContain("IONOS");
     expect(providerView.text()).toContain("No credentials");
-    await providerView
-      .findAll("button")
-      .find((button) => button.text() === "Sign out")
-      ?.trigger("click");
+    await buttonWithText(providerView, "Sign out")?.trigger("click");
     expect(sessionStorage.getItem("letsrenew-token")).toBeNull();
     expect(providerView.text()).toContain("Welcome back");
+  });
+
+  it("shows an empty provider list and explains why issuing needs one", async () => {
+    installFetch();
+    const wrapper = await mountApp("test-token");
+    expect(wrapper.text()).toContain("Add DNS credentials in the DNS providers tab first.");
+    expect(buttonWithText(wrapper, "Issue certificate")?.attributes("disabled")).toBeDefined();
+    await openProviders(wrapper);
+    expect(wrapper.text()).toContain("No DNS providers configured.");
+  });
+
+  it("toggles the dark theme and remembers the choice", async () => {
+    installFetch();
+    localStorage.clear();
+    const wrapper = await mountApp();
+    const toggle = () => wrapper.get('button[aria-label^="Switch to the"]');
+    const before = document.documentElement.classList.contains("dark");
+    await toggle().trigger("click");
+    expect(document.documentElement.classList.contains("dark")).toBe(!before);
+    expect(localStorage.getItem("letsrenew-theme")).toBe(before ? "light" : "dark");
+    await toggle().trigger("click");
+    expect(document.documentElement.classList.contains("dark")).toBe(before);
+
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    await toggle().trigger("click");
+    expect(document.documentElement.classList.contains("dark")).toBe(!before);
+    vi.restoreAllMocks();
   });
 
   it("mounts the production entry point", async () => {

@@ -22,6 +22,8 @@ export default tseslint.config(
       "vue/singleline-html-element-content-newline": "off",
       "vue/html-self-closing": "off",
       "vue/multi-word-component-names": "off",
+      // Optional props are typed with `?` and are undefined when unset; no default is needed.
+      "vue/require-default-prop": "off",
       "@typescript-eslint/no-explicit-any": "error",
     },
   },
