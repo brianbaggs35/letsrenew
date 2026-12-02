@@ -49,7 +49,7 @@ describe("Remote certificates", () => {
       "/api/providers": providers,
       "/api/remote-connections": [trusted, { ...remoteConnection, id: 8, name: "Fresh" }],
     });
-    const wrapper = await mountApp("test-token");
+    const wrapper = await mountApp("test-token", "/certificates/new");
     expect(wrapper.text()).toContain("Copied here after every issue and renewal");
     await field(wrapper, "Certificate name").setValue("remote.example");
     await field(wrapper, "Domains").setValue("remote.example");
@@ -83,14 +83,14 @@ describe("Remote certificates", () => {
 
   it("asks for a connection first when none exists", async () => {
     installFetch({ "/api/providers": providers });
-    const wrapper = await mountApp("test-token");
+    const wrapper = await mountApp("test-token", "/certificates/new");
     await field(wrapper, "Certificate type").setValue("remote");
     expect(wrapper.text()).toContain("Add a remote connection under Settings first.");
   });
 
   it("adds a remote certificate that is read over SFTP", async () => {
     const { fetchMock } = installFetch({ "/api/remote-connections": [trusted] });
-    const wrapper = await mountApp("test-token");
+    const wrapper = await mountApp("test-token", "/certificates/new");
     const importForm = wrapper.findAll("form")[1];
     await field(wrapper, "Label").setValue("Far away");
     await importForm.findAll("select")[0].setValue("remote");
@@ -119,7 +119,8 @@ describe("Remote certificates", () => {
     const text = wrapper.text();
     expect(text).toContain("Local");
     expect(text).toContain("Remote");
-    expect(text).toContain("Web 1: /etc/ssl/far.pem");
+    expect(text).toContain("Web 1");
+    expect(text).toContain("/etc/ssl/far.pem");
     const check = wrapper.findAll("button").find((button) => button.text() === "Check");
     await check?.trigger("click");
     await flushPromises();

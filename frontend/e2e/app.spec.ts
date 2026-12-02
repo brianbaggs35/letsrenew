@@ -122,7 +122,7 @@ test("the menu collapses and expands", async ({ page }) => {
 test("the remote certificate forms fit a phone and are accessible", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 900 });
   await signIn(page);
-  await page.goto("/#/certificates");
+  await page.goto("/#/certificates/new");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   for (const selectElement of await page.getByLabel("Certificate type").all()) {
     await selectElement.selectOption("remote");
@@ -136,6 +136,83 @@ test("the remote certificate forms fit a phone and are accessible", async ({ pag
   await expectNoViolations(page);
 });
 
+const sampleCertificates = [
+  {
+    id: 1,
+    name: "example.com",
+    domains: ["example.com", "www.example.com"],
+    cert_path: "/certificates/live/example.com/fullchain.pem",
+    key_path: "/certificates/live/example.com/privkey.pem",
+    deploy_path: "/deploy",
+    provider_id: 1,
+    created_at: "2026-09-01T00:00:00Z",
+    issued_at: "2026-09-01T00:00:00Z",
+    expires_at: "2026-11-30T00:00:00Z",
+    issuer: "Let's Encrypt",
+    days_left: 12,
+    expired: false,
+    available: true,
+    managed: true,
+    serves_app: false,
+    location: "local",
+    remote_connection_id: null,
+    remote_connection_name: null,
+    remote_deploy_path: null,
+  },
+  {
+    id: 2,
+    name: "far-away.example",
+    domains: [],
+    cert_path: "/etc/ssl/far-away.pem",
+    key_path: null,
+    deploy_path: null,
+    provider_id: null,
+    created_at: "2026-09-01T00:00:00Z",
+    issued_at: "2026-08-01T00:00:00Z",
+    expires_at: "2026-10-30T00:00:00Z",
+    issuer: "Internal CA",
+    days_left: 0,
+    expired: true,
+    available: true,
+    managed: false,
+    serves_app: false,
+    location: "remote",
+    remote_connection_id: 7,
+    remote_connection_name: "Web 1",
+    remote_deploy_path: null,
+  },
+];
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`the certificate index and page work on a phone in the ${scheme} theme`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 320, height: 900 });
+    await page.route("**/api/certificates", (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ json: sampleCertificates })
+        : route.fallback(),
+    );
+    await signIn(page);
+    await page.goto("/#/certificates");
+    await expect(page.getByRole("link", { name: "far-away.example" })).toBeVisible();
+    await page.getByLabel("Type").selectOption("remote");
+    await expect(page.getByRole("link", { name: "example.com", exact: true })).toBeHidden();
+    await page.getByRole("button", { name: "Clear filters" }).first().click();
+    await expect(page.getByRole("link", { name: "example.com", exact: true })).toBeVisible();
+    for (const path of ["/#/certificates", "/#/certificates/1", "/#/certificates/2"]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow, path).toBeLessThanOrEqual(0);
+      await expectNoViolations(page);
+    }
+  });
+}
+
 for (const width of [320, 390, 768, 1280]) {
   test(`every page fits a ${width}px wide screen without scrolling sideways`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -143,6 +220,7 @@ for (const width of [320, 390, 768, 1280]) {
     for (const path of [
       "/#/",
       "/#/certificates",
+      "/#/certificates/new",
       "/#/settings/letsencrypt",
       "/#/settings/dns-providers",
       "/#/settings/remote-connections",
@@ -168,6 +246,7 @@ for (const scheme of ["light", "dark"] as const) {
     for (const path of [
       "/#/",
       "/#/certificates",
+      "/#/certificates/new",
       "/#/settings/letsencrypt",
       "/#/settings/dns-providers",
       "/#/settings/remote-connections",

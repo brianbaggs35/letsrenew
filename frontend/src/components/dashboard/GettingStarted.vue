@@ -24,7 +24,7 @@ const steps = computed(() => [
     done: Boolean(props.settings.acme_email),
   },
   {
-    to: "/certificates",
+    to: "/certificates/new",
     title: "Issue or add your first certificate",
     text: "Request a new one, or watch one you already have.",
     done: props.certificates.length > 0,

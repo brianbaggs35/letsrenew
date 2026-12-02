@@ -7,6 +7,7 @@
 - A collapsible side menu and a Settings page: the Let's Encrypt account email, staging environment and renewal threshold, DNS providers set up with each provider's own fields (Amazon Route 53 and Google Cloud DNS now get their credentials the way their Certbot plugins expect), and saved remote SSH connections with encrypted secrets (LR-5).
 - A dashboard: certificates that expire soonest, a health breakdown, a warning when certificates need attention, and first-run steps (LR-4).
 - Local and remote certificates: a remote certificate is copied to another machine over SFTP (SSH) whenever it is issued or renewed, or read from there to watch its expiry; copying a local certificate to a directory is optional. SSH logins use a password, a pasted key or a key file, the port can be changed, and each machine's host key is confirmed once and then pinned (LR-1).
+- A certificate index with search, type (local or remote), status and renewal filters and sorting, showing when each certificate was issued and when it expires; a page to add certificates; and a page for each certificate with its validity, files, renewal and domains (LR-3).
 
 ## 1.0.2
 

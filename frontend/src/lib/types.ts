@@ -3,6 +3,9 @@ export type Certificate = {
   name: string;
   domains: string[];
   cert_path: string;
+  key_path: string | null;
+  provider_id: number | null;
+  created_at: string;
   issued_at: string | null;
   expires_at: string | null;
   issuer: string | null;

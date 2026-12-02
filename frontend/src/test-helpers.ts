@@ -20,6 +20,9 @@ export const certificate = {
   name: "example.com",
   domains: ["example.com"],
   cert_path: "/cert/example.pem",
+  key_path: "/cert/example.key",
+  provider_id: 1,
+  created_at: "2026-09-02T00:00:00Z",
   issued_at: "2026-09-02T00:00:00Z",
   expires_at: "2026-12-01T00:00:00Z",
   issuer: "Let's Encrypt",
@@ -149,9 +152,9 @@ export async function go(wrapper: Wrapper, path: string) {
 }
 
 export async function chooseInDialog(text: string) {
-  const button = [...document.body.querySelectorAll("button")].find(
-    (candidate) => candidate.textContent?.trim() === text,
-  );
+  const button = [
+    ...document.body.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
+  ].find((candidate) => candidate.textContent?.trim() === text);
   button?.click();
   await flushPromises();
 }

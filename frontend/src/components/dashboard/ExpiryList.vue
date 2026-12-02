@@ -36,7 +36,14 @@ const upcoming = computed(() =>
     <ol v-else class="grid gap-4">
       <li v-for="{ certificate, status } in upcoming" :key="certificate.id" class="grid gap-2">
         <div class="flex items-baseline justify-between gap-3">
-          <p class="min-w-0 truncate font-medium">{{ certificate.name }}</p>
+          <p class="min-w-0 truncate font-medium">
+            <RouterLink
+              :to="`/certificates/${certificate.id}`"
+              class="hover:text-primary underline-offset-4 hover:underline"
+            >
+              {{ certificate.name }}
+            </RouterLink>
+          </p>
           <StatusBadge :tone="status.tone">{{ status.label }}</StatusBadge>
         </div>
         <MeterBar
