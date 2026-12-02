@@ -3,7 +3,6 @@ import CertificateList from "@/components/certificates/CertificateList.vue";
 import ImportCertificateForm from "@/components/certificates/ImportCertificateForm.vue";
 import IssueCertificateForm from "@/components/certificates/IssueCertificateForm.vue";
 import PageHeader from "@/components/shared/PageHeader.vue";
-import StatsOverview from "@/components/layout/StatsOverview.vue";
 import { useWorkspace } from "@/composables/useWorkspace";
 import { injectWorkspace } from "@/composables/workspace-context";
 
@@ -16,7 +15,6 @@ const workspace: ReturnType<typeof useWorkspace> = injectWorkspace();
     title="Keep every certificate ready for renewal."
     description="Monitor expiration, issue Let's Encrypt certificates, and deploy renewed files automatically."
   />
-  <StatsOverview :certificates="workspace.certificates.value" :loading="workspace.loading.value" />
   <div class="grid items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
     <CertificateList
       :certificates="workspace.certificates.value"

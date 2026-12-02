@@ -8,7 +8,7 @@ async function signIn(page: Page) {
   await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
   await page.getByLabel("Admin password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Your certificates" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your certificates at a glance." })).toBeVisible();
 }
 
 /** Opens a page from the menu, which is behind the menu button on a phone. */
@@ -28,6 +28,8 @@ async function expectNoViolations(page: Page, scope?: string) {
 
 test("admin signs in and can add and delete an encrypted DNS provider", async ({ page }) => {
   await signIn(page);
+  await expect(page.getByText("Nothing is expiring.")).toBeVisible();
+  await openFromMenu(page, "Certificates");
   await expect(page.getByText("No certificates tracked yet.")).toBeVisible();
 
   await openFromMenu(page, "Settings");
@@ -90,6 +92,13 @@ test("a remote connection is saved without exposing its secrets, then removed", 
   await expect(page.getByText("Remote connection removed.").first()).toBeVisible();
 });
 
+test("the dashboard guides a new install and links to each step", async ({ page }) => {
+  await signIn(page);
+  await expect(page.getByRole("heading", { name: "Get started" })).toBeVisible();
+  await page.getByRole("link", { name: /Add a DNS provider/ }).click();
+  await expect(page).toHaveURL(/#\/settings\/dns-providers/);
+});
+
 test("the theme can be switched and is remembered", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: /Switch to the (dark|light) theme/ }).click();
@@ -115,6 +124,7 @@ for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await signIn(page);
     for (const path of [
+      "/#/",
       "/#/certificates",
       "/#/settings/letsencrypt",
       "/#/settings/dns-providers",
@@ -139,6 +149,7 @@ for (const scheme of ["light", "dark"] as const) {
 
     await signIn(page);
     for (const path of [
+      "/#/",
       "/#/certificates",
       "/#/settings/letsencrypt",
       "/#/settings/dns-providers",

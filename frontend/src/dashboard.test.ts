@@ -1,0 +1,109 @@
+import { flushPromises, mount } from "@vue/test-utils";
+import { toast } from "vue-sonner";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import MeterBar from "./components/shared/MeterBar.vue";
+import { certificate, installFetch, mountApp, providers, settings } from "./test-helpers";
+
+vi.mock("vue-sonner", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vue-sonner")>()),
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
+
+const certificates = [
+  { ...certificate, id: 1, name: "soon.example", days_left: 5 },
+  { ...certificate, id: 2, name: "later.example", days_left: 80, managed: false },
+  { ...certificate, id: 3, name: "middle.example", days_left: 40 },
+  { ...certificate, id: 4, name: "gone.example", days_left: 0, expired: true },
+  { ...certificate, id: 5, name: "missing.example", days_left: null, expires_at: null },
+];
+
+describe("Dashboard", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    document.body.innerHTML = "";
+    vi.clearAllMocks();
+  });
+
+  it("summarises the certificates and flags the ones that need attention", async () => {
+    installFetch({ "/api/certificates": certificates, "/api/providers": providers });
+    const wrapper = await mountApp("test-token", "/");
+    const stats = wrapper.get('section[aria-label="Certificate summary"]').text();
+    expect(stats).toMatch(/5\s*Tracked certificates/);
+    expect(stats).toMatch(/1\s*Expiring within 30 days/);
+    expect(stats).toMatch(/1\s*Expired/);
+    expect(stats).toMatch(/4\s*Auto-renewing/);
+    expect(wrapper.get('[role="status"]').text()).toContain("3 certificates need attention");
+    expect(wrapper.text()).toContain("Renews at30 days left");
+    expect(wrapper.text()).toContain("Production");
+  });
+
+  it("lists the soonest expirations first, without certificates that can't be read", async () => {
+    installFetch({ "/api/certificates": certificates });
+    const wrapper = await mountApp("test-token", "/");
+    const names = wrapper
+      .findAll("ol li p.font-medium")
+      .map((item) => item.text())
+      .filter((text) => text.endsWith(".example"));
+    expect(names).toEqual(["gone.example", "soon.example", "middle.example", "later.example"]);
+    expect(wrapper.text()).toContain("renews automatically");
+    expect(
+      wrapper.find('[aria-label="Time left on soon.example"]').attributes("aria-valuenow"),
+    ).toBe("6");
+  });
+
+  it("describes the health breakdown for screen readers", async () => {
+    installFetch({ "/api/certificates": certificates });
+    const wrapper = await mountApp("test-token", "/");
+    expect(wrapper.get('[role="img"]').attributes("aria-label")).toBe(
+      "5 certificates: 2 healthy, 1 expiring soon, 1 expired, 1 unavailable",
+    );
+  });
+
+  it("guides a new install through its first steps", async () => {
+    installFetch();
+    const wrapper = await mountApp("test-token", "/");
+    expect(wrapper.text()).toContain("3 steps left");
+    expect(wrapper.text()).toContain("Nothing is expiring.");
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("0 of 0");
+    expect(wrapper.text()).not.toContain("NaN");
+
+    const step = (title: string) =>
+      wrapper.findAll("ol a").find((link) => link.text().includes(title));
+    await step("Add a DNS provider")?.trigger("click");
+    await flushPromises();
+    expect(wrapper.router.currentRoute.value.path).toBe("/settings/dns-providers");
+  });
+
+  it("ticks off the steps as they are done and hides the guide when finished", async () => {
+    installFetch({
+      "/api/providers": providers,
+      "/api/settings": { ...settings, acme_email: "me@example.com", acme_staging: true },
+    });
+    const wrapper = await mountApp("test-token", "/");
+    expect(wrapper.text()).toContain("1 step left");
+    expect(wrapper.text()).toContain("Staging (test)");
+
+    installFetch({
+      "/api/certificates": [certificate],
+      "/api/providers": providers,
+      "/api/settings": { ...settings, acme_email: "me@example.com" },
+    });
+    const finished = await mountApp("test-token", "/");
+    expect(finished.text()).not.toContain("Get started");
+    expect(finished.find('[role="status"]').exists()).toBe(false);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+});
+
+describe("MeterBar", () => {
+  it("keeps its value between 0 and 100", () => {
+    const meter = (value: number) =>
+      mount(MeterBar, { props: { value, label: "Meter", tone: "neutral" } }).get(
+        '[role="progressbar"]',
+      );
+    expect(meter(-20).attributes("aria-valuenow")).toBe("0");
+    expect(meter(250).attributes("aria-valuenow")).toBe("100");
+    expect(meter(49.6).attributes("aria-valuenow")).toBe("50");
+  });
+});

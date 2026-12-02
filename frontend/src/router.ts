@@ -1,4 +1,5 @@
 import { createRouter, createWebHashHistory, type RouterHistory } from "vue-router";
+import DashboardView from "@/views/DashboardView.vue";
 import CertificatesView from "@/views/CertificatesView.vue";
 import SettingsView from "@/views/SettingsView.vue";
 import DnsProvidersSettings from "@/components/settings/DnsProvidersSettings.vue";
@@ -13,7 +14,7 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
   return createRouter({
     history,
     routes: [
-      { path: "/", redirect: "/certificates" },
+      { path: "/", name: "dashboard", component: DashboardView },
       { path: "/certificates", name: "certificates", component: CertificatesView },
       {
         path: "/settings",
@@ -33,7 +34,7 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
           },
         ],
       },
-      { path: "/:pathMatch(.*)*", redirect: "/certificates" },
+      { path: "/:pathMatch(.*)*", redirect: "/" },
     ],
   });
 }

@@ -112,6 +112,7 @@ export async function mountApp(token?: string, path = "/certificates") {
   if (token) sessionStorage.setItem("letsrenew-token", token);
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
+  await router.isReady();
   const wrapper = mount(App, { attachTo: document.body, global: { plugins: [router] } });
   await flushPromises();
   return Object.assign(wrapper, { router });

@@ -14,7 +14,7 @@ import {
   SidebarMenuItem,
   SidebarRail,
 } from "@/components/ui/sidebar";
-import { navigation } from "@/navigation";
+import { isCurrent, navigation } from "@/navigation";
 
 defineEmits<{ signOut: [] }>();
 
@@ -48,12 +48,12 @@ const route = useRoute();
               <SidebarMenuItem v-for="item in navigation" :key="item.to">
                 <SidebarMenuButton
                   as-child
-                  :is-active="route.path.startsWith(item.to)"
+                  :is-active="isCurrent(item, route.path)"
                   :tooltip="item.label"
                 >
                   <RouterLink
                     :to="item.to"
-                    :aria-current="route.path.startsWith(item.to) ? 'page' : undefined"
+                    :aria-current="isCurrent(item, route.path) ? 'page' : undefined"
                   >
                     <component :is="item.icon" aria-hidden="true" />
                     <span>{{ item.label }}</span>

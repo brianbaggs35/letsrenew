@@ -5,6 +5,7 @@
 - The web app is rebuilt with shadcn/vue, Tailwind CSS and Vite: a responsive layout, a light and dark theme, toasts for results, and a summary of expiring certificates (LR-9). The components are documented in docs/frontend.md.
 - Shared components (page header, section card, stat card, empty state, item row, status badge, form field, confirm dialog); removing a certificate or DNS provider now asks for confirmation (LR-7).
 - A collapsible side menu and a Settings page: the Let's Encrypt account email, staging environment and renewal threshold, DNS providers set up with each provider's own fields (Amazon Route 53 and Google Cloud DNS now get their credentials the way their Certbot plugins expect), and saved remote SSH connections with encrypted secrets (LR-5).
+- A dashboard: certificates that expire soonest, a health breakdown, a warning when certificates need attention, and first-run steps (LR-4).
 
 ## 1.0.2
 

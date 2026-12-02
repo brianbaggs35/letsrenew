@@ -5,13 +5,13 @@ import AppSidebar from "@/components/layout/AppSidebar.vue";
 import ThemeToggle from "@/components/layout/ThemeToggle.vue";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
-import { navigation } from "@/navigation";
+import { isCurrent, navigation } from "@/navigation";
 
 defineEmits<{ signOut: [] }>();
 
 const route = useRoute();
 const title = computed(
-  () => navigation.find((item) => route.path.startsWith(item.to))?.label ?? "LetsRenew",
+  () => navigation.find((item) => isCurrent(item, route.path))?.label ?? "LetsRenew",
 );
 </script>
 
