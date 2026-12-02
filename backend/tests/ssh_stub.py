@@ -70,7 +70,7 @@ class StubSFTP(SFTPServerInterface):
     def open(self, path, flags, attr):
         real = self._real(path)
         try:
-            descriptor = os.open(real, flags, 0o666)
+            descriptor = os.open(real, flags, 0o600)
             mode = "wb" if flags & os.O_WRONLY else "rb"
             handle = StubHandle(flags)
             handle.filename = real

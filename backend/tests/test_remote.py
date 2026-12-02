@@ -66,10 +66,10 @@ def test_a_new_host_key_must_be_confirmed_before_anything_is_sent(client, remote
     assert first["status"] == "untrusted_host_key"
     assert first["key_type"] == "ecdsa-sha2-nistp256"
     assert first["fingerprint"].startswith("SHA256:")
-    assert (
-        client.get("/api/remote-connections", headers=auth()).json()[0]["host_key_fingerprint"]
-        is None
-    )
+    fingerprint = client.get("/api/remote-connections", headers=auth()).json()[0][
+        "host_key_fingerprint"
+    ]
+    assert fingerprint is None
 
     wrong = client.post(url, headers=auth(), json={"trust_fingerprint": "SHA256:nope"}).json()
     assert wrong["status"] == "untrusted_host_key"
@@ -79,7 +79,8 @@ def test_a_new_host_key_must_be_confirmed_before_anything_is_sent(client, remote
     summary = client.get("/api/remote-connections", headers=auth()).json()[0]
     assert summary["host_key_fingerprint"] == first["fingerprint"]
     assert summary["host_key_type"] == "ecdsa-sha2-nistp256"
-    assert client.post(url, headers=auth(), json={}).json() == {"status": "ok"}
+    again = client.post(url, headers=auth(), json={}).json()
+    assert again == {"status": "ok"}
 
 
 def test_key_authentication_with_a_pasted_key_a_passphrase_and_a_key_file(client, remote, tmp_path):
@@ -165,8 +166,9 @@ def test_a_wrong_login_an_unreachable_host_and_a_changed_host_key_are_refused(cl
 
 
 def test_remote_connection_test_and_host_key_routes_report_missing_connections(client):
-    assert client.post("/api/remote-connections/9/test", headers=auth(), json={}).status_code == 404
-    assert client.delete("/api/remote-connections/9/host-key", headers=auth()).status_code == 404
+    tested = client.post("/api/remote-connections/9/test", headers=auth(), json={})
+    forgotten = client.delete("/api/remote-connections/9/host-key", headers=auth())
+    assert [tested.status_code, forgotten.status_code] == [404, 404]
 
 
 def test_changing_the_address_or_forgetting_the_key_removes_the_pinned_host_key(client, remote):
@@ -194,10 +196,10 @@ def test_changing_the_address_or_forgetting_the_key_removes_the_pinned_host_key(
         json={**base, "host": "localhost"},
     )
     assert moved.status_code == 200
-    assert (
-        client.get("/api/remote-connections", headers=auth()).json()[0]["host_key_fingerprint"]
-        is None
-    )
+    fingerprint = client.get("/api/remote-connections", headers=auth()).json()[0][
+        "host_key_fingerprint"
+    ]
+    assert fingerprint is None
 
     trust_back = client.put(
         f"/api/remote-connections/{connection_id}",
@@ -208,10 +210,10 @@ def test_changing_the_address_or_forgetting_the_key_removes_the_pinned_host_key(
     trust(client, connection_id)
     forgotten = client.delete(f"/api/remote-connections/{connection_id}/host-key", headers=auth())
     assert forgotten.json() == {"status": "forgotten"}
-    assert (
-        client.get("/api/remote-connections", headers=auth()).json()[0]["host_key_fingerprint"]
-        is None
-    )
+    fingerprint = client.get("/api/remote-connections", headers=auth()).json()[0][
+        "host_key_fingerprint"
+    ]
+    assert fingerprint is None
 
 
 def test_a_connection_without_a_trusted_key_cannot_be_used(client, remote, tmp_path):
@@ -276,7 +278,7 @@ def test_issuing_a_remote_certificate_copies_it_over_sftp(client, remote, monkey
 
     for broken, expected in (
         ({"serve_app": True}, 422),
-        ({"deploy_path": "/tmp/x"}, 422),
+        ({"deploy_path": "/var/ssl-copy"}, 422),
         ({"remote_connection_id": None}, 422),
         ({"remote_deploy_path": None}, 422),
         ({"remote_deploy_path": "relative"}, 422),
@@ -313,9 +315,8 @@ def test_issuing_a_remote_certificate_copies_it_over_sftp(client, remote, monkey
     in_use = client.delete(f"/api/remote-connections/{connection_id}", headers=auth())
     assert in_use.status_code == 409
     client.delete(f"/api/certificates/{listed['id']}", headers=auth())
-    assert (
-        client.delete(f"/api/remote-connections/{connection_id}", headers=auth()).status_code == 200
-    )
+    removed = client.delete(f"/api/remote-connections/{connection_id}", headers=auth())
+    assert removed.status_code == 200
 
 
 def test_an_untrusted_connection_stops_a_remote_issue_before_certbot_runs(
@@ -372,7 +373,8 @@ def test_a_remote_certificate_can_be_imported_and_checked_again(client, remote):
 
     again = client.post("/api/certificates/import", headers=auth(), json=payload)
     assert again.status_code == 200
-    assert len(client.get("/api/certificates", headers=auth()).json()) == 1
+    listed_again = client.get("/api/certificates", headers=auth()).json()
+    assert len(listed_again) == 1
 
 
 def test_remote_import_and_check_report_problems(client, remote):
@@ -393,9 +395,11 @@ def test_remote_import_and_check_report_problems(client, remote):
     assert post_import(remote_connection_id=None).status_code == 422
     assert post_import(remote_connection_id=404).status_code == 404
 
-    assert client.post("/api/certificates/9/check", headers=auth()).status_code == 404
+    missing = client.post("/api/certificates/9/check", headers=auth())
+    assert missing.status_code == 404
     local_id = insert_certificate("local.example", provider_id=None)
-    assert client.post(f"/api/certificates/{local_id}/check", headers=auth()).status_code == 409
+    local_check = client.post(f"/api/certificates/{local_id}/check", headers=auth())
+    assert local_check.status_code == 409
 
 
 def test_renewal_loop_rechecks_remote_certificates_and_logs_failures(
@@ -415,12 +419,14 @@ def test_renewal_loop_rechecks_remote_certificates_and_logs_failures(
     )
     make_certificate(remote.files / "site.pem", expires_in_days=20)
     application.renew_due_certificates()
-    assert client.get("/api/certificates", headers=auth()).json()[0]["days_left"] in (19, 20)
+    days_left = client.get("/api/certificates", headers=auth()).json()[0]["days_left"]
+    assert days_left in (19, 20)
 
     (remote.files / "site.pem").unlink()
     application.renew_due_certificates()
     assert "Could not check far-away on its remote machine" in capsys.readouterr().out
-    assert client.get("/api/certificates", headers=auth()).json()[0]["days_left"] in (19, 20)
+    days_left = client.get("/api/certificates", headers=auth()).json()[0]["days_left"]
+    assert days_left in (19, 20)
 
 
 def test_a_remote_certificate_without_readable_info_is_unavailable():
