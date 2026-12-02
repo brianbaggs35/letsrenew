@@ -14,7 +14,8 @@ import type { Provider } from "@/lib/types";
 const props = defineProps<{ providers: Provider[] }>();
 const emit = defineEmits<{ remove: [id: number]; toggle: [id: number, enabled: boolean] }>();
 
-const removing = ref<number | null>(null);
+// Provider ids start at 1, so 0 means nothing is waiting to be removed.
+const removing = ref(0);
 const removingName = computed(
   () => props.providers.find((provider) => provider.id === removing.value)?.name ?? "",
 );
@@ -27,7 +28,7 @@ function askToRemove(id: number) {
 }
 
 function confirmRemove() {
-  if (removing.value !== null) emit("remove", removing.value);
+  emit("remove", removing.value);
 }
 </script>
 

@@ -62,7 +62,8 @@ function toggle(id: number, checked: boolean | "indeterminate") {
 }
 
 function next() {
-  problem.value = problemAt[current.value]?.() ?? "";
+  // Only the first two steps have a check: the last step runs the renewals instead of calling next.
+  problem.value = problemAt[current.value]();
   if (!problem.value) current.value += 1;
 }
 
