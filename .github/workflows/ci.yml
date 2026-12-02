@@ -382,7 +382,7 @@ jobs:
         if: ${{ env.SONAR_TOKEN != '' }}
         uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
         with:
-          args: -Dsonar.qualitygate.wait=true -Dsonar.scm.disabled=true
+          args: -Dsonar.qualitygate.wait=true
 
       # Whenever the analysis ran: why the quality gate failed, if it did, and the new code's open
       # issues and security hotspots, so they can be fixed without opening SonarQube Cloud. The
@@ -428,6 +428,16 @@ jobs:
             (.errors[]? | "  \(.msg)"),
             (.hotspots[]? | "  \(.component | sub("^[^:]*:"; "")):\(.line // "-")  \(.ruleKey)  \(.message)")' |
             section "Security hotspots to review:"
+          # A pull request's analysis only has issues in its own changes, so the ones already on
+          # the project's main branch are listed too, for fixing along the way.
+          if [[ -n "$PULL_REQUEST" ]]; then
+            curl -sS -H "Authorization: Bearer $SONAR_TOKEN" \
+              "https://sonarcloud.io/api/issues/search?componentKeys=$project&issueStatuses=OPEN,CONFIRMED&ps=500" |
+              jq -r '
+                (.errors[]? | "  \(.msg)"),
+                (.issues[]? | "  \(.component | sub("^[^:]*:"; "")):\(.line // "-")  \(.rule)  \(.message)")' |
+              section "Open issues on the main branch:"
+          fi
           open_issues="$(jq '.paging.total // .total // 0' <<<"$issues")"
           if [[ -n "$PULL_REQUEST" && "$open_issues" -gt 0 ]]; then
             echo "::error::SonarQube found $open_issues open issues in this pull request. Fix them before merging."
