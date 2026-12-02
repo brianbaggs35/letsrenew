@@ -52,8 +52,8 @@ async function issue() {
           <FieldLabel for="issue-name">Certificate name</FieldLabel>
           <Input
             id="issue-name"
-            aria-label="Certificate name"
             v-model="form.name"
+            aria-label="Certificate name"
             placeholder="example.com"
             required
           />
