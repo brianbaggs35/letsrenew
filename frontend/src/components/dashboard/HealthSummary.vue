@@ -27,11 +27,7 @@ const managed = computed(() => props.certificates.filter((item) => item.managed)
 <template>
   <SectionCard title="Certificate health" description="How your certificates are doing right now.">
     <div class="grid gap-5">
-      <div
-        role="img"
-        :aria-label="`${total} certificates: ${counts.map((item) => `${item.count} ${item.label.toLowerCase()}`).join(', ')}`"
-        class="bg-muted flex h-3 w-full overflow-hidden rounded-full"
-      >
+      <div aria-hidden="true" class="bg-muted flex h-3 w-full overflow-hidden rounded-full">
         <div
           v-for="item in counts"
           :key="item.key"
