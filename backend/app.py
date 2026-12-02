@@ -1239,6 +1239,66 @@ async def renew(certificate_id: int):
     return {"status": "renewed"}
 
 
+class DestinationInput(BaseModel):
+    location: Literal["local", "remote"]
+    deploy_path: str | None = None
+    remote_connection_id: int | None = None
+    remote_deploy_path: str | None = Field(
+        default=None, max_length=1024, pattern=REMOTE_PATH_PATTERN
+    )
+
+
+@app.put(
+    "/api/certificates/{certificate_id}/destination",
+    responses={
+        404: {"description": "No managed certificate has this id"},
+        409: {
+            "description": "The certificate serves Let's Renew's own HTTPS, or the remote "
+            "connection's host key is not trusted yet"
+        },
+        422: {"description": "A remote copy needs a connection and a directory on that machine"},
+    },
+)
+async def change_destination(certificate_id: int, data: DestinationInput):
+    """Saves where a managed certificate is copied, and copies its current files there now."""
+    with db() as connection:
+        row = connection.execute(
+            "SELECT * FROM certificates WHERE id = %s AND managed", (certificate_id,)
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Managed certificate not found")
+    if row["deploy_path"] == str(APP_TLS_DIR):
+        raise HTTPException(
+            409,
+            "This certificate serves Let's Renew's own HTTPS, so its copy directory can't change",
+        )
+    remote = data.location == "remote"
+    if remote:
+        if data.remote_connection_id is None or not data.remote_deploy_path:
+            raise HTTPException(422, "Choose a remote connection and a directory on that machine")
+        await asyncio.to_thread(load_trusted_connection, data.remote_connection_id)
+    destination = {
+        "location": data.location,
+        "deploy_path": None if remote else (data.deploy_path or None),
+        "remote_connection_id": data.remote_connection_id if remote else None,
+        "remote_deploy_path": data.remote_deploy_path if remote else None,
+    }
+    await asyncio.to_thread(deliver_certificate, {**row, **destination})
+    with db() as connection:
+        connection.execute(
+            "UPDATE certificates SET location = %s, deploy_path = %s, remote_connection_id = %s, "
+            "remote_deploy_path = %s WHERE id = %s",
+            (
+                destination["location"],
+                destination["deploy_path"],
+                destination["remote_connection_id"],
+                destination["remote_deploy_path"],
+                certificate_id,
+            ),
+        )
+    return {"status": "copied"}
+
+
 class SettingsInput(BaseModel):
     acme_email: str = Field(default="", max_length=254, pattern=r"^([^@\s]+@[^@\s]+\.[^@\s]+)?$")
     acme_staging: bool = False

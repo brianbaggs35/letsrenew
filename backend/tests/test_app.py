@@ -1085,3 +1085,81 @@ def test_issue_refuses_missing_or_disabled_provider(client, monkeypatch):
     )
     assert response.status_code == 409
     assert called == []
+
+
+def test_change_destination_copies_the_files_now_and_saves_them(client, tmp_path):
+    cert_file = tmp_path / "cert.pem"
+    key_file = tmp_path / "key.pem"
+    cert_file.write_text("certificate")
+    key_file.write_text("private key")
+    certificate_id = insert_certificate(
+        cert_path=str(cert_file), key_path=str(key_file), provider_id=create_provider(client)
+    )
+    copy_dir = tmp_path / "copy"
+    response = client.put(
+        f"/api/certificates/{certificate_id}/destination",
+        headers=auth(),
+        json={"location": "local", "deploy_path": str(copy_dir)},
+    )
+    assert response.json() == {"status": "copied"}
+    assert (copy_dir / "fullchain.pem").read_text() == "certificate"
+    assert (copy_dir / "privkey.pem").read_text() == "private key"
+    saved = client.get("/api/certificates", headers=auth()).json()[0]
+    assert saved["deploy_path"] == str(copy_dir)
+
+    cleared = client.put(
+        f"/api/certificates/{certificate_id}/destination",
+        headers=auth(),
+        json={"location": "local", "deploy_path": ""},
+    )
+    assert cleared.status_code == 200
+    assert client.get("/api/certificates", headers=auth()).json()[0]["deploy_path"] is None
+
+
+def test_change_destination_to_remote_uses_the_trusted_connection(client, monkeypatch, tmp_path):
+    cert_file = tmp_path / "cert.pem"
+    key_file = tmp_path / "key.pem"
+    certificate_id = insert_certificate(
+        cert_path=str(cert_file), key_path=str(key_file), provider_id=create_provider(client)
+    )
+    trusted = Mock(return_value={"id": 7})
+    copied = Mock()
+    monkeypatch.setattr(application, "load_trusted_connection", trusted)
+    monkeypatch.setattr(application, "deploy_remote_certificate", copied)
+    response = client.put(
+        f"/api/certificates/{certificate_id}/destination",
+        headers=auth(),
+        json={
+            "location": "remote",
+            "deploy_path": "/ignored",
+            "remote_connection_id": 7,
+            "remote_deploy_path": "/etc/ssl/example",
+        },
+    )
+    assert response.status_code == 200
+    trusted.assert_called_once_with(7)
+    copied.assert_called_once_with(7, "/etc/ssl/example", cert_file, key_file)
+    saved = client.get("/api/certificates", headers=auth()).json()[0]
+    assert saved["location"] == "remote"
+    assert saved["deploy_path"] is None
+    assert saved["remote_connection_id"] == 7
+    assert saved["remote_deploy_path"] == "/etc/ssl/example"
+
+
+def test_change_destination_rejects_unknown_and_app_serving_certificates(client, tmp_path):
+    body = {"location": "local", "deploy_path": str(tmp_path)}
+    assert (
+        client.put("/api/certificates/999/destination", headers=auth(), json=body).status_code
+        == 404
+    )
+    serving = insert_certificate(deploy_path=str(application.APP_TLS_DIR))
+    response = client.put(f"/api/certificates/{serving}/destination", headers=auth(), json=body)
+    assert response.status_code == 409
+
+    plain = insert_certificate(name="plain.example", provider_id=create_provider(client))
+    incomplete = {"location": "remote", "remote_connection_id": 7}
+    response = client.put(f"/api/certificates/{plain}/destination", headers=auth(), json=incomplete)
+    assert response.status_code == 422
+    missing = {"location": "remote", "remote_connection_id": 999, "remote_deploy_path": "/x"}
+    response = client.put(f"/api/certificates/{plain}/destination", headers=auth(), json=missing)
+    assert response.status_code == 404

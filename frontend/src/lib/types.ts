@@ -65,3 +65,12 @@ export type RemoteConnection = {
 
 /** The answer to testing a connection whose host key has not been trusted yet. */
 export type HostKeyPrompt = { status: "untrusted_host_key"; key_type: string; fingerprint: string };
+
+/** Where a certificate's copies go, as the copy wizards edit them. */
+export type DestinationForm = {
+  location: CertificateLocation;
+  deploy_path: string;
+  serve_app: boolean;
+  remote_connection_id: number;
+  remote_deploy_path: string;
+};

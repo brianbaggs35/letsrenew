@@ -14,11 +14,13 @@ import {
   field,
   go,
   installFetch,
+  bodyOf,
   mountApp,
   nextStep,
   response,
   type Wrapper,
   providers,
+  remoteConnection,
   settings,
 } from "./test-helpers";
 
@@ -348,5 +350,91 @@ describe("Certificates index and certificate page", () => {
     await flushPromises();
     await chooseInDialog("Stop tracking");
     expect(wrapper.router.currentRoute.value.path).toBe("/certificates/1");
+  });
+});
+
+describe("Changing a certificate's copy destination", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    document.body.innerHTML = "";
+  });
+
+  const managed = { ...certificate, managed: true, serves_app: false };
+
+  it("copies the certificate to a new local directory and closes", async () => {
+    const { fetchMock, handlers } = installFetch({
+      "/api/certificates": [managed],
+      "/api/providers": providers,
+      "/api/remote-connections": [],
+    });
+    handlers["PUT /api/certificates/1/destination"] = response({ status: "copied" });
+    const wrapper = await mountApp("test-token", "/certificates/1");
+    await buttonWithText(wrapper, "Change copy destination")?.trigger("click");
+    expect(wrapper.text()).toContain("Step 1 of 2: Destination");
+    await field(wrapper, "Copy to directory").setValue("/copies/example");
+    await nextStep(wrapper);
+    expect(wrapper.text()).toContain("Step 2 of 2: Review");
+    await nextStep(wrapper);
+    expect(bodyOf(fetchMock, "/api/certificates/1/destination")).toEqual({
+      location: "local",
+      deploy_path: "/copies/example",
+      remote_connection_id: null,
+      remote_deploy_path: null,
+    });
+    expect(toast.success).toHaveBeenCalledWith(
+      "Copy destination saved and the certificate copied there.",
+    );
+    expect(wrapper.text()).not.toContain("Step 1 of 2: Destination");
+  });
+
+  it("asks for a remote connection and a directory before saving a remote copy", async () => {
+    const { fetchMock } = installFetch({
+      "/api/certificates": [managed],
+      "/api/providers": providers,
+      "/api/remote-connections": [{ ...remoteConnection, id: 7, name: "Web 1" }],
+    });
+    const wrapper = await mountApp("test-token", "/certificates/1");
+    await buttonWithText(wrapper, "Change copy destination")?.trigger("click");
+    await field(wrapper, "Certificate type").setValue("remote");
+    await nextStep(wrapper);
+    expect(wrapper.text()).toContain("Choose a remote connection and a directory on that machine.");
+    await field(wrapper, "Remote connection").setValue("7");
+    await field(wrapper, "Directory on the remote machine").setValue("/etc/ssl/example");
+    await nextStep(wrapper);
+    expect(wrapper.text()).toContain("Web 1");
+    await nextStep(wrapper);
+    expect(bodyOf(fetchMock, "/api/certificates/1/destination")).toEqual({
+      location: "remote",
+      deploy_path: null,
+      remote_connection_id: 7,
+      remote_deploy_path: "/etc/ssl/example",
+    });
+  });
+
+  it("goes back and keeps the wizard open when saving fails", async () => {
+    const { handlers } = installFetch({
+      "/api/certificates": [managed],
+      "/api/providers": providers,
+      "/api/remote-connections": [],
+    });
+    handlers["PUT /api/certificates/1/destination"] = response({ detail: "copy failed" }, 502);
+    const wrapper = await mountApp("test-token", "/certificates/1");
+    await buttonWithText(wrapper, "Change copy destination")?.trigger("click");
+    await nextStep(wrapper);
+    await buttonWithText(wrapper, "Back")?.trigger("click");
+    expect(wrapper.text()).toContain("Step 1 of 2: Destination");
+    await nextStep(wrapper);
+    await nextStep(wrapper);
+    expect(wrapper.text()).toContain("Step 2 of 2: Review");
+    expect(wrapper.text()).toContain("Save and copy");
+  });
+
+  it("is not offered for a certificate that serves Let's Renew's own HTTPS", async () => {
+    installFetch({
+      "/api/certificates": [{ ...managed, serves_app: true }],
+      "/api/providers": providers,
+    });
+    const wrapper = await mountApp("test-token", "/certificates/1");
+    expect(buttonWithText(wrapper, "Change copy destination")).toBeUndefined();
   });
 });

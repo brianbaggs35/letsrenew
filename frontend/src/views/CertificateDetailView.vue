@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { RefreshCw, ShieldQuestionMark, Trash2 } from "@lucide/vue";
+import DestinationWizard from "@/components/certificates/DestinationWizard.vue";
 import ConfirmDialog from "@/components/shared/ConfirmDialog.vue";
 import DescriptionList from "@/components/shared/DescriptionList.vue";
 import EmptyState from "@/components/shared/EmptyState.vue";
@@ -32,6 +33,13 @@ const provider = computed(
     null,
 );
 const confirmOpen = ref(false);
+const changingDestination = ref(false);
+
+function saveDestination(body: unknown) {
+  return certificate.value
+    ? workspace.changeDestination(certificate.value.id, body)
+    : Promise.resolve(false);
+}
 
 const validity = computed(() => [
   { label: "Issued", value: formattedDate(certificate.value?.issued_at ?? null) },
@@ -151,6 +159,18 @@ async function remove() {
       <SectionCard title="Where it lives" description="The files, and where renewed copies go.">
         <DescriptionList :items="location" />
       </SectionCard>
+      <template v-if="certificate.managed && !certificate.serves_app">
+        <Button v-if="!changingDestination" variant="outline" @click="changingDestination = true">
+          Change copy destination
+        </Button>
+        <DestinationWizard
+          v-else
+          :certificate="certificate"
+          :remote-connections="workspace.remoteConnections.value"
+          :submit="saveDestination"
+          @close="changingDestination = false"
+        />
+      </template>
 
       <SectionCard title="Renewal">
         <div class="grid gap-5">
