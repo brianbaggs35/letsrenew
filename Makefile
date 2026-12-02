@@ -5,6 +5,9 @@ export APP_UID APP_GID
 
 .PHONY: up init start stop down logs
 
+# Compose reads the settings in .env itself; the address printed by `up` must match them too.
+env_value = $(shell sed -n 's/^$(1)=//p' .env 2>/dev/null | tail -n 1)
+
 init:
 	mkdir -p data/certificates data/deploy
 	@if [ ! -f .env ]; then \
@@ -20,7 +23,7 @@ init:
 
 up: init
 	$(COMPOSE) up -d --build
-	@echo "Let's Renew is starting at https://$${LETSRENEW_SERVER_NAME:-localhost}:$${LETSRENEW_HTTPS_PORT:-8443}"
+	@echo "Let's Renew is starting at https://$(or $(LETSRENEW_SERVER_NAME),$(call env_value,LETSRENEW_SERVER_NAME),localhost):$(or $(LETSRENEW_HTTPS_PORT),$(call env_value,LETSRENEW_HTTPS_PORT),8443)"
 
 start:
 	$(COMPOSE) start
