@@ -269,6 +269,10 @@ def initialize() -> Fernet:
             "ADD COLUMN IF NOT EXISTS remote_info TEXT"
         )
         connection.execute("ALTER TABLE remote_connections ADD COLUMN IF NOT EXISTS host_key TEXT")
+        # Enabled providers are offered when a certificate is issued; existing ones stay enabled.
+        connection.execute(
+            "ALTER TABLE providers ADD COLUMN IF NOT EXISTS enabled BOOLEAN NOT NULL DEFAULT TRUE"
+        )
         import_legacy_sqlite(connection)
     return cipher
 
@@ -1071,7 +1075,7 @@ def provider_catalog():
 def list_providers():
     with db() as connection:
         providers = connection.execute(
-            "SELECT id, name, plugin, package, config FROM providers ORDER BY name"
+            "SELECT id, name, plugin, package, config, enabled FROM providers ORDER BY name"
         ).fetchall()
     return [
         {
@@ -1079,10 +1083,29 @@ def list_providers():
             "name": provider["name"],
             "plugin": provider["plugin"],
             "package": provider["package"],
+            "enabled": provider["enabled"],
             "has_credentials": bool(decrypt_config(provider["config"]).get("credentials")),
         }
         for provider in providers
     ]
+
+
+class ProviderEnabledInput(BaseModel):
+    enabled: bool
+
+
+@app.put(
+    "/api/providers/{provider_id}/enabled",
+    responses={404: {"description": "The DNS provider does not exist"}},
+)
+def set_provider_enabled(provider_id: int, data: ProviderEnabledInput):
+    with db() as connection:
+        cursor = connection.execute(
+            "UPDATE providers SET enabled = %s WHERE id = %s", (data.enabled, provider_id)
+        )
+    if not cursor.rowcount:
+        raise HTTPException(404, PROVIDER_NOT_FOUND)
+    return {"status": "updated"}
 
 
 @app.post("/api/providers")
@@ -1171,6 +1194,14 @@ async def issue(data: IssueInput):
             raise HTTPException(422, "Choose a remote connection and a directory on that machine")
         await asyncio.to_thread(load_trusted_connection, data.remote_connection_id)
         remote_connection_id = data.remote_connection_id
+    with db() as connection:
+        provider = connection.execute(
+            "SELECT enabled FROM providers WHERE id = %s", (data.provider_id,)
+        ).fetchone()
+    if provider is None:
+        raise HTTPException(404, PROVIDER_NOT_FOUND)
+    if not provider["enabled"]:
+        raise HTTPException(409, "DNS provider is disabled; enable it in the settings first")
     deploy_path = str(APP_TLS_DIR) if data.serve_app else data.deploy_path
     await asyncio.to_thread(
         issue_certificate,

@@ -79,6 +79,11 @@ export function useWorkspace(session: Session) {
       ),
     removeProvider: (id: number) =>
       perform(() => send(`/api/providers/${id}`, "DELETE"), "Provider removed."),
+    setProviderEnabled: (id: number, enabled: boolean) =>
+      perform(
+        () => send(`/api/providers/${id}/enabled`, "PUT", { enabled }),
+        enabled ? "DNS provider enabled." : "DNS provider disabled.",
+      ),
     issue: (body: unknown) =>
       perform(
         () => send("/api/certificates/issue", "POST", body),

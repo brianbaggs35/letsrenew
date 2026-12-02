@@ -629,6 +629,7 @@ def test_issue_route_validates_domains_and_calls_issuer(client, monkeypatch):
     )
     called = []
     monkeypatch.setattr(application, "issue_certificate", lambda *args: called.append(args))
+    provider_id = create_provider(client)
     response = client.post(
         "/api/certificates/issue",
         headers=auth(),
@@ -636,7 +637,7 @@ def test_issue_route_validates_domains_and_calls_issuer(client, monkeypatch):
             "name": "example.com",
             "domains": ["EXAMPLE.com", "*.example.com"],
             "email": "admin@example.com",
-            "provider_id": 2,
+            "provider_id": provider_id,
             "deploy_path": "/deploy",
         },
     )
@@ -651,6 +652,7 @@ def test_issue_route_deploys_to_the_app_tls_directory_when_the_app_serves_it(
     monkeypatch.setattr(application, "APP_TLS_DIR", tmp_path / "active")
     called = []
     monkeypatch.setattr(application, "issue_certificate", lambda *args: called.append(args))
+    provider_id = create_provider(client)
     response = client.post(
         "/api/certificates/issue",
         headers=auth(),
@@ -658,7 +660,7 @@ def test_issue_route_deploys_to_the_app_tls_directory_when_the_app_serves_it(
             "name": "app.example.com",
             "domains": ["app.example.com"],
             "email": "admin@example.com",
-            "provider_id": 1,
+            "provider_id": provider_id,
             "deploy_path": "/deploy",
             "serve_app": True,
         },
@@ -666,7 +668,6 @@ def test_issue_route_deploys_to_the_app_tls_directory_when_the_app_serves_it(
     assert response.status_code == 202
     assert called[0][4] == str(tmp_path / "active")
 
-    provider_id = create_provider(client)
     insert_certificate(name="app.example.com", provider_id=provider_id)
     insert_certificate(name="own", provider_id=provider_id, deploy_path=str(tmp_path / "active"))
     listed = {c["name"]: c for c in client.get("/api/certificates", headers=auth()).json()}
@@ -1051,3 +1052,36 @@ def test_remote_connection_delete(client):
     assert response.status_code == 404
     assert client.get("/api/remote-connections", headers=auth()).json() == []
     assert client.get("/api/remote-connections").status_code == 401
+
+
+def test_provider_can_be_disabled_and_enabled(client):
+    provider_id = create_provider(client)
+    assert client.get("/api/providers", headers=auth()).json()[0]["enabled"] is True
+    response = client.put(
+        f"/api/providers/{provider_id}/enabled", headers=auth(), json={"enabled": False}
+    )
+    assert response.json() == {"status": "updated"}
+    assert client.get("/api/providers", headers=auth()).json()[0]["enabled"] is False
+    assert (
+        client.put("/api/providers/999/enabled", headers=auth(), json={"enabled": True}).status_code
+        == 404
+    )
+
+
+def test_issue_refuses_missing_or_disabled_provider(client, monkeypatch):
+    called = []
+    monkeypatch.setattr(application, "issue_certificate", lambda *args: called.append(args))
+    body = {"name": "example.com", "domains": ["example.com"], "email": "admin@example.com"}
+    assert (
+        client.post(
+            "/api/certificates/issue", headers=auth(), json={**body, "provider_id": 999}
+        ).status_code
+        == 404
+    )
+    provider_id = create_provider(client)
+    client.put(f"/api/providers/{provider_id}/enabled", headers=auth(), json={"enabled": False})
+    response = client.post(
+        "/api/certificates/issue", headers=auth(), json={**body, "provider_id": provider_id}
+    )
+    assert response.status_code == 409
+    assert called == []

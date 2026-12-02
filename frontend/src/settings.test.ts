@@ -187,6 +187,21 @@ describe("Settings", () => {
     expect(toast.success).toHaveBeenCalledWith("Provider removed.");
   });
 
+  it("turns a DNS provider on and off", async () => {
+    const { fetchMock, handlers } = installFetch({ "/api/providers": providers });
+    const wrapper = await mountApp("test-token", "/settings/dns-providers");
+    handlers["PUT /api/providers/1/enabled"] = {};
+    await wrapper.get('button[aria-label="Enable IONOS"]').trigger("click");
+    await flushPromises();
+    expect(bodyOf(fetchMock, "/api/providers/1/enabled")).toEqual({ enabled: false });
+    expect(toast.success).toHaveBeenCalledWith("DNS provider disabled.");
+
+    handlers["PUT /api/providers/1/enabled"] = () => Promise.reject("toggle failed");
+    await wrapper.get('button[aria-label="Enable IONOS"]').trigger("click");
+    await flushPromises();
+    expect(lastError()).toBe("toggle failed");
+  });
+
   it("shows an empty state for providers", async () => {
     installFetch();
     const wrapper = await mountApp("test-token", "/settings/dns-providers");

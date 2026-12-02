@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- DNS providers can be switched on or off. Only enabled providers are offered to verify new certificates, and the API refuses to issue with a disabled one (LR-10).
+
 ## 1.0.3
 
 - The web app is rebuilt with shadcn/vue, Tailwind CSS and Vite: a responsive layout, a light and dark theme, toasts for results, and a summary of expiring certificates (LR-9). The components are documented in docs/frontend.md.
