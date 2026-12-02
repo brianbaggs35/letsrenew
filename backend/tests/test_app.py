@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import tempfile
@@ -18,6 +19,7 @@ from fastapi.testclient import TestClient
 
 TEST_DATA_DIR = tempfile.TemporaryDirectory(prefix="letsrenew-test-")
 os.environ["DATA_DIR"] = TEST_DATA_DIR.name
+os.environ.setdefault("LETSRENEW_DATABASE_URL", "host=127.0.0.1 dbname=letsrenew user=letsrenew")
 os.environ["CERTIFICATES_DIR"] = TEST_DATA_DIR.name
 os.environ["APP_PASSWORD"] = "test-admin-password"
 os.environ["APP_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
@@ -29,8 +31,7 @@ from app import app, db  # noqa: E402
 @pytest.fixture
 def client():
     with db() as connection:
-        connection.execute("DELETE FROM certificates")
-        connection.execute("DELETE FROM providers")
+        connection.execute("TRUNCATE certificates, providers RESTART IDENTITY")
     with TestClient(app) as test_client:
         yield test_client
 
@@ -66,7 +67,7 @@ def test_provider_credentials_are_encrypted_in_database(client):
     assert response.status_code == 200
     with db() as connection:
         stored = connection.execute(
-            "SELECT config FROM providers WHERE id = ?", (response.json()["id"],)
+            "SELECT config FROM providers WHERE id = %s", (response.json()["id"],)
         ).fetchone()["config"]
     assert "this-is-a-secret" not in stored
     providers = client.get("/api/providers", headers=auth()).json()
@@ -152,10 +153,10 @@ def insert_certificate(
     provider_id=1,
 ):
     with db() as connection:
-        cursor = connection.execute(
+        [inserted] = connection.execute(
             """INSERT INTO certificates
             (name, domains, cert_path, key_path, deploy_path, managed, provider_id, created_at)
-            VALUES (?, '[]', ?, ?, ?, 1, ?, ?)""",
+            VALUES (%s, '[]', %s, %s, %s, TRUE, %s, %s) RETURNING id""",
             (
                 name,
                 cert_path,
@@ -164,8 +165,8 @@ def insert_certificate(
                 provider_id,
                 datetime.now(UTC).isoformat(),
             ),
-        )
-        return cursor.lastrowid
+        ).fetchall()
+        return inserted["id"]
 
 
 def test_certificate_details_reports_missing_and_expired_files(tmp_path):
@@ -204,7 +205,9 @@ def test_database_rolls_back_exceptions():
     with pytest.raises(RuntimeError, match="rollback"):
         fail_inside_transaction()
     with db() as connection:
-        assert connection.execute("SELECT COUNT(*) FROM providers").fetchone()[0] == 0
+        assert (
+            connection.execute("SELECT COUNT(*) AS total FROM providers").fetchone()["total"] == 0
+        )
 
 
 def test_write_credentials_validates_values_and_sets_private_permissions(tmp_path, monkeypatch):
@@ -318,7 +321,6 @@ def test_initialize_validates_configuration_and_cleans_stale_credentials(tmp_pat
     credentials_dir = tmp_path / "credentials"
     monkeypatch.setattr(application, "KEY", Fernet.generate_key().decode())
     monkeypatch.setattr(application, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(application, "DB_PATH", tmp_path / "data" / "test.sqlite3")
     monkeypatch.setattr(application, "CREDENTIALS_DIR", credentials_dir)
     application.initialize()
     assert not credentials_dir.exists()
@@ -338,7 +340,9 @@ def test_issue_certificate_rejects_bad_options_and_cleans_credentials(client, mo
         encrypted = application.cipher.encrypt(
             json.dumps({"credentials": {}, "options": {"bad option": "value"}}).encode()
         ).decode()
-        connection.execute("UPDATE providers SET config = ? WHERE id = ?", (encrypted, provider_id))
+        connection.execute(
+            "UPDATE providers SET config = %s WHERE id = %s", (encrypted, provider_id)
+        )
     monkeypatch.setattr(application, "ensure_plugin", lambda package: None)
     with pytest.raises(application.HTTPException, match="Invalid DNS plugin option"):
         application.issue_certificate(
@@ -347,7 +351,7 @@ def test_issue_certificate_rejects_bad_options_and_cleans_credentials(client, mo
 
     with db() as connection:
         connection.execute(
-            "UPDATE providers SET config = ? WHERE id = ?",
+            "UPDATE providers SET config = %s WHERE id = %s",
             (
                 application.cipher.encrypt(b'{"credentials":{},"options":{}}').decode(),
                 provider_id,
@@ -377,7 +381,7 @@ def test_run_renewal_checks_provider_and_supports_force(client, monkeypatch):
     certificate_id = insert_certificate(provider_id=provider_id)
     with db() as connection:
         row = connection.execute(
-            "SELECT * FROM certificates WHERE id = ?", (certificate_id,)
+            "SELECT * FROM certificates WHERE id = %s", (certificate_id,)
         ).fetchone()
     monkeypatch.setattr(application, "ensure_plugin", lambda package: None)
     commands = []
@@ -409,7 +413,9 @@ def test_issue_certificate_not_found_and_valid_plugin_options(client, monkeypatc
                 {"credentials": {"token": "secret"}, "options": {"propagation-seconds": "60"}}
             ).encode()
         ).decode()
-        connection.execute("UPDATE providers SET config = ? WHERE id = ?", (encrypted, provider_id))
+        connection.execute(
+            "UPDATE providers SET config = %s WHERE id = %s", (encrypted, provider_id)
+        )
     monkeypatch.setattr(application, "ensure_plugin", lambda package: None)
     command_record = []
     monkeypatch.setattr(
@@ -649,6 +655,36 @@ def test_issue_route_validates_domains_and_calls_issuer(client, monkeypatch):
     )
     assert response.status_code == 202
     assert called[0][1] == ["example.com", "*.example.com"]
+    assert called[0][4] == "/deploy"
+
+
+def test_issue_route_deploys_to_the_app_tls_directory_when_the_app_serves_it(
+    client, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(application, "APP_TLS_DIR", tmp_path / "active")
+    called = []
+    monkeypatch.setattr(application, "issue_certificate", lambda *args: called.append(args))
+    response = client.post(
+        "/api/certificates/issue",
+        headers=auth(),
+        json={
+            "name": "app.example.com",
+            "domains": ["app.example.com"],
+            "email": "admin@example.com",
+            "provider_id": 1,
+            "deploy_path": "/deploy",
+            "serve_app": True,
+        },
+    )
+    assert response.status_code == 202
+    assert called[0][4] == str(tmp_path / "active")
+
+    provider_id = create_provider(client)
+    insert_certificate(name="app.example.com", provider_id=provider_id)
+    insert_certificate(name="own", provider_id=provider_id, deploy_path=str(tmp_path / "active"))
+    listed = {c["name"]: c for c in client.get("/api/certificates", headers=auth()).json()}
+    assert listed["own"]["serves_app"] is True
+    assert listed["app.example.com"]["serves_app"] is False
 
 
 def test_renew_route_success_errors_and_not_found(client, monkeypatch):
@@ -696,3 +732,62 @@ def test_static_file_mount_uses_existing_directory(tmp_path):
     empty_app = application.FastAPI()
     application.mount_static_files(empty_app, tmp_path / "missing")
     assert len(empty_app.routes) == 4
+
+
+def make_legacy_database(path, with_rows=True):
+    legacy = sqlite3.connect(path)
+    legacy.execute(
+        "CREATE TABLE providers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
+        "plugin TEXT NOT NULL, package TEXT NOT NULL, config TEXT NOT NULL)"
+    )
+    legacy.execute(
+        "CREATE TABLE certificates (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL "
+        "UNIQUE, domains TEXT NOT NULL, cert_path TEXT NOT NULL, key_path TEXT, deploy_path TEXT, "
+        "managed INTEGER NOT NULL DEFAULT 0, provider_id INTEGER, created_at TEXT NOT NULL)"
+    )
+    if with_rows:
+        legacy.execute(
+            "INSERT INTO providers VALUES (7, 'Old DNS', 'test', 'certbot-dns-test', 'sealed')"
+        )
+        legacy.execute(
+            "INSERT INTO certificates VALUES "
+            "(4, 'old.example', '[\"old.example\"]', '/c/f.pem', '/c/k.pem', '/d', 1, 7, 'then')"
+        )
+    legacy.commit()
+    legacy.close()
+
+
+def test_initialize_imports_a_version_1_0_0_sqlite_database_once(client, tmp_path, monkeypatch):
+    legacy_path = tmp_path / "letsrenew.sqlite3"
+    make_legacy_database(legacy_path)
+    monkeypatch.setattr(application, "LEGACY_SQLITE_PATH", legacy_path)
+    application.initialize()
+
+    with db() as connection:
+        provider = connection.execute("SELECT * FROM providers").fetchone()
+        certificate = connection.execute("SELECT * FROM certificates").fetchone()
+        [next_provider] = connection.execute(
+            "INSERT INTO providers (name, plugin, package, config) "
+            "VALUES ('New', 'p', 'p', 'x') RETURNING id"
+        ).fetchall()
+    assert provider["config"] == "sealed"
+    assert certificate["managed"] is True
+    assert certificate["provider_id"] == 7
+    assert next_provider["id"] == 8
+    assert not legacy_path.exists()
+    assert legacy_path.with_suffix(".sqlite3.migrated").exists()
+
+
+def test_initialize_leaves_a_sqlite_database_alone_when_postgres_has_rows(
+    client, tmp_path, monkeypatch
+):
+    create_provider(client)
+    legacy_path = tmp_path / "letsrenew.sqlite3"
+    make_legacy_database(legacy_path)
+    monkeypatch.setattr(application, "LEGACY_SQLITE_PATH", legacy_path)
+    application.initialize()
+
+    with db() as connection:
+        names = [row["name"] for row in connection.execute("SELECT name FROM providers")]
+    assert "Old DNS" not in names
+    assert legacy_path.exists()

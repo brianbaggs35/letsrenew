@@ -12,6 +12,7 @@ type Certificate = {
   available: boolean;
   managed: boolean;
   deploy_path: string | null;
+  serves_app: boolean;
 };
 type Provider = {
   id: number;
@@ -31,7 +32,14 @@ const message = ref("");
 const error = ref("");
 const busy = ref(false);
 const tab = ref<"certificates" | "providers">("certificates");
-const issueForm = ref({ name: "", domains: "", email: "", provider_id: 0, deploy_path: "/deploy" });
+const issueForm = ref({
+  name: "",
+  domains: "",
+  email: "",
+  provider_id: 0,
+  deploy_path: "/deploy",
+  serve_app: false,
+});
 const providerForm = ref({
   name: "IONOS",
   plugin: "ionos",
@@ -268,6 +276,7 @@ onMounted(load);
               }}</strong>
               <span>Expires {{ formattedDate(cert.expires_at) }}</span>
             </div>
+            <span v-if="cert.serves_app" class="badge managed">Serving Let's Renew</span>
             <span class="badge" :class="{ managed: cert.managed }">{{
               cert.managed ? "Auto-renew" : "Monitor only"
             }}</span>
@@ -329,8 +338,13 @@ onMounted(load);
             <label
               >Deployment directory<input
                 v-model="issueForm.deploy_path"
+                :disabled="issueForm.serve_app"
                 placeholder="/deploy/example.com"
             /></label>
+            <label class="check"
+              ><input v-model="issueForm.serve_app" type="checkbox" />Use this certificate for Let's
+              Renew's own HTTPS</label
+            >
             <button class="button primary full" type="submit" :disabled="busy || !providers.length">
               {{ busy ? "Issuing certificate…" : "Issue certificate" }}
             </button>

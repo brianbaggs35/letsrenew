@@ -4,24 +4,39 @@ LetsRenew is a single-container certificate manager with a Vue/TypeScript web UI
 
 ## Run it
 
-Requirements: Docker Compose v2, Make, and Python 3.14.8 for generating first-run secrets. The container uses Node 24 to build the UI and Python 3.14.8 to run the API.
+Requirements: Docker Compose v2, Make, and Python 3 for generating the first-run secrets. Everything runs in one image: nginx (HTTPS), the Python API with the web app, and PostgreSQL 18, which the API reaches over a UNIX socket (it listens on no network address).
 
 ```sh
 make up
 ```
 
-On the first run, `make up` creates a private `.env` file and prints the generated admin password. Keep that password and the `APP_ENCRYPTION_KEY` in `.env` backed up: the password is required to sign in, and losing the encryption key makes saved DNS credentials unreadable. Open [http://localhost:8000](http://localhost:8000) and sign in.
+On the first run, `make up` creates a private `.env` file and prints the generated admin password. Keep that password and the `APP_ENCRYPTION_KEY` in `.env` backed up: the password is required to sign in, and losing the encryption key makes saved DNS credentials unreadable. Open [https://localhost:8443](https://localhost:8443) and sign in. The first certificate is self-signed (your browser will warn) until you issue one for Let's Renew itself, see below.
 
 ```sh
 make stop   # stop the container; preserve all data
 make start  # start the existing container
 make up     # rebuild the image and apply updates
-make down   # remove the container and network; preserve ./data and .env
+make down   # remove the container and network; preserve ./data, .env and the database volume
 make logs   # follow container logs
 ```
 
-The web port is bound to `127.0.0.1` by default. Do not expose it directly to the internet; use a secured VPN or an authenticated HTTPS reverse proxy if remote access is needed.
-The container runs as a non-root user mapped to the UID/GID that runs `make up`; `make init` creates the default data, certificate, and deployment directories with that owner. If upgrading data created by an earlier root-running image, run `sudo chown -R "$(id -u):$(id -g)" data` once before `make up`.
+Settings in `.env` (all optional):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `LETSRENEW_SERVER_NAME` | `localhost` | The name browsers use; the certificate served for Let's Renew must be for it. |
+| `LETSRENEW_BIND` | `127.0.0.1` | The host address the ports are published on. Use `0.0.0.0` to reach it from other computers. |
+| `LETSRENEW_HTTPS_PORT`, `LETSRENEW_HTTP_PORT` | `8443`, `8080` | The host ports. Plain HTTP only redirects to HTTPS. Use `443` and `80` to serve on the standard ports. |
+
+The container starts as root only to prepare its volumes; nginx workers, PostgreSQL and the API each run as their own unprivileged user, and the API runs as the UID/GID that runs `make up`, so a host Let's Encrypt directory can be shared with it. The database lives in the `letsrenew-db` Docker volume; everything else is in `./data`.
+
+### HTTPS for Let's Renew itself
+
+Issue a certificate for `LETSRENEW_SERVER_NAME` in the web app (DNS provider first) and tick **Use this certificate for Let's Renew's own HTTPS**. The app deploys it to `/data/tls/active` and, within 30 seconds, the container checks it (not expired, for the server name, matches its key) and makes nginx load it without a restart. Renewals are picked up the same way. A certificate that fails the checks is refused and the one being served stays; the reason is in `make logs`. Plain HTTP is not used for the challenge (DNS-01 only), so port 80 is not needed.
+
+### Upgrading from 1.0.0
+
+Version 1.0.0 stored its data in SQLite at `./data/letsrenew.sqlite3`. The first start of this version copies those providers and certificates into PostgreSQL once (credentials stay encrypted with the same `APP_ENCRYPTION_KEY`) and renames the file to `letsrenew.sqlite3.migrated`, which you can keep as a backup. The web port changed from `http://localhost:8000` to `https://localhost:8443`.
 
 ## Certificates and DNS plugins
 
@@ -31,7 +46,7 @@ The container runs as a non-root user mapped to the UID/GID that runs `make up`;
 * **Grant file permissions:** the container runs with the UID/GID of the user who runs `make up`. To permit it to read and update one existing Certbot lineage without changing ownership of all host certificates, grant that UID access to just the lineage's `live` and `archive` directories (requires `acl`): `sudo setfacl -R -m "u:$(id -u):rwX" /etc/letsencrypt/live/example.com /etc/letsencrypt/archive/example.com` and `sudo setfacl -R -d -m "u:$(id -u):rwX" /etc/letsencrypt/live/example.com /etc/letsencrypt/archive/example.com`. These files contain private keys; only grant access to lineages the app should manage. If your host paths differ, set `CERTIFICATES_HOST_PATH` and `DEPLOY_HOST_PATH` in `.env`; they are mounted at `/certificates` and `/deploy`, respectively.
 * **DNS plugins:** IONOS and common Certbot DNS plugins are included as presets. For other Certbot DNS plugins, use the custom plugin fields with its PyPI package name and Certbot plugin identifier. The package is installed in the container when issuing or renewing, so it is available again after a container rebuild.
 
-Plugin credentials and options are encrypted with Fernet before being written to SQLite. Certificates, Certbot account state, database, dynamically installed DNS plugins, and deployment data are persisted under `./data`. DNS plugins are third-party code and run inside the container; only install packages you trust.
+Plugin credentials and options are encrypted with Fernet before being written to PostgreSQL. Certificates, Certbot account state, dynamically installed DNS plugins and deployment data are persisted under `./data`, and the database in the `letsrenew-db` volume. DNS plugins are third-party code and run inside the container; only install packages you trust.
 
 The initial version focuses on a single local administrator, DNS-01 issuance, monitoring, scheduled/manual renewal, and directory-based deployment. `make down` intentionally does not delete data; remove `./data` and `.env` yourself only when you want to permanently erase the instance and its keys.
 

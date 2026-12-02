@@ -1,14 +1,40 @@
 services:
   letsrenew:
     build: .
+    image: ${LETSRENEW_IMAGE:-letsrenew:local}
     restart: unless-stopped
-    user: "${APP_UID:-10001}:${APP_GID:-10001}"
     env_file: .env
     environment:
-      DATA_DIR: /data
+      # The app, and the certificate folders it is given, belong to whoever runs make up.
+      LETSRENEW_UID: ${APP_UID:-10001}
+      LETSRENEW_GID: ${APP_GID:-10001}
+      # The name browsers use to reach Let's Renew. Issue a certificate for it in the web app and
+      # choose "Use this certificate for Let's Renew's own HTTPS" to serve it with that certificate.
+      LETSRENEW_SERVER_NAME: ${LETSRENEW_SERVER_NAME:-localhost}
+      LETSRENEW_HTTPS_PORT: ${LETSRENEW_HTTPS_PORT:-8443}
     ports:
-      - "127.0.0.1:8000:8000"
+      - "${LETSRENEW_BIND:-127.0.0.1}:${LETSRENEW_HTTP_PORT:-8080}:8080"
+      - "${LETSRENEW_BIND:-127.0.0.1}:${LETSRENEW_HTTPS_PORT:-8443}:8443"
     volumes:
       - ./data:/data
+      # PostgreSQL's files live in a Docker volume, not in ./data, so they keep the owner and
+      # permissions the database needs on every host.
+      - letsrenew-db:/data/postgres
       - ${CERTIFICATES_HOST_PATH:-./data/certificates}:/certificates:rw
       - ${DEPLOY_HOST_PATH:-./data/deploy}:/deploy
+    cap_drop:
+      - ALL
+    cap_add:
+      # What the entrypoint (root) needs to prepare the volumes and start each process as its
+      # own unprivileged user.
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETUID
+      - SETGID
+      - KILL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  letsrenew-db:

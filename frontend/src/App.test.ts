@@ -23,6 +23,7 @@ const certificate = {
   available: true,
   managed: true,
   deploy_path: "/deploy",
+  serves_app: false,
 };
 const catalog = [
   { name: "IONOS", plugin: "ionos", package: "certbot-dns-ionos" },
@@ -118,6 +119,7 @@ describe("LetsRenew app", () => {
         },
         { ...certificate, id: 4, name: "monitor", managed: false, days_left: 31 },
         { ...certificate, id: 5, name: "no domains", domains: [] },
+        { ...certificate, id: 6, name: "app", serves_app: true },
       ],
       "/api/providers": providers,
     });
@@ -126,6 +128,7 @@ describe("LetsRenew app", () => {
     expect(wrapper.text()).toContain("Expired");
     expect(wrapper.text()).toContain("Unavailable");
     expect(wrapper.text()).toContain("Monitor only");
+    expect(wrapper.text().match(/Serving Let's Renew/g)).toHaveLength(1);
     expect(wrapper.findAll("button").some((button) => button.text() === "Renew")).toBe(true);
 
     const actions = wrapper.findAll("button").filter((button) => button.text() === "Renew");
@@ -211,6 +214,21 @@ describe("LetsRenew app", () => {
     await issueForm.trigger("submit");
     await flushPromises();
     expect(wrapper.text()).toContain("Certificate issued and deployed.");
+
+    const issueRequest = fetchMock.mock.calls.find(
+      (call) => String(call[0]) === "/api/certificates/issue",
+    );
+    expect(JSON.parse(String(issueRequest?.[1]?.body)).serve_app).toBe(false);
+    await wrapper.find('input[type="checkbox"]').setValue(true);
+    expect(
+      wrapper.find('input[placeholder="/deploy/example.com"]').attributes("disabled"),
+    ).toBeDefined();
+    await issueForm.trigger("submit");
+    await flushPromises();
+    const lastIssue = fetchMock.mock.calls
+      .filter((call) => String(call[0]) === "/api/certificates/issue")
+      .at(-1);
+    expect(JSON.parse(String(lastIssue?.[1]?.body)).serve_app).toBe(true);
 
     const importForm = wrapper.findAll("form")[1];
     const importInputs = importForm.findAll("input");
