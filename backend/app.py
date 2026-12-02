@@ -1350,19 +1350,19 @@ async def renew_many(data: RenewManyInput):
                 row["remote_connection_id"] if row["location"] == "remote" else None,
                 row["remote_deploy_path"] if row["location"] == "remote" else None,
             )
+        except HTTPException as exc:
+            detail = str(exc.detail)
         except Exception as exc:
-            detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            # The raw error can carry command output or paths, so it goes to the server log only.
+            print(f"Renewal failed for {row['name']}: {exc}", flush=True)
+            detail = "Renewal failed. See the server log for details."
+        else:
             results.append(
-                {
-                    "id": certificate_id,
-                    "name": row["name"],
-                    "status": "failed",
-                    "detail": str(detail),
-                }
+                {"id": certificate_id, "name": row["name"], "status": "renewed", "detail": ""}
             )
             continue
         results.append(
-            {"id": certificate_id, "name": row["name"], "status": "renewed", "detail": ""}
+            {"id": certificate_id, "name": row["name"], "status": "failed", "detail": detail}
         )
     return {"results": results}
 

@@ -1229,7 +1229,8 @@ def test_renew_many_reports_each_failure_and_keeps_going(client, monkeypatch):
         "failed",
     ]
     assert results[0]["detail"] == "DNS plugin failed"
-    assert results[1]["detail"] == "disk full"
+    # Unexpected errors are logged on the server and kept from the client.
+    assert results[1]["detail"] == "Renewal failed. See the server log for details."
     assert results[3]["detail"] == "Not a managed certificate"
 
 
