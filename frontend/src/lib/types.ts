@@ -74,3 +74,11 @@ export type DestinationForm = {
   remote_connection_id: number;
   remote_deploy_path: string;
 };
+
+/** One certificate's outcome from renewing several at once. */
+export type RenewResult = {
+  id: number;
+  name?: string;
+  status: "renewed" | "failed";
+  detail: string;
+};
