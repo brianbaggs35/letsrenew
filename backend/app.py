@@ -329,11 +329,15 @@ def import_legacy_sqlite(connection: psycopg.Connection[DictRow]) -> None:
 cipher = initialize()
 
 
+class CredentialsUnreadable(Exception):
+    """Saved provider credentials can't be decrypted with this install's key."""
+
+
 def decrypt_config(value: str) -> dict[str, Any]:
     try:
         return json.loads(cipher.decrypt(value.encode()).decode())
     except (InvalidToken, ValueError) as exc:
-        raise HTTPException(500, "Could not decrypt saved provider credentials") from exc
+        raise CredentialsUnreadable from exc
 
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -850,6 +854,11 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="LetsRenew", version=APP_VERSION, lifespan=lifespan)
+
+
+@app.exception_handler(CredentialsUnreadable)
+async def credentials_unreadable(_request: Request, _exc: CredentialsUnreadable) -> JSONResponse:
+    return JSONResponse({"detail": "Could not decrypt saved provider credentials"}, status_code=500)
 
 
 @app.middleware("http")
