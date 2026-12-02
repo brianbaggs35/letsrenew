@@ -1299,6 +1299,74 @@ async def change_destination(certificate_id: int, data: DestinationInput):
     return {"status": "copied"}
 
 
+class RenewManyInput(BaseModel):
+    certificate_ids: list[int] = Field(min_length=1, max_length=50)
+    provider_id: int
+
+
+@app.post(
+    "/api/certificates/renew-many",
+    responses={
+        404: {"description": "The DNS provider does not exist"},
+        409: {"description": "The DNS provider is disabled"},
+        422: {"description": "No account email is saved in the settings"},
+    },
+)
+async def renew_many(data: RenewManyInput):
+    """Renews several managed certificates one after another, each verified by the chosen provider.
+
+    Each certificate is reported on its own, so one failure doesn't stop the others.
+    """
+    with db() as connection:
+        provider = connection.execute(
+            "SELECT enabled FROM providers WHERE id = %s", (data.provider_id,)
+        ).fetchone()
+    if provider is None:
+        raise HTTPException(404, PROVIDER_NOT_FOUND)
+    if not provider["enabled"]:
+        raise HTTPException(409, "DNS provider is disabled; enable it in the settings first")
+    email = load_settings()["acme_email"]
+    if not email:
+        raise HTTPException(422, "Save the account email in the settings first")
+    results = []
+    for certificate_id in data.certificate_ids:
+        with db() as connection:
+            row = connection.execute(
+                "SELECT * FROM certificates WHERE id = %s AND managed", (certificate_id,)
+            ).fetchone()
+        if row is None:
+            results.append(
+                {"id": certificate_id, "status": "failed", "detail": "Not a managed certificate"}
+            )
+            continue
+        try:
+            await asyncio.to_thread(
+                issue_certificate,
+                row["name"],
+                json.loads(row["domains"]),
+                email,
+                data.provider_id,
+                row["deploy_path"],
+                row["remote_connection_id"] if row["location"] == "remote" else None,
+                row["remote_deploy_path"] if row["location"] == "remote" else None,
+            )
+        except Exception as exc:
+            detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            results.append(
+                {
+                    "id": certificate_id,
+                    "name": row["name"],
+                    "status": "failed",
+                    "detail": str(detail),
+                }
+            )
+            continue
+        results.append(
+            {"id": certificate_id, "name": row["name"], "status": "renewed", "detail": ""}
+        )
+    return {"results": results}
+
+
 class SettingsInput(BaseModel):
     acme_email: str = Field(default="", max_length=254, pattern=r"^([^@\s]+@[^@\s]+\.[^@\s]+)?$")
     acme_staging: bool = False

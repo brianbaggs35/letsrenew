@@ -1163,3 +1163,117 @@ def test_change_destination_rejects_unknown_and_app_serving_certificates(client,
     missing = {"location": "remote", "remote_connection_id": 999, "remote_deploy_path": "/x"}
     response = client.put(f"/api/certificates/{plain}/destination", headers=auth(), json=missing)
     assert response.status_code == 404
+
+
+def save_account_email(client, email="admin@example.com"):
+    response = client.put(
+        "/api/settings",
+        headers=auth(),
+        json={"acme_email": email, "acme_staging": False, "renew_before_days": 30},
+    )
+    assert response.status_code == 200
+
+
+def test_renew_many_renews_each_certificate_with_the_chosen_provider(client, monkeypatch):
+    save_account_email(client)
+    provider_id = create_provider(client)
+    first = insert_certificate(name="one.example", provider_id=create_provider(client))
+    second = insert_certificate(name="two.example", provider_id=create_provider(client))
+    calls = []
+    monkeypatch.setattr(application, "issue_certificate", lambda *args: calls.append(args))
+    response = client.post(
+        "/api/certificates/renew-many",
+        headers=auth(),
+        json={"certificate_ids": [first, second], "provider_id": provider_id},
+    )
+    assert response.status_code == 200
+    assert response.json()["results"] == [
+        {"id": first, "name": "one.example", "status": "renewed", "detail": ""},
+        {"id": second, "name": "two.example", "status": "renewed", "detail": ""},
+    ]
+    assert [call[0] for call in calls] == ["one.example", "two.example"]
+    assert calls[0][1:5] == ([], "admin@example.com", provider_id, None)
+
+
+def test_renew_many_reports_each_failure_and_keeps_going(client, monkeypatch):
+    save_account_email(client)
+    provider_id = create_provider(client)
+    failing = insert_certificate(name="bad.example", provider_id=provider_id)
+    broken = insert_certificate(name="broken.example", provider_id=provider_id)
+    working = insert_certificate(name="good.example", provider_id=provider_id)
+    unmanaged = insert_certificate(name="imported.example", provider_id=provider_id)
+    with db() as connection:
+        connection.execute("UPDATE certificates SET managed = FALSE WHERE id = %s", (unmanaged,))
+
+    def issue(name, *args):
+        if name == "bad.example":
+            raise application.HTTPException(502, "DNS plugin failed")
+        if name == "broken.example":
+            raise RuntimeError("disk full")
+
+    monkeypatch.setattr(application, "issue_certificate", issue)
+    response = client.post(
+        "/api/certificates/renew-many",
+        headers=auth(),
+        json={
+            "certificate_ids": [failing, broken, working, unmanaged, 999],
+            "provider_id": provider_id,
+        },
+    )
+    results = response.json()["results"]
+    assert [item["status"] for item in results] == [
+        "failed",
+        "failed",
+        "renewed",
+        "failed",
+        "failed",
+    ]
+    assert results[0]["detail"] == "DNS plugin failed"
+    assert results[1]["detail"] == "disk full"
+    assert results[3]["detail"] == "Not a managed certificate"
+
+
+def test_renew_many_copies_remote_certificates_to_their_connection(client, monkeypatch):
+    save_account_email(client)
+    provider_id = create_provider(client)
+    certificate_id = insert_certificate(name="remote.example", provider_id=provider_id)
+    with db() as connection:
+        connection.execute(
+            "UPDATE certificates SET location = 'remote', remote_connection_id = 7, "
+            "remote_deploy_path = '/etc/ssl/remote' WHERE id = %s",
+            (certificate_id,),
+        )
+    calls = []
+    monkeypatch.setattr(application, "issue_certificate", lambda *args: calls.append(args))
+    client.post(
+        "/api/certificates/renew-many",
+        headers=auth(),
+        json={"certificate_ids": [certificate_id], "provider_id": provider_id},
+    )
+    assert calls[0][5:] == (7, "/etc/ssl/remote")
+
+
+def test_renew_many_validates_the_provider_and_the_email(client, monkeypatch):
+    provider_id = create_provider(client)
+    certificate_id = insert_certificate(provider_id=provider_id)
+    body = {"certificate_ids": [certificate_id], "provider_id": provider_id}
+    assert (
+        client.post(
+            "/api/certificates/renew-many",
+            headers=auth(),
+            json={**body, "provider_id": 999},
+        ).status_code
+        == 404
+    )
+    client.put(f"/api/providers/{provider_id}/enabled", headers=auth(), json={"enabled": False})
+    assert client.post("/api/certificates/renew-many", headers=auth(), json=body).status_code == 409
+    client.put(f"/api/providers/{provider_id}/enabled", headers=auth(), json={"enabled": True})
+    assert client.post("/api/certificates/renew-many", headers=auth(), json=body).status_code == 422
+    assert (
+        client.post(
+            "/api/certificates/renew-many",
+            headers=auth(),
+            json={"certificate_ids": [], "provider_id": provider_id},
+        ).status_code
+        == 422
+    )

@@ -285,3 +285,17 @@ for (const scheme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("several certificates are renewed from a page linked on the certificates list", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/#/certificates");
+  await page.getByRole("link", { name: "Renew several" }).click();
+  await expect(page.getByText("Renew several certificates at once.")).toBeVisible();
+  await expect(
+    page.getByText("No managed certificates yet").or(page.getByText("Step 1 of 3: Certificates")),
+  ).toBeVisible();
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(results.violations).toEqual([]);
+});

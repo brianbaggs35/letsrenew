@@ -7,6 +7,7 @@ import type {
   HostKeyPrompt,
   Provider,
   RemoteConnection,
+  RenewResult,
   Settings,
 } from "@/lib/types";
 
@@ -84,6 +85,27 @@ export function useWorkspace(session: Session) {
         () => send(`/api/certificates/${id}/destination`, "PUT", body),
         "Copy destination saved and the certificate copied there.",
       ),
+    /**
+     * Renews several managed certificates with one DNS provider. Each one succeeds or fails on its
+     * own, so the answer lists every outcome. Returns null when the request itself was refused.
+     */
+    renewMany: async (certificateIds: number[], providerId: number) => {
+      try {
+        const { results } = (await send("/api/certificates/renew-many", "POST", {
+          certificate_ids: certificateIds,
+          provider_id: providerId,
+        })) as { results: RenewResult[] };
+        const failed = results.filter((result) => result.status === "failed").length;
+        if (failed)
+          toast.error(`${failed} of ${results.length} certificates could not be renewed.`);
+        else toast.success(`${results.length} certificates renewed and deployed.`);
+        await load();
+        return results;
+      } catch (reason) {
+        toast.error(errorMessage(reason));
+        return null;
+      }
+    },
     setProviderEnabled: (id: number, enabled: boolean) =>
       perform(
         () => send(`/api/providers/${id}/enabled`, "PUT", { enabled }),

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { Plus, SearchX, ShieldQuestionMark } from "@lucide/vue";
+import { Plus, RefreshCw, SearchX, ShieldQuestionMark } from "@lucide/vue";
 import CertificateFilters from "@/components/certificates/CertificateFilters.vue";
 import CertificateTable from "@/components/certificates/CertificateTable.vue";
 import ConfirmDialog from "@/components/shared/ConfirmDialog.vue";
@@ -52,6 +52,11 @@ function confirmRemove() {
     <template #actions>
       <Button as-child>
         <RouterLink to="/certificates/new"><Plus aria-hidden="true" />New certificate</RouterLink>
+      </Button>
+      <Button as-child variant="outline">
+        <RouterLink to="/certificates/renew"
+          ><RefreshCw aria-hidden="true" />Renew several</RouterLink
+        >
       </Button>
     </template>
   </PageHeader>
