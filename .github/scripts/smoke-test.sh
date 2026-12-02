@@ -42,7 +42,8 @@ fi
 
 # PostgreSQL 18, reached over its UNIX socket only: it listens on no network address.
 psql_query() {
-  docker compose exec -T letsrenew psql -X -h /run/postgresql -U letsrenew -d letsrenew -tAc "$1"
+  local query="$1"
+  docker compose exec -T letsrenew psql -X -h /run/postgresql -U letsrenew -d letsrenew -tAc "$query"
 }
 version="$(psql_query 'SHOW server_version_num')"
 if [[ "${version:0:2}" != "18" ]]; then
