@@ -2,12 +2,14 @@ import js from "@eslint/js";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 import vue from "eslint-plugin-vue";
+import prettier from "eslint-config-prettier/flat";
 
 export default tseslint.config(
   { ignores: ["dist/**", "coverage/**", "playwright-report/**", "test-results/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   ...vue.configs["flat/recommended"],
+  prettier,
   {
     files: ["src/**/*.{ts,vue}"],
     languageOptions: {

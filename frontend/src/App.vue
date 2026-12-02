@@ -13,7 +13,13 @@ type Certificate = {
   managed: boolean;
   deploy_path: string | null;
 };
-type Provider = { id: number; name: string; plugin: string; package: string; has_credentials: boolean };
+type Provider = {
+  id: number;
+  name: string;
+  plugin: string;
+  package: string;
+  has_credentials: boolean;
+};
 type CatalogItem = { name: string; plugin: string; package: string };
 
 const token = ref(sessionStorage.getItem("letsrenew-token") || "");
@@ -85,7 +91,9 @@ async function load() {
 }
 
 function chooseProvider(event: Event) {
-  const provider = catalog.value.find((item) => item.plugin === (event.target as HTMLSelectElement).value);
+  const provider = catalog.value.find(
+    (item) => item.plugin === (event.target as HTMLSelectElement).value,
+  );
   if (provider) Object.assign(providerForm.value, provider);
 }
 
@@ -179,7 +187,13 @@ onMounted(load);
       <h1>Welcome back</h1>
       <p>Enter the admin password printed when you first ran <code>make up</code>.</p>
       <form @submit.prevent="login">
-        <label>Admin password<input v-model="password" type="password" autocomplete="current-password" required /></label>
+        <label
+          >Admin password<input
+            v-model="password"
+            type="password"
+            autocomplete="current-password"
+            required
+        /></label>
         <button class="button primary" type="submit">Sign in</button>
       </form>
       <p v-if="error" class="alert error">{{ error }}</p>
@@ -190,7 +204,10 @@ onMounted(load);
         <div>
           <p class="eyebrow">CERTIFICATE CONTROL CENTER</p>
           <h1>Keep every certificate<br />ready for renewal.</h1>
-          <p>Monitor expiration, issue Let's Encrypt certificates, and deploy renewed files automatically.</p>
+          <p>
+            Monitor expiration, issue Let's Encrypt certificates, and deploy renewed files
+            automatically.
+          </p>
         </div>
         <div class="summary panel">
           <span class="summary-number">{{ certificates.length }}</span>
@@ -203,81 +220,228 @@ onMounted(load);
       <p v-if="error" class="alert error">{{ error }}</p>
 
       <nav class="tabs">
-        <button :class="{ selected: tab === 'certificates' }" @click="tab = 'certificates'">Certificates</button>
-        <button :class="{ selected: tab === 'providers' }" @click="tab = 'providers'">DNS providers</button>
+        <button :class="{ selected: tab === 'certificates' }" @click="tab = 'certificates'">
+          Certificates
+        </button>
+        <button :class="{ selected: tab === 'providers' }" @click="tab = 'providers'">
+          DNS providers
+        </button>
       </nav>
 
       <section v-if="tab === 'certificates'" class="content-grid">
         <div class="panel">
-          <div class="section-heading"><div><p class="eyebrow">TRACKING</p><h2>Your certificates</h2></div></div>
-          <div v-if="!certificates.length" class="empty">No certificates tracked yet. Import one to monitor it or issue a new Let's Encrypt certificate.</div>
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">TRACKING</p>
+              <h2>Your certificates</h2>
+            </div>
+          </div>
+          <div v-if="!certificates.length" class="empty">
+            No certificates tracked yet. Import one to monitor it or issue a new Let's Encrypt
+            certificate.
+          </div>
           <article v-for="cert in certificates" :key="cert.id" class="certificate-row">
-            <div class="status-dot" :class="{ warning: cert.days_left !== null && cert.days_left <= 30, missing: !cert.available }"></div>
+            <div
+              class="status-dot"
+              :class="{
+                warning: cert.days_left !== null && cert.days_left <= 30,
+                missing: !cert.available,
+              }"
+            ></div>
             <div class="cert-main">
               <strong>{{ cert.name }}</strong>
               <span>{{ cert.domains.join(", ") || cert.cert_path }}</span>
             </div>
             <div class="expiry">
-              <strong>{{ cert.days_left === null ? "Unavailable" : cert.expired ? "Expired" : `${cert.days_left} days` }}</strong>
+              <strong>{{
+                cert.days_left === null
+                  ? "Unavailable"
+                  : cert.expired
+                    ? "Expired"
+                    : `${cert.days_left} days`
+              }}</strong>
               <span>Expires {{ formattedDate(cert.expires_at) }}</span>
             </div>
-            <span class="badge" :class="{ managed: cert.managed }">{{ cert.managed ? "Auto-renew" : "Monitor only" }}</span>
-            <button v-if="cert.managed" class="button small" @click="action(`/api/certificates/${cert.id}/renew`, 'POST', 'Renewal completed and files deployed.')">Renew</button>
-            <button class="icon-button" title="Remove from tracking" @click="action(`/api/certificates/${cert.id}`, 'DELETE', 'Certificate removed from tracking.')">×</button>
+            <span class="badge" :class="{ managed: cert.managed }">{{
+              cert.managed ? "Auto-renew" : "Monitor only"
+            }}</span>
+            <button
+              v-if="cert.managed"
+              class="button small"
+              @click="
+                action(
+                  `/api/certificates/${cert.id}/renew`,
+                  'POST',
+                  'Renewal completed and files deployed.',
+                )
+              "
+            >
+              Renew
+            </button>
+            <button
+              class="icon-button"
+              title="Remove from tracking"
+              @click="
+                action(
+                  `/api/certificates/${cert.id}`,
+                  'DELETE',
+                  'Certificate removed from tracking.',
+                )
+              "
+            >
+              ×
+            </button>
           </article>
         </div>
 
         <div class="panel form-panel">
-          <p class="eyebrow">NEW CERTIFICATE</p><h2>Issue with Let's Encrypt</h2>
+          <p class="eyebrow">NEW CERTIFICATE</p>
+          <h2>Issue with Let's Encrypt</h2>
           <form @submit.prevent="issueCertificate">
-            <label>Certificate name<input v-model="issueForm.name" placeholder="example.com" required /></label>
-            <label>Domains<textarea v-model="issueForm.domains" placeholder="example.com, www.example.com" required rows="2"></textarea></label>
+            <label
+              >Certificate name<input v-model="issueForm.name" placeholder="example.com" required
+            /></label>
+            <label
+              >Domains<textarea
+                v-model="issueForm.domains"
+                placeholder="example.com, www.example.com"
+                required
+                rows="2"
+              ></textarea>
+            </label>
             <label>Account email<input v-model="issueForm.email" type="email" required /></label>
-            <label>DNS provider<select v-model.number="issueForm.provider_id" required><option :value="0" disabled>Select provider</option><option v-for="provider in providers" :key="provider.id" :value="provider.id">{{ provider.name }}</option></select></label>
-            <label>Deployment directory<input v-model="issueForm.deploy_path" placeholder="/deploy/example.com" /></label>
-            <button class="button primary full" :disabled="busy || !providers.length">{{ busy ? "Issuing certificate…" : "Issue certificate" }}</button>
-            <small v-if="!providers.length">Add DNS credentials in the DNS providers tab first.</small>
+            <label
+              >DNS provider<select v-model.number="issueForm.provider_id" required>
+                <option :value="0" disabled>Select provider</option>
+                <option v-for="provider in providers" :key="provider.id" :value="provider.id">
+                  {{ provider.name }}
+                </option>
+              </select></label
+            >
+            <label
+              >Deployment directory<input
+                v-model="issueForm.deploy_path"
+                placeholder="/deploy/example.com"
+            /></label>
+            <button class="button primary full" :disabled="busy || !providers.length">
+              {{ busy ? "Issuing certificate…" : "Issue certificate" }}
+            </button>
+            <small v-if="!providers.length"
+              >Add DNS credentials in the DNS providers tab first.</small
+            >
           </form>
         </div>
 
         <div class="panel form-panel import-panel">
-          <p class="eyebrow">EXISTING CERTIFICATE</p><h2>Add an existing certificate</h2>
+          <p class="eyebrow">EXISTING CERTIFICATE</p>
+          <h2>Add an existing certificate</h2>
           <form @submit.prevent="importCertificate">
-            <label>Label<input v-model="importForm.name" placeholder="Internal API" required /></label>
-            <label>Certificate file path<input v-model="importForm.cert_path" placeholder="/certificates/live/example.com/fullchain.pem" required /></label>
-            <label>Private key file path <span class="muted">(optional for monitoring)</span><input v-model="importForm.key_path" placeholder="/certificates/live/example.com/privkey.pem" /></label>
+            <label
+              >Label<input v-model="importForm.name" placeholder="Internal API" required
+            /></label>
+            <label
+              >Certificate file path<input
+                v-model="importForm.cert_path"
+                placeholder="/certificates/live/example.com/fullchain.pem"
+                required
+            /></label>
+            <label
+              >Private key file path <span class="muted">(optional for monitoring)</span
+              ><input
+                v-model="importForm.key_path"
+                placeholder="/certificates/live/example.com/privkey.pem"
+            /></label>
             <button class="button secondary full" type="submit">Add certificate</button>
-            <small>Imported certificates are monitored only. To renew one with LetsRenew, issue a certificate using the same label and set its deployment directory to this certificate's directory.</small>
+            <small
+              >Imported certificates are monitored only. To renew one with LetsRenew, issue a
+              certificate using the same label and set its deployment directory to this
+              certificate's directory.</small
+            >
           </form>
         </div>
       </section>
 
       <section v-else class="content-grid providers-grid">
         <div class="panel form-panel">
-          <p class="eyebrow">DNS-01 CHALLENGE</p><h2>Configure a DNS provider</h2>
-          <p class="muted">Provider plugins are installed from PyPI into the container when you install or issue a certificate.</p>
+          <p class="eyebrow">DNS-01 CHALLENGE</p>
+          <h2>Configure a DNS provider</h2>
+          <p class="muted">
+            Provider plugins are installed from PyPI into the container when you install or issue a
+            certificate.
+          </p>
           <form @submit.prevent="saveProvider">
-            <label>Provider preset<select @change="chooseProvider"><option value="">Custom plugin…</option><option v-for="item in catalog" :key="item.plugin" :value="item.plugin">{{ item.name }}</option></select></label>
+            <label
+              >Provider preset<select @change="chooseProvider">
+                <option value="">Custom plugin…</option>
+                <option v-for="item in catalog" :key="item.plugin" :value="item.plugin">
+                  {{ item.name }}
+                </option>
+              </select></label
+            >
             <label>Configuration name<input v-model="providerForm.name" required /></label>
-            <label>Plugin identifier<input v-model="providerForm.plugin" placeholder="ionos" required /></label>
-            <label>Python package<input v-model="providerForm.package" placeholder="certbot-dns-ionos" required /></label>
-            <label>Credentials JSON<textarea v-model="providerForm.credentials" rows="4" placeholder="{&quot;dns_ionos_prefix&quot;:&quot;…&quot;,&quot;dns_ionos_secret&quot;:&quot;…&quot;}"></textarea></label>
-            <label>Plugin options JSON <span class="muted">(optional)</span><textarea v-model="providerForm.options" rows="3" placeholder="{&quot;propagation-seconds&quot;:&quot;60&quot;}"></textarea></label>
+            <label
+              >Plugin identifier<input v-model="providerForm.plugin" placeholder="ionos" required
+            /></label>
+            <label
+              >Python package<input
+                v-model="providerForm.package"
+                placeholder="certbot-dns-ionos"
+                required
+            /></label>
+            <label
+              >Credentials JSON<textarea
+                v-model="providerForm.credentials"
+                rows="4"
+                placeholder='{"dns_ionos_prefix":"…","dns_ionos_secret":"…"}'
+              ></textarea>
+            </label>
+            <label
+              >Plugin options JSON <span class="muted">(optional)</span
+              ><textarea
+                v-model="providerForm.options"
+                rows="3"
+                placeholder='{"propagation-seconds":"60"}'
+              ></textarea>
+            </label>
             <button class="button primary full">Save encrypted credentials</button>
           </form>
         </div>
         <div class="panel">
-          <div class="section-heading"><div><p class="eyebrow">SAVED CONFIGURATIONS</p><h2>DNS providers</h2></div></div>
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">SAVED CONFIGURATIONS</p>
+              <h2>DNS providers</h2>
+            </div>
+          </div>
           <p v-if="!providers.length" class="empty">No DNS providers configured.</p>
           <article v-for="provider in providers" :key="provider.id" class="provider-row">
-            <div><strong>{{ provider.name }}</strong><span>{{ provider.package }} · dns-{{ provider.plugin }}</span></div>
-            <span class="badge managed">{{ provider.has_credentials ? "Credentials encrypted" : "No credentials" }}</span>
-            <button class="icon-button" title="Delete provider" @click="action(`/api/providers/${provider.id}`, 'DELETE', 'Provider removed.')">×</button>
+            <div>
+              <strong>{{ provider.name }}</strong><span
+                >{{ provider.package }} · dns-{{ provider.plugin }}</span
+              >
+            </div>
+            <span class="badge managed">{{
+              provider.has_credentials ? "Credentials encrypted" : "No credentials"
+            }}</span>
+            <button
+              class="icon-button"
+              title="Delete provider"
+              @click="action(`/api/providers/${provider.id}`, 'DELETE', 'Provider removed.')"
+            >
+              ×
+            </button>
           </article>
-          <aside class="notice"><strong>Plugin security</strong><br />DNS plugins are third-party Python packages and execute inside this container. Only configure packages you trust. Secret values are encrypted in SQLite; keep your encryption key safe.</aside>
+          <aside class="notice">
+            <strong>Plugin security</strong><br />DNS plugins are third-party Python packages and
+            execute inside this container. Only configure packages you trust. Secret values are
+            encrypted in SQLite; keep your encryption key safe.
+          </aside>
         </div>
       </section>
-      <footer>Files deployed to the configured directory as <code>fullchain.pem</code> and <code>privkey.pem</code>.</footer>
+      <footer>
+        Files deployed to the configured directory as <code>fullchain.pem</code> and
+        <code>privkey.pem</code>.
+      </footer>
     </template>
   </main>
 </template>
