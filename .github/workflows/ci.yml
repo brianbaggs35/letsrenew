@@ -382,7 +382,7 @@ jobs:
         if: ${{ env.SONAR_TOKEN != '' }}
         uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
         with:
-          args: -Dsonar.qualitygate.wait=true
+          args: -Dsonar.qualitygate.wait=true -Dsonar.scm.disabled=true
 
       # Whenever the analysis ran: why the quality gate failed, if it did, and the new code's open
       # issues and security hotspots, so they can be fixed without opening SonarQube Cloud. The
