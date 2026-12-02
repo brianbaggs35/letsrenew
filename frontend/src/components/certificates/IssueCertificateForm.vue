@@ -12,6 +12,8 @@ import type { Provider } from "@/lib/types";
 
 const props = defineProps<{
   providers: Provider[];
+  /** The account email saved in Settings, used when this one is left empty. */
+  defaultEmail: string;
   submit: (body: unknown) => Promise<boolean>;
 }>();
 
@@ -30,6 +32,7 @@ async function issue() {
   try {
     await props.submit({
       ...form.value,
+      email: form.value.email || undefined,
       domains: form.value.domains.split(/[,\s]+/).filter(Boolean),
       provider_id: Number(form.value.provider_id),
     });
@@ -64,8 +67,21 @@ async function issue() {
           rows="2"
         />
       </FormField>
-      <FormField v-slot="{ id, label }" label="Account email">
-        <Input :id="id" v-model="form.email" :aria-label="label" type="email" required />
+      <FormField
+        v-slot="{ id, label }"
+        label="Account email"
+        :optional="Boolean(defaultEmail)"
+        :description="
+          defaultEmail ? `Leave empty to use ${defaultEmail} from Settings.` : undefined
+        "
+      >
+        <Input
+          :id="id"
+          v-model="form.email"
+          :aria-label="label"
+          type="email"
+          :required="!defaultEmail"
+        />
       </FormField>
       <FormField
         v-slot="{ id, label }"

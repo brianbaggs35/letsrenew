@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import ProviderForm from "@/components/providers/ProviderForm.vue";
 import ProviderList from "@/components/providers/ProviderList.vue";
-import type { Workspace } from "@/composables/useWorkspace";
+import { injectWorkspace } from "@/composables/workspace-context";
 
-defineProps<{ workspace: Workspace }>();
+const workspace = injectWorkspace();
 </script>
 
 <template>

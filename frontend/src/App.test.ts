@@ -1,126 +1,25 @@
-import { mount, flushPromises } from "@vue/test-utils";
+import { flushPromises } from "@vue/test-utils";
 import { toast } from "vue-sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import App from "./App.vue";
+import {
+  bodyOf,
+  buttonWithText,
+  certificate,
+  chooseInDialog,
+  field,
+  go,
+  installFetch,
+  login,
+  mountApp,
+  providers,
+  response,
+  settings,
+} from "./test-helpers";
 
 vi.mock("vue-sonner", async (importOriginal) => ({
   ...(await importOriginal<typeof import("vue-sonner")>()),
   toast: { success: vi.fn(), error: vi.fn() },
 }));
-
-const providers = [
-  { id: 1, name: "IONOS", plugin: "ionos", package: "certbot-dns-ionos", has_credentials: true },
-  {
-    id: 2,
-    name: "No credentials",
-    plugin: "test",
-    package: "certbot-dns-test",
-    has_credentials: false,
-  },
-];
-const certificate = {
-  id: 1,
-  name: "example.com",
-  domains: ["example.com"],
-  cert_path: "/cert/example.pem",
-  expires_at: "2026-12-01T00:00:00Z",
-  days_left: 45,
-  expired: false,
-  available: true,
-  managed: true,
-  deploy_path: "/deploy",
-  serves_app: false,
-};
-const catalog = [
-  { name: "IONOS", plugin: "ionos", package: "certbot-dns-ionos" },
-  { name: "Cloudflare", plugin: "cloudflare", package: "certbot-dns-cloudflare" },
-];
-
-function response(data: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => data,
-  };
-}
-
-function installFetch(overrides: Record<string, unknown> = {}) {
-  const handlers: Record<string, unknown> = {
-    "/api/certificates": [],
-    "/api/providers": [],
-    "/api/providers/catalog": catalog,
-    "/api/login": { token: "test-token" },
-    ...overrides,
-  };
-  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input), "http://localhost");
-    const method = init?.method ?? "GET";
-    const result = handlers[`${method} ${url.pathname}`] ?? handlers[url.pathname];
-    if (result instanceof Error) throw result;
-    if (typeof result === "function") return (result as () => unknown)();
-    if (
-      result &&
-      typeof result === "object" &&
-      "ok" in result &&
-      "status" in result &&
-      "json" in result
-    ) {
-      return result;
-    }
-    return response(result);
-  });
-  vi.stubGlobal("fetch", fetchMock);
-  return { fetchMock, handlers };
-}
-
-async function mountApp(token?: string) {
-  if (token) sessionStorage.setItem("letsrenew-token", token);
-  const wrapper = mount(App, { attachTo: document.body });
-  await flushPromises();
-  return wrapper;
-}
-
-type Wrapper = Awaited<ReturnType<typeof mountApp>>;
-
-async function login(wrapper: Wrapper) {
-  await wrapper.get('input[type="password"]').setValue("correct");
-  await wrapper.get("form").trigger("submit");
-  await flushPromises();
-}
-
-/** The control that the label starting with this text belongs to. */
-function field(wrapper: Wrapper, label: string) {
-  const match = wrapper.findAll("label").find((candidate) => candidate.text().startsWith(label));
-  return wrapper.get(`[id="${match?.attributes("for")}"]`);
-}
-
-const buttonWithText = (wrapper: Wrapper, text: string) =>
-  wrapper.findAll("button").find((button) => button.text() === text);
-
-async function openProviders(wrapper: Wrapper) {
-  await buttonWithText(wrapper, "DNS providers")?.trigger("click");
-  await flushPromises();
-}
-
-async function openCertificates(wrapper: Wrapper) {
-  await buttonWithText(wrapper, "Certificates")?.trigger("click");
-  await flushPromises();
-}
-
-async function chooseInDialog(text: string) {
-  const button = [...document.body.querySelectorAll("button")].find(
-    (candidate) => candidate.textContent?.trim() === text,
-  );
-  button?.click();
-  await flushPromises();
-}
-
-function bodyOf(fetchMock: ReturnType<typeof installFetch>["fetchMock"], path: string) {
-  const call = fetchMock.mock.calls
-    .filter((entry) => String(entry[0]) === path && entry[1]?.body)
-    .at(-1);
-  return JSON.parse(String(call?.[1]?.body));
-}
 
 describe("LetsRenew app", () => {
   beforeEach(() => {
@@ -140,7 +39,10 @@ describe("LetsRenew app", () => {
 
     handlers["/api/login"] = { token: "test-token" };
     await login(wrapper);
-    expect(fetchMock.mock.calls.map((call) => String(call[0]))).toContain("/api/certificates");
+    const requested = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(requested).toEqual(
+      expect.arrayContaining(["/api/certificates", "/api/settings", "/api/remote-connections"]),
+    );
     expect(wrapper.text()).toContain("Your certificates");
     expect(sessionStorage.getItem("letsrenew-token")).toBe("test-token");
     expect(wrapper.text()).toContain("No certificates tracked yet.");
@@ -214,56 +116,40 @@ describe("LetsRenew app", () => {
     expect(wrapper.text()).toContain("Welcome back");
   });
 
-  it("configures a preset provider and reports invalid JSON", async () => {
+  it("navigates with the sidebar, marks the current page and redirects unknown addresses", async () => {
     installFetch();
-    const wrapper = await mountApp("test-token");
-    await openProviders(wrapper);
-    const preset = field(wrapper, "Provider preset");
-    await preset.setValue("cloudflare");
-    expect((field(wrapper, "Configuration name").element as HTMLInputElement).value).toBe(
-      "Cloudflare",
-    );
-    expect((field(wrapper, "Python package").element as HTMLInputElement).value).toBe(
-      "certbot-dns-cloudflare",
-    );
-    await preset.setValue("");
-    expect((field(wrapper, "Configuration name").element as HTMLInputElement).value).toBe(
-      "Cloudflare",
-    );
+    const wrapper = await mountApp("test-token", "/");
+    expect(wrapper.router.currentRoute.value.path).toBe("/certificates");
+    const nav = wrapper.get('[aria-label="Main"]');
+    expect(nav.get('[aria-current="page"]').text()).toBe("Certificates");
 
-    await field(wrapper, "Credentials JSON").setValue("{invalid");
-    await wrapper.get("form").trigger("submit");
+    await nav.get('a[href^="/settings"]').trigger("click");
     await flushPromises();
-    expect(wrapper.text()).toContain("Enter valid JSON");
-    await field(wrapper, "Credentials JSON").setValue("{}");
-    await field(wrapper, "Plugin options JSON").setValue("nope");
-    await wrapper.get("form").trigger("submit");
+    expect(wrapper.router.currentRoute.value.path).toBe("/settings/letsencrypt");
+    expect(nav.get('[aria-current="page"]').text()).toBe("Settings");
+    expect(wrapper.get("header p").text()).toBe("Settings");
+
+    await go(wrapper, "/nowhere/at/all");
+    expect(wrapper.router.currentRoute.value.path).toBe("/certificates");
+    await wrapper.get('a[href="/"]').trigger("click");
     await flushPromises();
-    expect(wrapper.text()).toContain("Enter valid JSON");
+    expect(wrapper.router.currentRoute.value.path).toBe("/certificates");
   });
 
-  it("saves a provider, issues a certificate, and imports one", async () => {
+  it("collapses and expands the menu", async () => {
+    installFetch();
+    const wrapper = await mountApp("test-token");
+    const sidebar = () => wrapper.get('[data-slot="sidebar"]');
+    const before = sidebar().attributes("data-state");
+    await wrapper.get('button[aria-label="Collapse or expand the menu"]').trigger("click");
+    expect(sidebar().attributes("data-state")).not.toBe(before);
+    await wrapper.get('button[aria-label="Collapse or expand the menu"]').trigger("click");
+    expect(sidebar().attributes("data-state")).toBe(before);
+  });
+
+  it("issues a certificate and imports one", async () => {
     const { fetchMock } = installFetch({ "/api/providers": providers });
     const wrapper = await mountApp("test-token");
-    await openProviders(wrapper);
-    await field(wrapper, "Credentials JSON").setValue('{"dns_ionos_secret":"secret"}');
-    await field(wrapper, "Plugin options JSON").setValue("{}");
-    await field(wrapper, "Configuration name").setValue("Test IONOS");
-    await field(wrapper, "Plugin identifier").setValue("custom-ionos");
-    await field(wrapper, "Python package").setValue("certbot-dns-custom-ionos");
-    await wrapper.get("form").trigger("submit");
-    await flushPromises();
-    expect(toast.success).toHaveBeenCalledWith(
-      "DNS provider saved. Credentials are encrypted in the database.",
-    );
-    expect(bodyOf(fetchMock, "/api/providers")).toMatchObject({
-      name: "Test IONOS",
-      plugin: "custom-ionos",
-      credentials: { dns_ionos_secret: "secret" },
-      options: {},
-    });
-
-    await openCertificates(wrapper);
     await field(wrapper, "Certificate name").setValue("example.com");
     await field(wrapper, "Domains").setValue("example.com, www.example.com");
     await field(wrapper, "Account email").setValue("admin@example.com");
@@ -306,7 +192,23 @@ describe("LetsRenew app", () => {
     expect(bodyOf(fetchMock, "/api/certificates/import").key_path).toBeNull();
   });
 
-  it("reports issue, import, provider, and action failures", async () => {
+  it("uses the account email from the settings when none is entered", async () => {
+    const { fetchMock } = installFetch({
+      "/api/providers": providers,
+      "/api/settings": { ...settings, acme_email: "saved@example.com" },
+    });
+    const wrapper = await mountApp("test-token");
+    expect(wrapper.text()).toContain("Leave empty to use saved@example.com from Settings.");
+    expect(field(wrapper, "Account email").attributes("required")).toBeUndefined();
+    await field(wrapper, "Certificate name").setValue("a.example");
+    await field(wrapper, "Domains").setValue("a.example");
+    await field(wrapper, "DNS provider").setValue("1");
+    await wrapper.findAll("form")[0].trigger("submit");
+    await flushPromises();
+    expect(bodyOf(fetchMock, "/api/certificates/issue")).not.toHaveProperty("email");
+  });
+
+  it("reports issue, import and action failures", async () => {
     const { handlers } = installFetch({ "/api/providers": providers });
     const wrapper = await mountApp("test-token");
     const failNext = (method: string, path: string, detail: string) => {
@@ -314,13 +216,6 @@ describe("LetsRenew app", () => {
     };
     const lastError = () => vi.mocked(toast.error).mock.calls.at(-1)?.[0];
 
-    await openProviders(wrapper);
-    failNext("POST", "/api/providers", "provider failed");
-    await wrapper.get("form").trigger("submit");
-    await flushPromises();
-    expect(lastError()).toBe("provider failed");
-
-    await openCertificates(wrapper);
     failNext("POST", "/api/certificates/issue", "issue failed");
     await wrapper.findAll("form")[0].trigger("submit");
     await flushPromises();
@@ -340,26 +235,9 @@ describe("LetsRenew app", () => {
     await wrapper.findAll("form")[1].trigger("submit");
     await flushPromises();
     expect(lastError()).toBe("import error");
-
-    await openProviders(wrapper);
-    handlers["DELETE /api/providers/1"] = () => Promise.reject("delete failed");
-    await wrapper.findAll('button[aria-label="Delete provider"]')[0].trigger("click");
-    await flushPromises();
-    await chooseInDialog("Delete provider");
-    expect(lastError()).toBe("delete failed");
-    handlers["DELETE /api/providers/1"] = response({ detail: "delete error" }, 502);
-    await wrapper.findAll('button[aria-label="Delete provider"]')[0].trigger("click");
-    await flushPromises();
-    await chooseInDialog("Delete provider");
-    expect(lastError()).toBe("delete error");
-    handlers["DELETE /api/providers/1"] = {};
-    await wrapper.findAll('button[aria-label="Delete provider"]')[0].trigger("click");
-    await flushPromises();
-    await chooseInDialog("Delete provider");
-    expect(toast.success).toHaveBeenCalledWith("Provider removed.");
   });
 
-  it("handles non-Error login and loading failures, provider lists, and sign out", async () => {
+  it("shows the empty provider hint and handles non-Error failures and sign out", async () => {
     const { handlers } = installFetch();
     handlers["/api/login"] = () => Promise.reject("login failed");
     const wrapper = await mountApp();
@@ -369,24 +247,14 @@ describe("LetsRenew app", () => {
     handlers["/api/certificates"] = () => Promise.reject("load failed");
     await mountApp("test-token");
     expect(toast.error).toHaveBeenCalledWith("load failed");
-    handlers["/api/certificates"] = [];
-    handlers["/api/providers"] = providers;
-    const providerView = await mountApp("test-token");
-    await openProviders(providerView);
-    expect(providerView.text()).toContain("IONOS");
-    expect(providerView.text()).toContain("No credentials");
-    await buttonWithText(providerView, "Sign out")?.trigger("click");
-    expect(sessionStorage.getItem("letsrenew-token")).toBeNull();
-    expect(providerView.text()).toContain("Welcome back");
-  });
 
-  it("shows an empty provider list and explains why issuing needs one", async () => {
-    installFetch();
-    const wrapper = await mountApp("test-token");
-    expect(wrapper.text()).toContain("Add DNS credentials in the DNS providers tab first.");
-    expect(buttonWithText(wrapper, "Issue certificate")?.attributes("disabled")).toBeDefined();
-    await openProviders(wrapper);
-    expect(wrapper.text()).toContain("No DNS providers configured.");
+    handlers["/api/certificates"] = [];
+    const signedIn = await mountApp("test-token");
+    expect(signedIn.text()).toContain("Add DNS credentials in the DNS providers tab first.");
+    expect(buttonWithText(signedIn, "Issue certificate")?.attributes("disabled")).toBeDefined();
+    await buttonWithText(signedIn, "Sign out")?.trigger("click");
+    expect(sessionStorage.getItem("letsrenew-token")).toBeNull();
+    expect(signedIn.text()).toContain("Welcome back");
   });
 
   it("toggles the dark theme and remembers the choice", async () => {

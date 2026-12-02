@@ -1,23 +1,33 @@
 import { ref } from "vue";
 import { toast } from "vue-sonner";
 import { errorMessage, type Session } from "@/composables/useSession";
-import type { Certificate, CatalogItem, Provider } from "@/lib/types";
+import type { Certificate, CatalogItem, Provider, RemoteConnection, Settings } from "@/lib/types";
 
 /** The certificates, DNS providers and provider catalog, and the actions that change them. */
 export function useWorkspace(session: Session) {
   const certificates = ref<Certificate[]>([]);
   const providers = ref<Provider[]>([]);
   const catalog = ref<CatalogItem[]>([]);
+  const settings = ref<Settings>({ acme_email: "", acme_staging: false, renew_before_days: 30 });
+  const remoteConnections = ref<RemoteConnection[]>([]);
   const loading = ref(false);
 
   async function load() {
     if (!session.authenticated.value) return;
     loading.value = true;
     try {
-      [certificates.value, providers.value, catalog.value] = await Promise.all([
+      [
+        certificates.value,
+        providers.value,
+        catalog.value,
+        settings.value,
+        remoteConnections.value,
+      ] = await Promise.all([
         session.api<Certificate[]>("/api/certificates"),
         session.api<Provider[]>("/api/providers"),
         session.api<CatalogItem[]>("/api/providers/catalog"),
+        session.api<Settings>("/api/settings"),
+        session.api<RemoteConnection[]>("/api/remote-connections"),
       ]);
     } catch (reason) {
       toast.error(errorMessage(reason));
@@ -46,6 +56,8 @@ export function useWorkspace(session: Session) {
     certificates,
     providers,
     catalog,
+    settings,
+    remoteConnections,
     loading,
     load,
     renew: (id: number) =>
@@ -70,6 +82,18 @@ export function useWorkspace(session: Session) {
         () => send("/api/certificates/import", "POST", body),
         "Certificate added for expiration monitoring.",
       ),
+    saveSettings: (body: Settings) =>
+      perform(() => send("/api/settings", "PUT", body), "Settings saved."),
+    saveRemoteConnection: (id: number | null, body: unknown) =>
+      perform(
+        () =>
+          id === null
+            ? send("/api/remote-connections", "POST", body)
+            : send(`/api/remote-connections/${id}`, "PUT", body),
+        "Remote connection saved. Its secrets are encrypted in the database.",
+      ),
+    removeRemoteConnection: (id: number) =>
+      perform(() => send(`/api/remote-connections/${id}`, "DELETE"), "Remote connection removed."),
     saveProvider: (body: unknown) =>
       perform(
         () => send("/api/providers", "POST", body),

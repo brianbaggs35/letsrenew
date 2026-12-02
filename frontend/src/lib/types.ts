@@ -20,4 +20,30 @@ export type Provider = {
   has_credentials: boolean;
 };
 
-export type CatalogItem = { name: string; plugin: string; package: string };
+export type CatalogField = { key: string; label: string; secret: boolean; optional: boolean };
+
+export type CatalogItem = {
+  name: string;
+  plugin: string;
+  package: string;
+  fields: CatalogField[];
+};
+
+export type Settings = {
+  acme_email: string;
+  acme_staging: boolean;
+  renew_before_days: number;
+};
+
+export type RemoteConnection = {
+  id: number;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  auth_method: "password" | "key";
+  key_path: string | null;
+  has_password: boolean;
+  has_private_key: boolean;
+  has_passphrase: boolean;
+};

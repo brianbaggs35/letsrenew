@@ -5,36 +5,39 @@ The web app is Vue 3 and Vite, styled with Tailwind CSS 4 and built from
 
 ## How it is put together
 
-| Path | What it is |
-| --- | --- |
-| `frontend/src/main.ts` | Mounts the app and loads the styles. |
-| `frontend/src/App.vue` | The page: header, sign-in, summary, and the current view. Owns the session and workspace. |
-| `frontend/src/style.css` | Tailwind, the colour tokens for the light and dark themes, and base styles. Change colours here. |
-| `frontend/src/views/` | One file per page (`CertificatesView.vue`, `ProvidersView.vue`). A view only arranges components. |
-| `frontend/src/components/shared/` | The shared components below. Build pages from these before writing new markup. |
-| `frontend/src/components/layout/` | Page chrome: header, sign-in panel, summary cards, theme toggle. |
-| `frontend/src/components/certificates/` | Certificate list, row, and the issue and import forms. |
-| `frontend/src/components/providers/` | DNS provider list and form. |
-| `frontend/src/components/ui/` | The shadcn/vue primitives, listed below. |
-| `frontend/src/composables/` | `useSession` (sign-in and the API client), `useWorkspace` (certificates, providers and their actions), `useTheme` (light and dark). |
-| `frontend/src/lib/` | `utils.ts` (`cn`, the class-name helper every component uses), `types.ts` (API shapes), `certificate-status.ts` (expiry labels and colours). |
-| `frontend/components.json` | shadcn/vue settings, so its CLI knows where to put components. |
+| Path                                    | What it is                                                                                                                                                                                                            |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `frontend/src/main.ts`                  | Mounts the app, installs the router and loads the styles.                                                                                                                                                             |
+| `frontend/src/App.vue`                  | Shows the sign-in page or, once signed in, the app shell around the current page. Owns the session and workspace.                                                                                                     |
+| `frontend/src/router.ts`                | The pages and their addresses (hash URLs such as `/#/settings/dns-providers`). Add a page here.                                                                                                                       |
+| `frontend/src/navigation.ts`            | The sidebar menu entries. Add a line here and the page appears in the menu.                                                                                                                                           |
+| `frontend/src/style.css`                | Tailwind, the colour tokens for the light and dark themes, and base styles. Change colours here.                                                                                                                      |
+| `frontend/src/views/`                   | One file per page (`CertificatesView.vue`, `SettingsView.vue`). A view only arranges components.                                                                                                                      |
+| `frontend/src/components/shared/`       | The shared components below. Build pages from these before writing new markup.                                                                                                                                        |
+| `frontend/src/components/layout/`       | Page chrome: `AppShell` (collapsible sidebar, top bar), `AppSidebar`, `LoginLayout`, `LoginPanel`, `StatsOverview`, `ThemeToggle`.                                                                                    |
+| `frontend/src/components/certificates/` | Certificate list, row, and the issue and import forms.                                                                                                                                                                |
+| `frontend/src/components/providers/`    | DNS provider list and the guided provider form.                                                                                                                                                                       |
+| `frontend/src/components/settings/`     | The Settings tabs: `LetsEncryptSettings`, `DnsProvidersSettings`, `RemoteConnectionsSettings`.                                                                                                                        |
+| `frontend/src/components/ui/`           | The shadcn/vue primitives, listed below.                                                                                                                                                                              |
+| `frontend/src/composables/`             | `useSession` (sign-in and the API client), `useWorkspace` (certificates, providers, settings, remote connections and their actions), `workspace-context` (hands the workspace to pages), `useTheme` (light and dark). |
+| `frontend/src/lib/`                     | `utils.ts` (`cn`, the class-name helper every component uses), `types.ts` (API shapes), `certificate-status.ts` (expiry labels and colours).                                                                          |
+| `frontend/components.json`              | shadcn/vue settings, so its CLI knows where to put components.                                                                                                                                                        |
 
 ## Shared components (`frontend/src/components/shared/`)
 
 Reusable pieces built from the primitives. Each has its own tests in `shared.test.ts` and is used
 by more than one page; if you find yourself copying markup between pages, add one here.
 
-| Component | File | Used for |
-| --- | --- | --- |
-| PageHeader | `shared/PageHeader.vue` | The top of a page: small label, heading, description, and an `actions` slot for buttons. |
-| SectionCard | `shared/SectionCard.vue` | A titled panel (h2 with description) with an `actions` slot beside the title. Every page section is one. |
-| StatCard | `shared/StatCard.vue` | A headline number with an icon and label; shows a skeleton while loading. |
-| EmptyState | `shared/EmptyState.vue` | The message and icon for a list with nothing in it, with an optional `action` slot. |
-| ItemRow | `shared/ItemRow.vue` | One bordered row in a list: title, subtitle, a `meta` slot for badges and an `actions` slot for buttons. |
-| StatusBadge | `shared/StatusBadge.vue` | A coloured status label; `tone` is success, warning, danger, neutral or brand. |
-| FormField | `shared/FormField.vue` | A label, control, hint and error tied together. The control takes the slot's `id` and `label`. |
-| ConfirmDialog | `shared/ConfirmDialog.vue` | "Are you sure?" before something that can't be undone. `v-model:open`, emits `confirm`. |
+| Component     | File                       | Used for                                                                                                 |
+| ------------- | -------------------------- | -------------------------------------------------------------------------------------------------------- |
+| PageHeader    | `shared/PageHeader.vue`    | The top of a page: small label, heading, description, and an `actions` slot for buttons.                 |
+| SectionCard   | `shared/SectionCard.vue`   | A titled panel (h2 with description) with an `actions` slot beside the title. Every page section is one. |
+| StatCard      | `shared/StatCard.vue`      | A headline number with an icon and label; shows a skeleton while loading.                                |
+| EmptyState    | `shared/EmptyState.vue`    | The message and icon for a list with nothing in it, with an optional `action` slot.                      |
+| ItemRow       | `shared/ItemRow.vue`       | One bordered row in a list: title, subtitle, a `meta` slot for badges and an `actions` slot for buttons. |
+| StatusBadge   | `shared/StatusBadge.vue`   | A coloured status label; `tone` is success, warning, danger, neutral or brand.                           |
+| FormField     | `shared/FormField.vue`     | A label, control, hint and error tied together. The control takes the slot's `id` and `label`.           |
+| ConfirmDialog | `shared/ConfirmDialog.vue` | "Are you sure?" before something that can't be undone. `v-model:open`, emits `confirm`.                  |
 
 Certificate-specific pieces (`certificates/CertificateRow.vue`, `lib/certificate-status.ts`) build
 on these and live with their feature.
@@ -52,31 +55,33 @@ The CLI copies source into `src/components/ui/`, so the files are ours to read a
 things to know after running it: change any import of `"cn"` to `"@/lib/utils"`, and run
 `npx prettier --write src`. That folder is excluded from SonarQube because it is generated.
 
-| Component | Folder | Used for |
-| --- | --- | --- |
-| Alert | `ui/alert/` | Inline messages, such as a failed sign-in or the plugin security notice. |
-| Alert dialog | `ui/alert-dialog/` | The dialog behind `ConfirmDialog`. |
-| Badge | `ui/badge/` | Small status labels. Variants `success`, `warning` and `danger` were added for certificate status. |
-| Button | `ui/button/` | Every action. Variants: default, secondary, outline, ghost, destructive, link. Sizes include `icon` and `icon-sm`. |
-| Card | `ui/card/` | The panels every page is made of. `CardTitle` takes `as` to pick h2 or h3. |
-| Checkbox | `ui/checkbox/` | On/off choices in forms. |
-| Dialog | `ui/dialog/` | Modal forms and details (not yet used). |
-| Dropdown menu | `ui/dropdown-menu/` | Row action menus (not yet used). |
-| Field | `ui/field/` | A label, control and help text laid out together. Use for every form input. |
-| Input | `ui/input/` | Single-line text. |
-| Label | `ui/label/` | Form labels (`FieldLabel` wraps it). |
-| Native select | `ui/native-select/` | Drop-down lists. It is the browser's own select, so it works well on phones and with a keyboard. |
-| Progress | `ui/progress/` | Progress bars (not yet used). |
-| Select | `ui/select/` | A custom drop-down for when a native one is not enough (not yet used). |
-| Separator | `ui/separator/` | A divider line. |
-| Sheet | `ui/sheet/` | Slide-in panels, such as a mobile menu (not yet used). |
-| Skeleton | `ui/skeleton/` | Loading placeholders. |
-| Sonner | `ui/sonner/` | The toast host, mounted once in `App.vue`. Call `toast.success` or `toast.error` from `vue-sonner`. |
-| Switch | `ui/switch/` | Settings toggles (not yet used). |
-| Table | `ui/table/` | Data tables (not yet used). |
-| Tabs | `ui/tabs/` | Tabbed sections (not yet used). |
-| Textarea | `ui/textarea/` | Multi-line text. |
-| Tooltip | `ui/tooltip/` | Short hints on hover and focus (not yet used). |
+| Component     | Folder              | Used for                                                                                                                |
+| ------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Alert         | `ui/alert/`         | Inline messages, such as a failed sign-in or the plugin security notice.                                                |
+| Alert dialog  | `ui/alert-dialog/`  | The dialog behind `ConfirmDialog`.                                                                                      |
+| Badge         | `ui/badge/`         | Small status labels. Variants `success`, `warning` and `danger` were added for certificate status.                      |
+| Breadcrumb    | `ui/breadcrumb/`    | A path to the current page (not yet used).                                                                              |
+| Button        | `ui/button/`        | Every action. Variants: default, secondary, outline, ghost, destructive, link. Sizes include `icon` and `icon-sm`.      |
+| Card          | `ui/card/`          | The panels every page is made of. `CardTitle` takes `as` to pick h2 or h3.                                              |
+| Checkbox      | `ui/checkbox/`      | On/off choices in forms.                                                                                                |
+| Dialog        | `ui/dialog/`        | Modal forms and details (not yet used).                                                                                 |
+| Dropdown menu | `ui/dropdown-menu/` | Row action menus (not yet used).                                                                                        |
+| Field         | `ui/field/`         | A label, control and help text laid out together. Use for every form input.                                             |
+| Input         | `ui/input/`         | Single-line text.                                                                                                       |
+| Label         | `ui/label/`         | Form labels (`FieldLabel` wraps it).                                                                                    |
+| Native select | `ui/native-select/` | Drop-down lists. It is the browser's own select, so it works well on phones and with a keyboard.                        |
+| Progress      | `ui/progress/`      | Progress bars (not yet used).                                                                                           |
+| Select        | `ui/select/`        | A custom drop-down for when a native one is not enough (not yet used).                                                  |
+| Separator     | `ui/separator/`     | A divider line.                                                                                                         |
+| Sidebar       | `ui/sidebar/`       | The collapsible menu in `AppSidebar` (icons only when collapsed, a slide-in sheet on phones; Ctrl or Cmd+B toggles it). |
+| Sheet         | `ui/sheet/`         | Slide-in panels, such as a mobile menu (not yet used).                                                                  |
+| Skeleton      | `ui/skeleton/`      | Loading placeholders.                                                                                                   |
+| Sonner        | `ui/sonner/`        | The toast host, mounted once in `App.vue`. Call `toast.success` or `toast.error` from `vue-sonner`.                     |
+| Switch        | `ui/switch/`        | On/off settings, such as the staging environment.                                                                       |
+| Table         | `ui/table/`         | Data tables (not yet used).                                                                                             |
+| Tabs          | `ui/tabs/`          | The sections of the Settings page.                                                                                      |
+| Textarea      | `ui/textarea/`      | Multi-line text.                                                                                                        |
+| Tooltip       | `ui/tooltip/`       | Short hints on hover and focus (not yet used).                                                                          |
 
 ## Rules for new UI
 

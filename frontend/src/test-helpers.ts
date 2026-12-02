@@ -1,0 +1,155 @@
+import { flushPromises, mount } from "@vue/test-utils";
+import { createMemoryHistory } from "vue-router";
+import { vi } from "vitest";
+import App from "./App.vue";
+import { createAppRouter } from "./router";
+
+export const providers = [
+  { id: 1, name: "IONOS", plugin: "ionos", package: "certbot-dns-ionos", has_credentials: true },
+  {
+    id: 2,
+    name: "No credentials",
+    plugin: "test",
+    package: "certbot-dns-test",
+    has_credentials: false,
+  },
+];
+
+export const certificate = {
+  id: 1,
+  name: "example.com",
+  domains: ["example.com"],
+  cert_path: "/cert/example.pem",
+  expires_at: "2026-12-01T00:00:00Z",
+  days_left: 45,
+  expired: false,
+  available: true,
+  managed: true,
+  deploy_path: "/deploy",
+  serves_app: false,
+};
+
+export const catalog = [
+  {
+    name: "IONOS",
+    plugin: "ionos",
+    package: "certbot-dns-ionos",
+    fields: [
+      { key: "dns_ionos_prefix", label: "API key prefix", secret: false, optional: false },
+      { key: "dns_ionos_secret", label: "API key secret", secret: true, optional: false },
+      { key: "dns_ionos_endpoint", label: "API endpoint", secret: false, optional: true },
+    ],
+  },
+  {
+    name: "Cloudflare",
+    plugin: "cloudflare",
+    package: "certbot-dns-cloudflare",
+    fields: [
+      { key: "dns_cloudflare_api_token", label: "API token", secret: true, optional: false },
+    ],
+  },
+  {
+    name: "Google Cloud DNS",
+    plugin: "google",
+    package: "certbot-dns-google",
+    fields: [
+      { key: "service_account_json", label: "Service account JSON", secret: true, optional: false },
+    ],
+  },
+];
+
+export const settings = { acme_email: "", acme_staging: false, renew_before_days: 30 };
+
+export const remoteConnection = {
+  id: 7,
+  name: "Web 1",
+  host: "web1.example.com",
+  port: 2222,
+  username: "deploy",
+  auth_method: "key",
+  key_path: "/keys/id_ed25519",
+  has_password: false,
+  has_private_key: true,
+  has_passphrase: true,
+};
+
+export function response(data: unknown, status = 200) {
+  return { ok: status >= 200 && status < 300, status, json: async () => data };
+}
+
+export function installFetch(overrides: Record<string, unknown> = {}) {
+  const handlers: Record<string, unknown> = {
+    "/api/certificates": [],
+    "/api/providers": [],
+    "/api/providers/catalog": catalog,
+    "/api/settings": settings,
+    "/api/remote-connections": [],
+    "/api/login": { token: "test-token" },
+    ...overrides,
+  };
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    const method = init?.method ?? "GET";
+    const result = handlers[`${method} ${url.pathname}`] ?? handlers[url.pathname];
+    if (result instanceof Error) throw result;
+    if (typeof result === "function") return (result as () => unknown)();
+    if (
+      result &&
+      typeof result === "object" &&
+      "ok" in result &&
+      "status" in result &&
+      "json" in result
+    ) {
+      return result;
+    }
+    return response(result);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return { fetchMock, handlers };
+}
+
+export async function mountApp(token?: string, path = "/certificates") {
+  if (token) sessionStorage.setItem("letsrenew-token", token);
+  const router = createAppRouter(createMemoryHistory());
+  await router.push(path);
+  const wrapper = mount(App, { attachTo: document.body, global: { plugins: [router] } });
+  await flushPromises();
+  return Object.assign(wrapper, { router });
+}
+
+export type Wrapper = Awaited<ReturnType<typeof mountApp>>;
+
+export async function login(wrapper: Wrapper) {
+  await wrapper.get('input[type="password"]').setValue("correct");
+  await wrapper.get("form").trigger("submit");
+  await flushPromises();
+}
+
+/** The control that the label starting with this text belongs to. */
+export function field(wrapper: Wrapper, label: string) {
+  const match = wrapper.findAll("label").find((candidate) => candidate.text().startsWith(label));
+  return wrapper.get(`[id="${match?.attributes("for")}"]`);
+}
+
+export const buttonWithText = (wrapper: Wrapper, text: string) =>
+  wrapper.findAll("button").find((button) => button.text() === text);
+
+export async function go(wrapper: Wrapper, path: string) {
+  await wrapper.router.push(path);
+  await flushPromises();
+}
+
+export async function chooseInDialog(text: string) {
+  const button = [...document.body.querySelectorAll("button")].find(
+    (candidate) => candidate.textContent?.trim() === text,
+  );
+  button?.click();
+  await flushPromises();
+}
+
+export function bodyOf(fetchMock: ReturnType<typeof installFetch>["fetchMock"], path: string) {
+  const call = fetchMock.mock.calls
+    .filter((entry) => String(entry[0]) === path && entry[1]?.body)
+    .at(-1);
+  return JSON.parse(String(call?.[1]?.body));
+}
