@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import psycopg
 from cryptography import x509
@@ -43,21 +43,139 @@ PASSWORD = os.environ.get("APP_PASSWORD", "")
 KEY = os.environ.get("APP_ENCRYPTION_KEY", "")
 RENEW_BEFORE_DAYS = int(os.environ.get("RENEW_BEFORE_DAYS", "30"))
 
-PROVIDER_CATALOG = [
-    {"name": "IONOS", "plugin": "ionos", "package": "certbot-dns-ionos"},
-    {"name": "Cloudflare", "plugin": "cloudflare", "package": "certbot-dns-cloudflare"},
-    {"name": "Amazon Route 53", "plugin": "route53", "package": "certbot-dns-route53"},
-    {"name": "DigitalOcean", "plugin": "digitalocean", "package": "certbot-dns-digitalocean"},
-    {"name": "Google Cloud DNS", "plugin": "google", "package": "certbot-dns-google"},
-    {"name": "DNSimple", "plugin": "dnsimple", "package": "certbot-dns-dnsimple"},
-    {"name": "DNS Made Easy", "plugin": "dnsmadeeasy", "package": "certbot-dns-dnsmadeeasy"},
-    {"name": "Gehirn", "plugin": "gehirn", "package": "certbot-dns-gehirn"},
-    {"name": "Linode", "plugin": "linode", "package": "certbot-dns-linode"},
-    {"name": "LuaDNS", "plugin": "luadns", "package": "certbot-dns-luadns"},
-    {"name": "NS1", "plugin": "nsone", "package": "certbot-dns-nsone"},
-    {"name": "OVH", "plugin": "ovh", "package": "certbot-dns-ovh"},
-    {"name": "RFC 2136", "plugin": "rfc2136", "package": "certbot-dns-rfc2136"},
-    {"name": "Sakura Cloud", "plugin": "sakuracloud", "package": "certbot-dns-sakuracloud"},
+
+def _field(key: str, label: str, secret: bool = True, optional: bool = False) -> dict[str, Any]:
+    return {"key": key, "label": label, "secret": secret, "optional": optional}
+
+
+# The DNS providers that Let's Renew can set up with a form. `fields` are what the settings page
+# asks for. Most Certbot plugins read an INI credentials file; Amazon Route 53 reads the
+# standard AWS environment variables instead ("env"), and Google Cloud DNS reads a service
+# account JSON file ("json"). Anything else can still be added with a custom plugin and raw
+# credentials.
+PROVIDER_CATALOG: list[dict[str, Any]] = [
+    {
+        "name": "IONOS",
+        "plugin": "ionos",
+        "package": "certbot-dns-ionos",
+        "fields": [
+            _field("dns_ionos_prefix", "API key prefix", secret=False),
+            _field("dns_ionos_secret", "API key secret"),
+            _field("dns_ionos_endpoint", "API endpoint", secret=False, optional=True),
+        ],
+    },
+    {
+        "name": "Amazon Route 53",
+        "plugin": "route53",
+        "package": "certbot-dns-route53",
+        "mode": "env",
+        "env": {
+            "aws_access_key_id": "AWS_ACCESS_KEY_ID",
+            "aws_secret_access_key": "AWS_SECRET_ACCESS_KEY",
+            "aws_default_region": "AWS_DEFAULT_REGION",
+        },
+        "fields": [
+            _field("aws_access_key_id", "Access key ID", secret=False),
+            _field("aws_secret_access_key", "Secret access key"),
+            _field("aws_default_region", "Region", secret=False, optional=True),
+        ],
+    },
+    {
+        "name": "Cloudflare",
+        "plugin": "cloudflare",
+        "package": "certbot-dns-cloudflare",
+        "fields": [_field("dns_cloudflare_api_token", "API token")],
+    },
+    {
+        "name": "DigitalOcean",
+        "plugin": "digitalocean",
+        "package": "certbot-dns-digitalocean",
+        "fields": [_field("dns_digitalocean_token", "API token")],
+    },
+    {
+        "name": "Google Cloud DNS",
+        "plugin": "google",
+        "package": "certbot-dns-google",
+        "mode": "json",
+        "fields": [_field("service_account_json", "Service account JSON")],
+    },
+    {
+        "name": "DNSimple",
+        "plugin": "dnsimple",
+        "package": "certbot-dns-dnsimple",
+        "fields": [_field("dns_dnsimple_token", "API token")],
+    },
+    {
+        "name": "DNS Made Easy",
+        "plugin": "dnsmadeeasy",
+        "package": "certbot-dns-dnsmadeeasy",
+        "fields": [
+            _field("dns_dnsmadeeasy_api_key", "API key", secret=False),
+            _field("dns_dnsmadeeasy_secret_key", "Secret key"),
+        ],
+    },
+    {
+        "name": "Gehirn",
+        "plugin": "gehirn",
+        "package": "certbot-dns-gehirn",
+        "fields": [
+            _field("dns_gehirn_api_token", "API token", secret=False),
+            _field("dns_gehirn_api_secret", "API secret"),
+        ],
+    },
+    {
+        "name": "Linode",
+        "plugin": "linode",
+        "package": "certbot-dns-linode",
+        "fields": [_field("dns_linode_key", "API key")],
+    },
+    {
+        "name": "LuaDNS",
+        "plugin": "luadns",
+        "package": "certbot-dns-luadns",
+        "fields": [
+            _field("dns_luadns_email", "Account email", secret=False),
+            _field("dns_luadns_token", "API token"),
+        ],
+    },
+    {
+        "name": "NS1",
+        "plugin": "nsone",
+        "package": "certbot-dns-nsone",
+        "fields": [_field("dns_nsone_api_key", "API key")],
+    },
+    {
+        "name": "OVH",
+        "plugin": "ovh",
+        "package": "certbot-dns-ovh",
+        "fields": [
+            _field("dns_ovh_endpoint", "Endpoint", secret=False),
+            _field("dns_ovh_application_key", "Application key", secret=False),
+            _field("dns_ovh_application_secret", "Application secret"),
+            _field("dns_ovh_consumer_key", "Consumer key"),
+        ],
+    },
+    {
+        "name": "RFC 2136",
+        "plugin": "rfc2136",
+        "package": "certbot-dns-rfc2136",
+        "fields": [
+            _field("dns_rfc2136_server", "Server", secret=False),
+            _field("dns_rfc2136_port", "Port", secret=False, optional=True),
+            _field("dns_rfc2136_name", "Key name", secret=False),
+            _field("dns_rfc2136_secret", "Key secret"),
+            _field("dns_rfc2136_algorithm", "Algorithm", secret=False),
+        ],
+    },
+    {
+        "name": "Sakura Cloud",
+        "plugin": "sakuracloud",
+        "package": "certbot-dns-sakuracloud",
+        "fields": [
+            _field("dns_sakuracloud_api_token", "API token", secret=False),
+            _field("dns_sakuracloud_api_secret", "API secret"),
+        ],
+    },
 ]
 PLUGIN_INSTALL_LOCK = threading.Lock()
 CERTBOT_LOCK = threading.Lock()
@@ -105,6 +223,25 @@ def initialize() -> Fernet:
                 deploy_path TEXT,
                 managed BOOLEAN NOT NULL DEFAULT FALSE,
                 provider_id BIGINT,
+                created_at TEXT NOT NULL
+            )"""
+        )
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )"""
+        )
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS remote_connections (
+                id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                host TEXT NOT NULL,
+                port INTEGER NOT NULL,
+                username TEXT NOT NULL,
+                auth_method TEXT NOT NULL,
+                key_path TEXT,
+                secrets TEXT NOT NULL,
                 created_at TEXT NOT NULL
             )"""
         )
@@ -175,6 +312,24 @@ def decrypt_config(value: str) -> dict[str, Any]:
         raise HTTPException(500, "Could not decrypt saved provider credentials") from exc
 
 
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "acme_email": "",
+    "acme_staging": False,
+    "renew_before_days": RENEW_BEFORE_DAYS,
+}
+
+
+def load_settings() -> dict[str, Any]:
+    with db() as connection:
+        rows = connection.execute("SELECT key, value FROM settings").fetchall()
+    stored = {row["key"]: json.loads(row["value"]) for row in rows}
+    return {key: stored.get(key, default) for key, default in DEFAULT_SETTINGS.items()}
+
+
+def catalog_entry(plugin: str) -> dict[str, Any]:
+    return next((item for item in PROVIDER_CATALOG if item["plugin"] == plugin), {})
+
+
 def certificate_details(row: DictRow) -> dict[str, Any]:
     result = dict(row)
     cert_path = Path(result["cert_path"])
@@ -213,8 +368,10 @@ def ensure_plugin(package: str) -> None:
             raise HTTPException(502, f"Could not install DNS plugin: {result.stderr[-2000:]}")
 
 
-def write_credentials(provider_id: int, credentials: dict[str, str]) -> Path:
-    if any(
+def write_credentials(
+    provider_id: int, credentials: dict[str, str], raw: str | None = None
+) -> Path:
+    if raw is None and any(
         not re.fullmatch(r"[a-zA-Z0-9_-]+", key) or "\n" in value or "\r" in value
         for key, value in credentials.items()
     ):
@@ -224,8 +381,30 @@ def write_credentials(provider_id: int, credentials: dict[str, str]) -> Path:
     credential_file = CREDENTIALS_DIR / f"provider-{provider_id}.ini"
     descriptor = os.open(credential_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w") as credential_stream:
-        credential_stream.write("".join(f"{key} = {value}\n" for key, value in credentials.items()))
+        credential_stream.write(
+            raw
+            if raw is not None
+            else "".join(f"{key} = {value}\n" for key, value in credentials.items())
+        )
     return credential_file
+
+
+def prepare_credentials(
+    provider_id: int, plugin: str, credentials: dict[str, str]
+) -> tuple[Path | None, dict[str, str]]:
+    """Puts a provider's credentials where its Certbot plugin reads them.
+
+    Returns the credentials file to pass to Certbot (None when the plugin takes none) and the
+    environment variables to add to Certbot's environment.
+    """
+    entry = catalog_entry(plugin)
+    mode = entry.get("mode", "ini")
+    if mode == "env":
+        names = entry["env"]
+        return None, {names[key]: value for key, value in credentials.items() if key in names}
+    if mode == "json":
+        return write_credentials(provider_id, {}, credentials.get("service_account_json", "")), {}
+    return write_credentials(provider_id, credentials), {}
 
 
 def issue_certificate(
@@ -247,8 +426,6 @@ def issue_certificate(
 
     credentials = config.get("credentials", {})
     options = config.get("options", {})
-    credential_file = CREDENTIALS_DIR / f"provider-{provider_id}.ini"
-
     command = [
         "certbot",
         "certonly",
@@ -266,9 +443,9 @@ def issue_certificate(
         str(DATA_DIR / "logs"),
         "--authenticator",
         f"dns-{plugin}",
-        f"--dns-{plugin}-credentials",
-        str(credential_file),
     ]
+    if load_settings()["acme_staging"]:
+        command.append("--staging")
     for key, value in options.items():
         if not re.fullmatch(r"[a-zA-Z0-9-]+", key):
             raise HTTPException(422, f"Invalid DNS plugin option: {key}")
@@ -277,11 +454,20 @@ def issue_certificate(
         command.extend(["-d", domain])
 
     with CERTBOT_LOCK:
-        credential_file = write_credentials(provider_id, credentials)
+        credential_file, environment = prepare_credentials(provider_id, plugin, credentials)
+        if credential_file is not None:
+            command.extend([f"--dns-{plugin}-credentials", str(credential_file)])
         try:
-            result = subprocess.run(command, capture_output=True, text=True, timeout=1800)
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=1800,
+                env={**os.environ, **environment},
+            )
         finally:
-            credential_file.unlink(missing_ok=True)
+            if credential_file is not None:
+                credential_file.unlink(missing_ok=True)
     if result.returncode:
         raise HTTPException(502, f"Certificate issuance failed: {result.stderr[-3000:]}")
 
@@ -355,19 +541,29 @@ def run_renewal(row: DictRow, force: bool = False) -> subprocess.CompletedProces
     if force:
         command.append("--force-renewal")
     with CERTBOT_LOCK:
-        credential_file = write_credentials(provider["id"], config.get("credentials", {}))
+        credential_file, environment = prepare_credentials(
+            provider["id"], provider["plugin"], config.get("credentials", {})
+        )
         try:
-            return subprocess.run(command, capture_output=True, text=True, timeout=1800)
+            return subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=1800,
+                env={**os.environ, **environment},
+            )
         finally:
-            credential_file.unlink(missing_ok=True)
+            if credential_file is not None:
+                credential_file.unlink(missing_ok=True)
 
 
 def renew_due_certificates() -> None:
     with db() as connection:
         rows = connection.execute("SELECT * FROM certificates WHERE managed").fetchall()
+    renew_before_days = load_settings()["renew_before_days"]
     for row in rows:
         details = certificate_details(row)
-        if details["days_left"] is None or details["days_left"] > RENEW_BEFORE_DAYS:
+        if details["days_left"] is None or details["days_left"] > renew_before_days:
             continue
         try:
             result = run_renewal(row)
@@ -438,7 +634,8 @@ class ImportInput(BaseModel):
 class IssueInput(BaseModel):
     name: str = Field(min_length=1, max_length=100, pattern=r"^[a-zA-Z0-9.-]+$")
     domains: list[str] = Field(min_length=1)
-    email: str
+    # Falls back to the account email in the settings.
+    email: str | None = None
     provider_id: int
     deploy_path: str | None = None
     # Deploys the certificate where the container's nginx picks it up, so Let's Renew serves
@@ -610,7 +807,7 @@ def install_provider(provider_id: int):
     status_code=202,
     responses={
         404: {"description": "The chosen DNS provider does not exist"},
-        422: {"description": "A domain name or DNS plugin option is invalid"},
+        422: {"description": "A domain name, DNS plugin option or the account email is invalid"},
         500: {"description": "The saved provider credentials could not be decrypted"},
         502: {"description": "The DNS plugin or Certbot failed"},
     },
@@ -619,9 +816,14 @@ async def issue(data: IssueInput):
     domains = [domain.strip().lower() for domain in data.domains]
     if any(not re.fullmatch(r"\*\.[a-z0-9.-]+|[a-z0-9.-]+", domain) for domain in domains):
         raise HTTPException(422, "One or more domain names are invalid")
+    email = data.email or load_settings()["acme_email"]
+    if not email:
+        raise HTTPException(
+            422, "Enter an account email, or save one under Settings > Let's Encrypt"
+        )
     deploy_path = str(APP_TLS_DIR) if data.serve_app else data.deploy_path
     await asyncio.to_thread(
-        issue_certificate, data.name, domains, data.email, data.provider_id, deploy_path
+        issue_certificate, data.name, domains, email, data.provider_id, deploy_path
     )
     return {"status": "issued"}
 
@@ -649,6 +851,175 @@ async def renew(certificate_id: int):
         deploy_certificate, Path(row["cert_path"]), Path(row["key_path"]), row["deploy_path"]
     )
     return {"status": "renewed"}
+
+
+class SettingsInput(BaseModel):
+    acme_email: str = Field(default="", max_length=254, pattern=r"^([^@\s]+@[^@\s]+\.[^@\s]+)?$")
+    acme_staging: bool = False
+    renew_before_days: int = Field(default=RENEW_BEFORE_DAYS, ge=1, le=89)
+
+
+@app.get("/api/settings")
+def get_settings():
+    return load_settings()
+
+
+@app.put("/api/settings")
+def save_settings(data: SettingsInput):
+    with db() as connection:
+        for key, value in data.model_dump().items():
+            connection.execute(
+                "INSERT INTO settings (key, value) VALUES (%s, %s) "
+                "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                (key, json.dumps(value)),
+            )
+    return load_settings()
+
+
+REMOTE_HOST_PATTERN = r"^[A-Za-z0-9]([A-Za-z0-9.:-]*[A-Za-z0-9])?$"
+REMOTE_NOT_FOUND = "Remote connection not found"
+
+
+class RemoteConnectionInput(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    host: str = Field(min_length=1, max_length=253, pattern=REMOTE_HOST_PATTERN)
+    port: int = Field(default=22, ge=1, le=65535)
+    username: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    auth_method: Literal["password", "key"] = "key"
+    # Secrets are encrypted before they are stored and are never returned. Leaving one empty when
+    # updating keeps the saved value.
+    password: str = ""
+    private_key: str = ""
+    passphrase: str = ""
+    # A key file on the machine running Let's Renew, as an alternative to pasting the key.
+    key_path: str | None = Field(default=None, max_length=1024, pattern=r"^/[^\x00]*$")
+
+
+def remote_connection_summary(row: DictRow) -> dict[str, Any]:
+    secrets = decrypt_config(row["secrets"])
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "host": row["host"],
+        "port": row["port"],
+        "username": row["username"],
+        "auth_method": row["auth_method"],
+        "key_path": row["key_path"],
+        "has_password": bool(secrets.get("password")),
+        "has_private_key": bool(secrets.get("private_key")),
+        "has_passphrase": bool(secrets.get("passphrase")),
+    }
+
+
+def remote_secrets(data: RemoteConnectionInput, saved: dict[str, Any]) -> dict[str, str]:
+    submitted = {
+        "password": data.password,
+        "private_key": data.private_key,
+        "passphrase": data.passphrase,
+    }
+    # The credentials of the other method are dropped, so a switch doesn't leave a password behind.
+    wanted = ("password",) if data.auth_method == "password" else ("private_key", "passphrase")
+    return {name: submitted[name] or saved.get(name, "") for name in wanted}
+
+
+def check_remote_connection(data: RemoteConnectionInput, secrets: dict[str, str]) -> None:
+    if data.auth_method == "password" and not secrets["password"]:
+        raise HTTPException(422, "A password is required for password authentication")
+    if data.auth_method == "key" and not (secrets["private_key"] or data.key_path):
+        raise HTTPException(422, "Paste a private key or give the path of a key file")
+
+
+@app.get("/api/remote-connections")
+def list_remote_connections():
+    with db() as connection:
+        rows = connection.execute("SELECT * FROM remote_connections ORDER BY name").fetchall()
+    return [remote_connection_summary(row) for row in rows]
+
+
+@app.post(
+    "/api/remote-connections",
+    responses={
+        409: {"description": "A remote connection with this name already exists"},
+        422: {"description": "The authentication details are incomplete"},
+    },
+)
+def create_remote_connection(data: RemoteConnectionInput):
+    secrets = remote_secrets(data, {})
+    check_remote_connection(data, secrets)
+    encrypted = cipher.encrypt(json.dumps(secrets).encode()).decode()
+    try:
+        with db() as connection:
+            [created] = connection.execute(
+                "INSERT INTO remote_connections "
+                "(name, host, port, username, auth_method, key_path, secrets, created_at) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                (
+                    data.name,
+                    data.host,
+                    data.port,
+                    data.username,
+                    data.auth_method,
+                    data.key_path,
+                    encrypted,
+                    datetime.now(UTC).isoformat(),
+                ),
+            ).fetchall()
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(409, "A remote connection with this name already exists") from exc
+    return {"id": created["id"]}
+
+
+@app.put(
+    "/api/remote-connections/{connection_id}",
+    responses={
+        404: {"description": "The remote connection does not exist"},
+        409: {"description": "A remote connection with this name already exists"},
+        422: {"description": "The authentication details are incomplete"},
+    },
+)
+def update_remote_connection(connection_id: int, data: RemoteConnectionInput):
+    with db() as connection:
+        row = connection.execute(
+            "SELECT secrets FROM remote_connections WHERE id = %s", (connection_id,)
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, REMOTE_NOT_FOUND)
+    secrets = remote_secrets(data, decrypt_config(row["secrets"]))
+    check_remote_connection(data, secrets)
+    encrypted = cipher.encrypt(json.dumps(secrets).encode()).decode()
+    try:
+        with db() as connection:
+            connection.execute(
+                "UPDATE remote_connections SET name = %s, host = %s, port = %s, username = %s, "
+                "auth_method = %s, key_path = %s, secrets = %s WHERE id = %s",
+                (
+                    data.name,
+                    data.host,
+                    data.port,
+                    data.username,
+                    data.auth_method,
+                    data.key_path,
+                    encrypted,
+                    connection_id,
+                ),
+            )
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(409, "A remote connection with this name already exists") from exc
+    return {"status": "updated"}
+
+
+@app.delete(
+    "/api/remote-connections/{connection_id}",
+    responses={404: {"description": "The remote connection does not exist"}},
+)
+def delete_remote_connection(connection_id: int):
+    with db() as connection:
+        cursor = connection.execute(
+            "DELETE FROM remote_connections WHERE id = %s", (connection_id,)
+        )
+    if not cursor.rowcount:
+        raise HTTPException(404, REMOTE_NOT_FOUND)
+    return {"status": "deleted"}
 
 
 @app.get("/api/health")
