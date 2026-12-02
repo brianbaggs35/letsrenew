@@ -46,17 +46,18 @@ describe("Dashboard", () => {
       .filter((text) => text.endsWith(".example"));
     expect(names).toEqual(["gone.example", "soon.example", "middle.example", "later.example"]);
     expect(wrapper.text()).toContain("renews automatically");
-    expect(
-      wrapper.find('[aria-label="Time left on soon.example"]').attributes("aria-valuenow"),
-    ).toBe("6");
+    const meter = wrapper.get('[aria-label="Time left on soon.example"]')
+      .element as HTMLProgressElement;
+    expect(meter.value).toBe(6);
   });
 
-  it("describes the health breakdown for screen readers", async () => {
+  it("lists the health breakdown as text", async () => {
     installFetch({ "/api/certificates": certificates });
     const wrapper = await mountApp("test-token", "/");
-    expect(wrapper.get('[role="img"]').attributes("aria-label")).toBe(
-      "5 certificates: 2 healthy, 1 expiring soon, 1 expired, 1 unavailable",
-    );
+    const legend = wrapper.findAll("li").map((item) => item.text());
+    for (const entry of [/Healthy\s*2/, /Expiring soon\s*1/, /Expired\s*1/, /Unavailable\s*1/]) {
+      expect(legend.some((text) => entry.test(text))).toBe(true);
+    }
   });
 
   it("guides a new install through its first steps", async () => {
@@ -99,11 +100,10 @@ describe("Dashboard", () => {
 describe("MeterBar", () => {
   it("keeps its value between 0 and 100", () => {
     const meter = (value: number) =>
-      mount(MeterBar, { props: { value, label: "Meter", tone: "neutral" } }).get(
-        '[role="progressbar"]',
-      );
-    expect(meter(-20).attributes("aria-valuenow")).toBe("0");
-    expect(meter(250).attributes("aria-valuenow")).toBe("100");
-    expect(meter(49.6).attributes("aria-valuenow")).toBe("50");
+      mount(MeterBar, { props: { value, label: "Meter", tone: "neutral" } }).get("progress")
+        .element as HTMLProgressElement;
+    expect(meter(-20).value).toBe(0);
+    expect(meter(250).value).toBe(100);
+    expect(meter(49.6).value).toBe(50);
   });
 });

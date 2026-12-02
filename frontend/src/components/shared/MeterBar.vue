@@ -10,25 +10,22 @@ const props = defineProps<{
 
 const percent = computed(() => Math.min(100, Math.max(0, Math.round(props.value))));
 const colours = {
-  success: "bg-success",
-  warning: "bg-warning",
-  danger: "bg-destructive",
-  neutral: "bg-muted-foreground",
+  success: "[&::-webkit-progress-value]:bg-success [&::-moz-progress-bar]:bg-success",
+  warning: "[&::-webkit-progress-value]:bg-warning [&::-moz-progress-bar]:bg-warning",
+  danger: "[&::-webkit-progress-value]:bg-destructive [&::-moz-progress-bar]:bg-destructive",
+  neutral:
+    "[&::-webkit-progress-value]:bg-muted-foreground [&::-moz-progress-bar]:bg-muted-foreground",
 };
 </script>
 
 <template>
-  <div
-    role="progressbar"
+  <progress
     :aria-label="label"
-    aria-valuemin="0"
-    aria-valuemax="100"
-    :aria-valuenow="percent"
-    class="bg-muted h-1.5 w-full overflow-hidden rounded-full"
-  >
-    <div
-      :class="['h-full rounded-full transition-all', colours[tone]]"
-      :style="{ width: `${percent}%` }"
-    />
-  </div>
+    max="100"
+    :value="percent"
+    :class="[
+      'bg-muted [&::-webkit-progress-bar]:bg-muted h-1.5 w-full appearance-none overflow-hidden rounded-full border-0 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:transition-all',
+      colours[tone],
+    ]"
+  />
 </template>
