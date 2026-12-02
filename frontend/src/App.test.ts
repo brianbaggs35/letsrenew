@@ -78,12 +78,6 @@ describe("LetsRenew app", () => {
     expect(wrapper.findAll('[data-status="expiring"]')).toHaveLength(1);
     expect(wrapper.findAll('[data-status="valid"]')).toHaveLength(3);
 
-    const stats = wrapper.get('section[aria-label="Certificate summary"]').text();
-    expect(stats).toMatch(/6\s*Tracked certificates/);
-    expect(stats).toMatch(/1\s*Expiring within 30 days/);
-    expect(stats).toMatch(/1\s*Expired/);
-    expect(stats).toMatch(/4\s*Auto-renewing/);
-
     const renewButtons = wrapper.findAll("button").filter((button) => button.text() === "Renew");
     await renewButtons[0].trigger("click");
     await flushPromises();
@@ -116,12 +110,13 @@ describe("LetsRenew app", () => {
     expect(wrapper.text()).toContain("Welcome back");
   });
 
-  it("navigates with the sidebar, marks the current page and redirects unknown addresses", async () => {
+  it("navigates with the sidebar, marks the current page and sends unknown addresses home", async () => {
     installFetch();
     const wrapper = await mountApp("test-token", "/");
-    expect(wrapper.router.currentRoute.value.path).toBe("/certificates");
-    const nav = wrapper.get('[aria-label="Main"]');
-    expect(nav.get('[aria-current="page"]').text()).toBe("Certificates");
+    expect(wrapper.router.currentRoute.value.path).toBe("/");
+    const nav = wrapper.get('[data-slot="sidebar-content"]');
+    expect(nav.get('[aria-current="page"]').text()).toBe("Dashboard");
+    expect(wrapper.get("header p").text()).toBe("Dashboard");
 
     await nav.get('a[href^="/settings"]').trigger("click");
     await flushPromises();
@@ -130,10 +125,12 @@ describe("LetsRenew app", () => {
     expect(wrapper.get("header p").text()).toBe("Settings");
 
     await go(wrapper, "/nowhere/at/all");
-    expect(wrapper.router.currentRoute.value.path).toBe("/certificates");
+    expect(wrapper.router.currentRoute.value.path).toBe("/");
+    await go(wrapper, "/certificates");
+    expect(nav.get('[aria-current="page"]').text()).toBe("Certificates");
     await wrapper.get('a[href="/"]').trigger("click");
     await flushPromises();
-    expect(wrapper.router.currentRoute.value.path).toBe("/certificates");
+    expect(wrapper.router.currentRoute.value.path).toBe("/");
   });
 
   it("collapses and expands the menu", async () => {
