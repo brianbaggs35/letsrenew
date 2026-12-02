@@ -23,15 +23,18 @@ def auth(password="test-admin-password"):
 
 
 def test_login_rejects_bad_password_and_accepts_good_one(client):
-    assert client.post("/api/login", json={"password": "wrong"}).status_code == 401
+    outcome = client.post("/api/login", json={"password": "wrong"})
+    assert outcome.status_code == 401
     response = client.post("/api/login", json={"password": "test-admin-password"})
     assert response.status_code == 200
     assert response.json()["token"] == "test-admin-password"
 
 
 def test_api_requires_authentication(client):
-    assert client.get("/api/certificates").status_code == 401
-    assert client.get("/api/certificates", headers=auth()).status_code == 200
+    outcome = client.get("/api/certificates")
+    assert outcome.status_code == 401
+    outcome = client.get("/api/certificates", headers=auth())
+    assert outcome.status_code == 200
 
 
 def test_provider_credentials_are_encrypted_in_database(client):
@@ -378,9 +381,11 @@ def test_run_renewal_checks_provider_and_supports_force(client, monkeypatch):
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(application.subprocess, "run", run)
-    assert application.run_renewal(row).returncode == 0
+    outcome = application.run_renewal(row)
+    assert outcome.returncode == 0
     assert "--force-renewal" not in commands[-1]
-    assert application.run_renewal(row, True).returncode == 0
+    outcome = application.run_renewal(row, True)
+    assert outcome.returncode == 0
     assert "--force-renewal" in commands[-1]
 
     with db() as connection:
@@ -483,7 +488,8 @@ def test_renewal_loop_continues_after_failure(monkeypatch, capsys):
 def test_provider_catalog_and_provider_lifecycle(client, monkeypatch):
     catalog = client.get("/api/providers/catalog", headers=auth())
     assert any(item["plugin"] == "ionos" for item in catalog.json())
-    assert client.post("/api/providers/999/install", headers=auth()).status_code == 404
+    outcome = client.post("/api/providers/999/install", headers=auth())
+    assert outcome.status_code == 404
 
     provider_id = create_provider(client, {})
     assert client.get("/api/providers", headers=auth()).json()[0]["has_credentials"] is False
@@ -498,7 +504,8 @@ def test_provider_catalog_and_provider_lifecycle(client, monkeypatch):
     assert (
         client.delete(f"/api/providers/{provider_id}", headers=auth()).json()["status"] == "deleted"
     )
-    assert client.delete(f"/api/providers/{provider_id}", headers=auth()).status_code == 404
+    outcome = client.delete(f"/api/providers/{provider_id}", headers=auth())
+    assert outcome.status_code == 404
 
 
 def test_provider_cannot_be_deleted_when_used_by_managed_certificate(client):
@@ -676,7 +683,8 @@ def test_issue_route_deploys_to_the_app_tls_directory_when_the_app_serves_it(
 
 
 def test_renew_route_success_errors_and_not_found(client, monkeypatch):
-    assert client.post("/api/certificates/999/renew", headers=auth()).status_code == 404
+    outcome = client.post("/api/certificates/999/renew", headers=auth())
+    assert outcome.status_code == 404
     provider_id = create_provider(client)
     certificate_id = insert_certificate(provider_id=provider_id)
     monkeypatch.setattr(
@@ -701,8 +709,10 @@ def test_renew_route_success_errors_and_not_found(client, monkeypatch):
 
 def test_delete_certificate_and_health(client):
     certificate_id = insert_certificate()
-    assert client.delete(f"/api/certificates/{certificate_id}", headers=auth()).status_code == 200
-    assert client.delete("/api/certificates/999", headers=auth()).status_code == 404
+    outcome = client.delete(f"/api/certificates/{certificate_id}", headers=auth())
+    assert outcome.status_code == 200
+    outcome = client.delete("/api/certificates/999", headers=auth())
+    assert outcome.status_code == 404
     assert client.get("/api/health", headers=auth()).json() == {
         "status": "ok",
         "version": application.APP_VERSION,
@@ -1051,7 +1061,8 @@ def test_remote_connection_delete(client):
     response = client.delete(f"/api/remote-connections/{identifier}", headers=auth())
     assert response.status_code == 404
     assert client.get("/api/remote-connections", headers=auth()).json() == []
-    assert client.get("/api/remote-connections").status_code == 401
+    outcome = client.get("/api/remote-connections")
+    assert outcome.status_code == 401
 
 
 def test_provider_can_be_disabled_and_enabled(client):
@@ -1267,9 +1278,11 @@ def test_renew_many_validates_the_provider_and_the_email(client, monkeypatch):
         == 404
     )
     client.put(f"/api/providers/{provider_id}/enabled", headers=auth(), json={"enabled": False})
-    assert client.post("/api/certificates/renew-many", headers=auth(), json=body).status_code == 409
+    outcome = client.post("/api/certificates/renew-many", headers=auth(), json=body)
+    assert outcome.status_code == 409
     client.put(f"/api/providers/{provider_id}/enabled", headers=auth(), json={"enabled": True})
-    assert client.post("/api/certificates/renew-many", headers=auth(), json=body).status_code == 422
+    outcome = client.post("/api/certificates/renew-many", headers=auth(), json=body)
+    assert outcome.status_code == 422
     assert (
         client.post(
             "/api/certificates/renew-many",
