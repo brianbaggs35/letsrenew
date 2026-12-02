@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 DB_PATH = DATA_DIR / "letsrenew.sqlite3"
 LE_DIR = DATA_DIR / "letsencrypt"
+APP_VERSION = "1.0.2"
 PROVIDER_NOT_FOUND = "DNS provider not found"
 PRIVATE_KEY_FILENAME = "privkey.pem"
 CERTIFICATES_DIR = Path(os.environ.get("CERTIFICATES_DIR", "/certificates"))
@@ -336,7 +337,7 @@ async def lifespan(_: FastAPI):
         await asyncio.gather(task, return_exceptions=True)
 
 
-app = FastAPI(title="LetsRenew", lifespan=lifespan)
+app = FastAPI(title="LetsRenew", version=APP_VERSION, lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -587,7 +588,7 @@ async def renew(certificate_id: int):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "version": APP_VERSION}
 
 
 STATIC_DIR = Path(__file__).with_name("static")
