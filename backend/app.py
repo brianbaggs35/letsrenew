@@ -41,7 +41,7 @@ DATABASE_URL = os.environ.get(
 )
 APP_TLS_DIR = Path(os.environ.get("LETSRENEW_TLS_DIR", "/data/tls/active"))
 LE_DIR = DATA_DIR / "letsencrypt"
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 PROVIDER_NOT_FOUND = "DNS provider not found"
 CERTIFICATE_NOT_FOUND = "Certificate not found"
 PRIVATE_KEY_FILENAME = "privkey.pem"
