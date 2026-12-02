@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { CalendarClock, CircleAlert, RefreshCw, ShieldCheck } from "@lucide/vue";
-import { Card, CardContent } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import StatCard from "@/components/shared/StatCard.vue";
 import { certificateStatus } from "@/lib/certificate-status";
 import type { Certificate } from "@/lib/types";
 
@@ -41,15 +40,14 @@ const stats = computed(() => {
 
 <template>
   <section aria-label="Certificate summary" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-    <Card v-for="stat in stats" :key="stat.label" class="gap-2 py-4">
-      <CardContent class="flex items-center gap-3 px-4">
-        <component :is="stat.icon" :class="['size-5 shrink-0', stat.tone]" aria-hidden="true" />
-        <div class="min-w-0">
-          <Skeleton v-if="loading && !certificates.length" class="h-7 w-10" />
-          <p v-else class="text-2xl leading-none font-semibold tabular-nums">{{ stat.value }}</p>
-          <p class="text-muted-foreground mt-1 text-xs leading-tight">{{ stat.label }}</p>
-        </div>
-      </CardContent>
-    </Card>
+    <StatCard
+      v-for="stat in stats"
+      :key="stat.label"
+      :label="stat.label"
+      :value="stat.value"
+      :icon="stat.icon"
+      :tone="stat.tone"
+      :loading="loading && !certificates.length"
+    />
   </section>
 </template>

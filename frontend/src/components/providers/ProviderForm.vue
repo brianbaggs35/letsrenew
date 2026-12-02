@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { toast } from "vue-sonner";
+import FormField from "@/components/shared/FormField.vue";
+import SectionCard from "@/components/shared/SectionCard.vue";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { errorMessage } from "@/composables/useSession";
 import type { CatalogItem } from "@/lib/types";
 
 const props = defineProps<{
@@ -30,98 +28,90 @@ function choosePreset(event: Event) {
   if (item) Object.assign(form.value, item);
 }
 
-async function save() {
-  let credentials: unknown;
-  let options: unknown;
+const credentialsError = ref("");
+const optionsError = ref("");
+
+function parseJson(text: string, setError: (message: string) => void) {
   try {
-    credentials = JSON.parse(form.value.credentials);
-    options = JSON.parse(form.value.options);
-  } catch (reason) {
-    toast.error(errorMessage(reason));
-    return;
+    setError("");
+    return { value: JSON.parse(text) as unknown, valid: true };
+  } catch {
+    setError("Enter valid JSON, for example {}.");
+    return { value: null, valid: false };
   }
-  await props.submit({ ...form.value, credentials, options });
+}
+
+async function save() {
+  const credentials = parseJson(
+    form.value.credentials,
+    (message) => (credentialsError.value = message),
+  );
+  const options = parseJson(form.value.options, (message) => (optionsError.value = message));
+  if (!credentials.valid || !options.valid) return;
+  await props.submit({ ...form.value, credentials: credentials.value, options: options.value });
 }
 </script>
 
 <template>
-  <Card>
-    <CardHeader>
-      <CardTitle as="h2">Configure a DNS provider</CardTitle>
-      <CardDescription>
-        Provider plugins are installed from PyPI into the container when you install or issue a
-        certificate.
-      </CardDescription>
-    </CardHeader>
-    <CardContent>
-      <form class="grid gap-4" @submit.prevent="save">
-        <Field>
-          <FieldLabel for="provider-preset">Provider preset</FieldLabel>
-          <NativeSelect
-            id="provider-preset"
-            v-model="preset"
-            aria-label="Provider preset"
-            class="w-full"
-            @change="choosePreset"
-          >
-            <NativeSelectOption value="">Custom plugin…</NativeSelectOption>
-            <NativeSelectOption v-for="item in catalog" :key="item.plugin" :value="item.plugin">
-              {{ item.name }}
-            </NativeSelectOption>
-          </NativeSelect>
-        </Field>
-        <Field>
-          <FieldLabel for="provider-name">Configuration name</FieldLabel>
-          <Input id="provider-name" v-model="form.name" aria-label="Configuration name" required />
-        </Field>
-        <div class="grid gap-4 sm:grid-cols-2">
-          <Field>
-            <FieldLabel for="provider-plugin">Plugin identifier</FieldLabel>
-            <Input
-              id="provider-plugin"
-              v-model="form.plugin"
-              aria-label="Plugin identifier"
-              placeholder="ionos"
-              required
-            />
-          </Field>
-          <Field>
-            <FieldLabel for="provider-package">Python package</FieldLabel>
-            <Input
-              id="provider-package"
-              v-model="form.package"
-              aria-label="Python package"
-              placeholder="certbot-dns-ionos"
-              required
-            />
-          </Field>
-        </div>
-        <Field>
-          <FieldLabel for="provider-credentials">Credentials JSON</FieldLabel>
-          <Textarea
-            id="provider-credentials"
-            v-model="form.credentials"
-            aria-label="Credentials JSON"
-            class="font-mono"
-            rows="4"
-            placeholder='{"dns_ionos_prefix":"…","dns_ionos_secret":"…"}'
+  <SectionCard
+    title="Configure a DNS provider"
+    description="Provider plugins are installed from PyPI into the container when you install or issue a certificate."
+  >
+    <form class="grid gap-4" @submit.prevent="save">
+      <FormField v-slot="{ id, label }" label="Provider preset">
+        <NativeSelect
+          :id="id"
+          v-model="preset"
+          :aria-label="label"
+          class="w-full"
+          @change="choosePreset"
+        >
+          <NativeSelectOption value="">Custom plugin…</NativeSelectOption>
+          <NativeSelectOption v-for="item in catalog" :key="item.plugin" :value="item.plugin">
+            {{ item.name }}
+          </NativeSelectOption>
+        </NativeSelect>
+      </FormField>
+      <FormField v-slot="{ id, label }" label="Configuration name">
+        <Input :id="id" v-model="form.name" :aria-label="label" required />
+      </FormField>
+      <div class="grid gap-4 sm:grid-cols-2">
+        <FormField v-slot="{ id, label }" label="Plugin identifier">
+          <Input :id="id" v-model="form.plugin" :aria-label="label" placeholder="ionos" required />
+        </FormField>
+        <FormField v-slot="{ id, label }" label="Python package">
+          <Input
+            :id="id"
+            v-model="form.package"
+            :aria-label="label"
+            placeholder="certbot-dns-ionos"
+            required
           />
-        </Field>
-        <Field>
-          <FieldLabel for="provider-options">
-            Plugin options JSON <span class="text-muted-foreground font-normal">(optional)</span>
-          </FieldLabel>
-          <Textarea
-            id="provider-options"
-            v-model="form.options"
-            aria-label="Plugin options JSON"
-            class="font-mono"
-            rows="3"
-            placeholder='{"propagation-seconds":"60"}'
-          />
-        </Field>
-        <Button type="submit" class="w-full">Save encrypted credentials</Button>
-      </form>
-    </CardContent>
-  </Card>
+        </FormField>
+      </div>
+      <FormField v-slot="{ id, label }" label="Credentials JSON" :error="credentialsError">
+        <Textarea
+          :id="id"
+          v-model="form.credentials"
+          :aria-label="label"
+          :aria-invalid="credentialsError ? true : undefined"
+          class="font-mono"
+          rows="4"
+          placeholder='{"dns_ionos_prefix":"…","dns_ionos_secret":"…"}'
+        />
+      </FormField>
+      <FormField v-slot="{ id, label }" label="Plugin options JSON" optional :error="optionsError">
+        <Textarea
+          :id="id"
+          v-model="form.options"
+          :aria-label="label"
+          :aria-invalid="optionsError ? true : undefined"
+          class="font-mono"
+          rows="3"
+          placeholder='{"propagation-seconds":"60"}'
+        />
+      </FormField>
+      <Button type="submit" class="w-full">Save encrypted credentials</Button>
+    </form>
+  </SectionCard>
 </template>

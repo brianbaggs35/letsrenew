@@ -28,6 +28,16 @@ test("admin signs in and can add an encrypted DNS provider", async ({ page }) =>
   const provider = page.locator("article").filter({ hasText: "IONOS" }).first();
   await expect(provider).toBeVisible();
   await expect(provider.getByText("Credentials encrypted")).toBeVisible();
+
+  await provider.getByRole("button", { name: "Delete provider" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("Delete IONOS?");
+  const violations = (await new AxeBuilder({ page }).include('[role="alertdialog"]').analyze())
+    .violations;
+  expect(violations).toEqual([]);
+  await dialog.getByRole("button", { name: "Delete provider" }).click();
+  await expect(page.getByText("Provider removed.").first()).toBeVisible();
+  await expect(page.getByText("No DNS providers configured.")).toBeVisible();
 });
 
 test("the theme can be switched and is remembered", async ({ page }) => {

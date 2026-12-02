@@ -6,19 +6,19 @@ export const EXPIRING_SOON_DAYS = 30;
 export type CertificateStatus = {
   key: "unavailable" | "expired" | "expiring" | "valid";
   label: string;
-  variant: "danger" | "warning" | "success" | "secondary";
+  tone: "danger" | "warning" | "success" | "neutral";
 };
 
 export function certificateStatus(certificate: Certificate): CertificateStatus {
   if (certificate.days_left === null) {
-    return { key: "unavailable", label: "Unavailable", variant: "secondary" };
+    return { key: "unavailable", label: "Unavailable", tone: "neutral" };
   }
-  if (certificate.expired) return { key: "expired", label: "Expired", variant: "danger" };
+  if (certificate.expired) return { key: "expired", label: "Expired", tone: "danger" };
   const label = `${certificate.days_left} days`;
   if (certificate.days_left <= EXPIRING_SOON_DAYS) {
-    return { key: "expiring", label, variant: "warning" };
+    return { key: "expiring", label, tone: "warning" };
   }
-  return { key: "valid", label, variant: "success" };
+  return { key: "valid", label, tone: "success" };
 }
 
 export function formattedDate(value: string | null) {
