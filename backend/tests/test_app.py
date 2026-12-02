@@ -352,10 +352,15 @@ def test_issue_certificate_rejects_bad_options_and_cleans_credentials(client, mo
 
 
 def test_decrypt_config_rejects_invalid_ciphertext():
-    with pytest.raises(
-        application.HTTPException, match="Could not decrypt saved provider credentials"
-    ):
+    with pytest.raises(application.CredentialsUnreadable):
         application.decrypt_config("not-encrypted")
+
+
+def test_unreadable_credentials_return_a_server_error_with_a_generic_message():
+    handler = application.app.exception_handlers[application.CredentialsUnreadable]
+    outcome = asyncio.run(handler(None, application.CredentialsUnreadable()))
+    assert outcome.status_code == 500
+    assert json.loads(outcome.body) == {"detail": "Could not decrypt saved provider credentials"}
 
 
 def test_run_renewal_checks_provider_and_supports_force(client, monkeypatch):
