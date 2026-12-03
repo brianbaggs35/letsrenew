@@ -29,7 +29,8 @@ if ! jq --exit-status '.status == "ok" and (.version | type == "string")' <<<"$h
   exit 1
 fi
 
-if ! curl_tls --fail "$url/" | grep -q '<div id="app">'; then
+web_app="$(curl_tls --fail "$url/")"
+if ! grep -q '<div id="app">' <<<"$web_app"; then
   echo "::error::The web app wasn't served at $url/."
   exit 1
 fi
