@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Checks that Let's Renew serves the certificate it issues for itself. The app deploys that
-# certificate to /data/tls/active as the app's own user, and the container loads it into nginx
-# without a restart. Here a certificate is put there by hand (what a Let's Encrypt one would be),
-# and then a wrong one, which must be refused.
+# Verifies nginx reloads a locally generated certificate for the app hostname without a restart
+# and rejects a certificate for another hostname. It does not contact ACME or test renewal.
 # Reads LETSRENEW_HTTPS_PORT (default 8443).
 set -euo pipefail
 
