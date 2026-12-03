@@ -1,18 +1,17 @@
 # syntax=docker/dockerfile:1
 
 # Let's Renew ships as one container: nginx (HTTPS), the FastAPI app with the built Vue web app,
-# and PostgreSQL 18, which the app reaches over a UNIX socket, all run by supervisord. Every
-# stage builds on Chainguard's Wolfi, whose packages are rebuilt as soon as CVE fixes land, and
-# the build stages keep Node, uv and compilers out of the final image.
+# and PostgreSQL 18, which the app reaches over a UNIX socket, all run by supervisord. The
+# production and build stages use Chainguard's Wolfi, whose packages are rebuilt as soon as CVE
+# fixes land. The uv helper stage contributes only its binary, and no build tools enter the final image.
 
 # Chainguard's free tier only publishes wolfi-base as :latest, so builds pin the digest that
 # :latest had when this line was last updated, to stay reproducible. `apk upgrade` below still
 # pulls the newest package fixes.
-ARG WOLFI_BASE=cgr.dev/chainguard/wolfi-base@sha256:fac38d12efdb4bf43ac9e599a31db10a27ad5dd71e5f1618790962eda8d66180
+ARG WOLFI_BASE=cgr.dev/chainguard/wolfi-base@sha256:37b0731176b66bf79b928f00b7f0c650d18c633a862ac6b131eef58d2072e709
 ARG PYTHON_VERSION=3.14
-ARG NODE_VERSION=24
 ARG POSTGRES_VERSION=18
-ARG UV_VERSION=0.13.3
+ARG UV_VERSION=0.13.12
 
 # Every apk call goes through docker/apk-retry.sh: a package download that stalls on a CI
 # runner fails the whole build otherwise, and the script runs the call again. It's mounted
@@ -33,12 +32,8 @@ RUN --mount=type=bind,source=docker/apk-retry.sh,target=/apk-retry.sh \
 # ---- Frontend: type-check and build static assets ------------------------------------
 # The web app is the same on every CPU, so a multi-platform release builds it once, natively
 # on the build machine, instead of under emulation for each platform.
-FROM --platform=$BUILDPLATFORM ${WOLFI_BASE} AS frontend-build
-ARG NODE_VERSION
-ARG APK_REFRESH=""
-RUN --mount=type=bind,source=docker/apk-retry.sh,target=/apk-retry.sh \
-    echo "apk refresh: ${APK_REFRESH:-none}" && sh /apk-retry.sh apk upgrade --no-cache \
-    && sh /apk-retry.sh apk add --no-cache "nodejs-${NODE_VERSION}" npm
+FROM --platform=$BUILDPLATFORM cgr.dev/baggs.ca/node:26.14.0-ossl35-dev@sha256:b5a3c079606838a3cabd19e0dfd15a6e9c3d70faaa0216790200adc1b7c6072a AS frontend-build
+USER root
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./
 # npm tries a failed download twice by default; a slow connection needs more.
