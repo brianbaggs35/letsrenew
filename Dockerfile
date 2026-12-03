@@ -33,14 +33,13 @@ RUN --mount=type=bind,source=docker/apk-retry.sh,target=/apk-retry.sh \
 # The web app is the same on every CPU, so a multi-platform release builds it once, natively
 # on the build machine, instead of under emulation for each platform.
 FROM --platform=$BUILDPLATFORM cgr.dev/baggs.ca/node:26.14.0-ossl35-dev@sha256:b5a3c079606838a3cabd19e0dfd15a6e9c3d70faaa0216790200adc1b7c6072a AS frontend-build
-USER root
-WORKDIR /src
-COPY frontend/package.json frontend/package-lock.json ./
+WORKDIR /app
+COPY --chown=65532:65532 frontend/package.json frontend/package-lock.json ./
 # npm tries a failed download twice by default; a slow connection needs more.
 ENV NPM_CONFIG_FETCH_RETRIES=5
 # No package's install scripts run (none of these need one).
 RUN npm ci --ignore-scripts --no-audit --no-fund
-COPY frontend/ ./
+COPY --chown=65532:65532 frontend/ ./
 RUN npm run build
 
 # ---- uv binary ------------------------------------------------------------------------
@@ -113,7 +112,7 @@ COPY --chmod=0755 docker/entrypoint.sh docker/start-api.sh docker/healthcheck.py
     docker/exit-on-fatal.py docker/check-certificate.sh docker/install-certificate.sh \
     docker/watch-certificate.sh /app/docker/
 COPY backend/app.py /app/app.py
-COPY --from=frontend-build /src/dist /app/static
+COPY --from=frontend-build /app/dist /app/static
 # The release workflow passes the release's version, which the image reports as a label.
 ARG RELEASE=""
 ENV LETSRENEW_RELEASE=${RELEASE}
