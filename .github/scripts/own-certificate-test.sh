@@ -54,7 +54,8 @@ make_certificate another.example 30
 deploy another.example
 refused=false
 for _ in $(seq 1 60); do
-  if docker compose logs letsrenew 2>&1 | grep -q "isn't for localhost"; then
+  logs="$(docker compose logs letsrenew 2>&1)"
+  if grep -q "isn't for localhost" <<<"$logs"; then
     refused=true
     break
   fi
