@@ -76,7 +76,13 @@ describe("theme choice", () => {
 
 describe("shared pieces", () => {
   it("refuses to inject the workspace outside the app", () => {
-    expect(() => injectWorkspace()).toThrow("injectWorkspace was used outside the app");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(() => injectWorkspace()).toThrow("injectWorkspace was used outside the app");
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("orders the expiry list by days left, and treats a missing day count as expired", () => {
@@ -86,6 +92,11 @@ describe("shared pieces", () => {
           { ...certificate, id: 1, name: "later.example", days_left: 30 },
           { ...certificate, id: 2, name: "unknown.example", days_left: null },
         ] as Certificate[],
+      },
+      global: {
+        stubs: {
+          RouterLink: { props: ["to"], template: '<a :href="to"><slot /></a>' },
+        },
       },
     });
     expect(wrapper.text().indexOf("unknown.example")).toBeLessThan(
