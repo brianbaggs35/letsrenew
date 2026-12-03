@@ -199,7 +199,16 @@ jobs:
 
       - name: Playwright tests
         working-directory: frontend
-        run: npm run test:e2e
+        run: npm run test:e2e:coverage
+
+      - name: Upload Playwright coverage
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-e2e-coverage
+          path: frontend/coverage/playwright/report/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload the report
         if: ${{ !cancelled() }}
@@ -388,7 +397,7 @@ jobs:
   # forks, the job is skipped.
   sonarqube:
     name: SonarQube
-    needs: [backend, frontend]
+    needs: [backend, frontend, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -418,6 +427,13 @@ jobs:
         with:
           name: frontend-coverage
           path: frontend/coverage
+
+      - name: Download Playwright coverage
+        if: ${{ env.SONAR_TOKEN != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: frontend-e2e-coverage
+          path: frontend/coverage/playwright/report
 
       # Settings are in sonar-project.properties.
       - name: SonarQube analysis and quality gate

@@ -105,4 +105,5 @@ things to know after running it: change any import of `"cn"` to `"@/lib/utils"`,
 ## Checks
 
 From `frontend/`: `npm run lint`, `npm run format:check`, `npm run typecheck`,
-`npm run test:coverage` (90% minimum) and `npm run test:e2e`.
+`npm run test:coverage` (90% minimum), `npm run test:e2e`, or `npm run test:e2e:coverage` to
+generate a separate Playwright HTML and LCOV coverage report in `coverage/playwright/report/`.

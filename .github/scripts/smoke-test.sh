@@ -17,7 +17,8 @@ trap 'rm -f "$certificate"' EXIT
 docker compose exec -T letsrenew cat /run/letsrenew/tls/cert.pem >"$certificate"
 curl_tls() { curl --silent --show-error --cacert "$certificate" "$@"; }
 api_get() {
-  curl_tls --fail --header "Authorization: Bearer $token" "$url$1"
+  local path="$1"
+  curl_tls --fail --header "Authorization: Bearer $token" "$url$path"
 }
 api_request() {
   local method="$1" path="$2" payload="$3"

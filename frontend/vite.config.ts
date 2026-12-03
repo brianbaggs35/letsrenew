@@ -2,9 +2,23 @@ import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vitest/config";
 import vue from "@vitejs/plugin-vue";
 import tailwindcss from "@tailwindcss/vite";
+import istanbul from "vite-plugin-istanbul";
 
 export default defineConfig({
-  plugins: [vue(), tailwindcss()],
+  plugins: [
+    vue(),
+    tailwindcss(),
+    ...(process.env.VITE_COVERAGE === "true"
+      ? [
+          istanbul({
+            include: ["src/**/*.ts", "src/**/*.vue"],
+            exclude: ["src/**/*.test.ts", "src/test-helpers.ts", "src/components/ui/**"],
+            requireEnv: true,
+            checkProd: true,
+          }),
+        ]
+      : []),
+  ],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

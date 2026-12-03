@@ -1,18 +1,24 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const coverageEnabled = process.env.E2E_COVERAGE === "true";
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: true,
   reporter: "list",
+  workers: 2,
+  globalSetup: coverageEnabled ? "./e2e/coverage-setup.ts" : undefined,
+  globalTeardown: coverageEnabled ? "./e2e/coverage-teardown.ts" : undefined,
   use: {
     baseURL: "http://127.0.0.1:5173",
     trace: "retain-on-failure",
     ...devices["Desktop Chrome"],
   },
   webServer: {
-    command: "npm run dev",
+    command: coverageEnabled ? "npm run dev -- --strictPort" : "npm run dev",
+    env: coverageEnabled ? { VITE_COVERAGE: "true" } : {},
     url: "http://127.0.0.1:5173",
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: !process.env.CI && !coverageEnabled,
     timeout: 30_000,
   },
 });
