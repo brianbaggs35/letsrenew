@@ -360,18 +360,20 @@ jobs:
           APP_UID="$(id -u)" APP_GID="$(id -g)" docker compose up --detach --no-build --wait --wait-timeout 180
 
       - name: Smoke test
+        env:
+          SMOKE_KEEP_TEST_PROVIDER: "true"
         run: ./.github/scripts/smoke-test.sh
 
-      # A certificate in /data/tls/active (where the app deploys the one it issues for itself) is
-      # served after a reload with no restart, and one that is wrong is refused.
-      - name: Serve and renew the app's own certificate
+      # This uses locally generated certificates to test nginx reload and hostname validation; it
+      # does not request or renew a real ACME certificate.
+      - name: Validate app certificate reload and hostname rejection
         run: ./.github/scripts/own-certificate-test.sh
 
       - name: Restart on the existing data
         run: |
           docker compose down
           APP_UID="$(id -u)" APP_GID="$(id -g)" docker compose up --detach --no-build --wait --wait-timeout 180
-          ./.github/scripts/smoke-test.sh
+          SMOKE_EXPECT_PERSISTED=true ./.github/scripts/smoke-test.sh
 
       - name: Container logs
         if: ${{ failure() }}
