@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, readdir } from "node:fs/promises";
+import { appendFile, mkdir, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,7 +25,7 @@ export default async function globalTeardown() {
     [nycCli, "merge", rawDirectory, join(mergedDirectory, "coverage-final.json")],
     { cwd: frontendDirectory, stdio: "inherit" },
   );
-  execFileSync(
+  const report = execFileSync(
     process.execPath,
     [
       nycCli,
@@ -43,6 +43,14 @@ export default async function globalTeardown() {
       "--reporter",
       "text",
     ],
-    { cwd: frontendDirectory, stdio: "inherit" },
+    { cwd: frontendDirectory, encoding: "utf8" },
   );
+  process.stdout.write(report);
+
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    await appendFile(
+      process.env.GITHUB_STEP_SUMMARY,
+      `## Playwright coverage\n\n\`\`\`text\n${report.trimEnd()}\n\`\`\`\n`,
+    );
+  }
 }
