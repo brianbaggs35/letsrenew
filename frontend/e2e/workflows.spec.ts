@@ -1,0 +1,777 @@
+import { expect, test, type Page } from "./fixtures";
+import type {
+  CatalogItem,
+  Certificate,
+  Provider,
+  RemoteConnection,
+  RenewResult,
+  Settings,
+} from "../src/lib/types";
+
+const password = process.env.E2E_PASSWORD ?? "e2e-test-password";
+
+function certificate(id: number, name: string, overrides: Partial<Certificate> = {}): Certificate {
+  return {
+    id,
+    name,
+    domains: [name],
+    cert_path: `/certificates/${name}/fullchain.pem`,
+    key_path: `/certificates/${name}/privkey.pem`,
+    provider_id: 1,
+    created_at: "2026-09-01T00:00:00Z",
+    issued_at: "2026-09-01T00:00:00Z",
+    expires_at: "2026-12-30T00:00:00Z",
+    issuer: "Let's Encrypt",
+    days_left: 27,
+    expired: false,
+    available: true,
+    managed: true,
+    deploy_path: "/deploy",
+    serves_app: false,
+    location: "local",
+    remote_connection_id: null,
+    remote_connection_name: null,
+    remote_deploy_path: null,
+    ...overrides,
+  };
+}
+
+const provider: Provider = {
+  id: 1,
+  name: "IONOS",
+  plugin: "ionos",
+  package: "certbot-dns-ionos",
+  enabled: true,
+  has_credentials: true,
+};
+
+const catalog: CatalogItem[] = [
+  {
+    name: "IONOS",
+    plugin: "ionos",
+    package: "certbot-dns-ionos",
+    fields: [
+      { key: "dns_ionos_prefix", label: "API key prefix", secret: false, optional: false },
+      { key: "dns_ionos_secret", label: "API key secret", secret: true, optional: false },
+    ],
+  },
+];
+
+const settings: Settings = {
+  acme_email: "admin@example.com",
+  acme_staging: false,
+  renew_before_days: 30,
+};
+
+function remoteConnection(overrides: Partial<RemoteConnection> = {}): RemoteConnection {
+  return {
+    id: 7,
+    name: "Web 1",
+    host: "web1.example.com",
+    port: 22,
+    username: "deploy",
+    auth_method: "key",
+    key_path: null,
+    has_password: false,
+    has_private_key: true,
+    has_passphrase: false,
+    host_key_type: null,
+    host_key_fingerprint: "SHA256:trusted-host-key",
+    ...overrides,
+  };
+}
+
+type MockOptions = {
+  certificates?: Certificate[];
+  providers?: Provider[];
+  catalog?: CatalogItem[];
+  settings?: Settings;
+  remoteConnections?: RemoteConnection[];
+  renewResults?: RenewResult[];
+  renewDelayMs?: number;
+  remoteTestDelayMs?: number;
+  failFirstLogin?: boolean;
+  failFirstProviderSave?: boolean;
+  failFirstDestinationSave?: boolean;
+  settingsSaveDelayMs?: number;
+};
+
+type ApiRequest = { method: string; path: string; body: string | null };
+
+async function mockApi(page: Page, options: MockOptions = {}) {
+  let certificates = options.certificates ?? [];
+  const providers = options.providers ?? [];
+  const providerCatalog = options.catalog ?? catalog;
+  let remoteConnections = options.remoteConnections ?? [];
+  let workspaceSettings = options.settings ?? settings;
+  const requests: ApiRequest[] = [];
+  let loginAttempts = 0;
+  let providerSaveAttempts = 0;
+  let destinationSaveAttempts = 0;
+
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const method = request.method();
+    const body = request.postData();
+    requests.push({ method, path, body });
+
+    if (path === "/api/login") {
+      if (options.failFirstLogin && loginAttempts === 0) {
+        loginAttempts += 1;
+        await route.fulfill({
+          status: 401,
+          contentType: "application/json",
+          body: "not-json",
+        });
+      } else {
+        loginAttempts += 1;
+        await route.fulfill({ json: { token: "playwright-test-token" } });
+      }
+    } else if (method === "GET" && path === "/api/certificates") {
+      await route.fulfill({ json: certificates });
+    } else if (method === "GET" && path === "/api/providers") {
+      await route.fulfill({ json: providers });
+    } else if (method === "GET" && path === "/api/providers/catalog") {
+      await route.fulfill({ json: providerCatalog });
+    } else if (method === "GET" && path === "/api/settings") {
+      await route.fulfill({ json: workspaceSettings });
+    } else if (method === "GET" && path === "/api/remote-connections") {
+      await route.fulfill({ json: remoteConnections });
+    } else if (method === "POST" && path === "/api/certificates/renew-many") {
+      if (options.renewDelayMs) {
+        await new Promise((resolve) => setTimeout(resolve, options.renewDelayMs));
+      }
+      await route.fulfill({ json: { results: options.renewResults ?? [] } });
+    } else if (method === "PUT" && /^\/api\/certificates\/\d+\/destination$/.test(path)) {
+      if (options.failFirstDestinationSave && destinationSaveAttempts === 0) {
+        destinationSaveAttempts += 1;
+        await route.fulfill({
+          status: 500,
+          json: { detail: "Copy destination could not be saved." },
+        });
+        return;
+      }
+      destinationSaveAttempts += 1;
+      const id = Number(path.split("/")[3]);
+      const destination = JSON.parse(body ?? "{}") as Partial<Certificate>;
+      certificates = certificates.map((item) =>
+        item.id === id ? { ...item, ...destination } : item,
+      );
+      await route.fulfill({ json: {} });
+    } else if (method === "PUT" && path === "/api/settings") {
+      if (options.settingsSaveDelayMs) {
+        await new Promise((resolve) => setTimeout(resolve, options.settingsSaveDelayMs));
+      }
+      workspaceSettings = JSON.parse(body ?? "{}") as Settings;
+      await route.fulfill({ json: {} });
+    } else if (method === "POST" && path === "/api/providers") {
+      if (options.failFirstProviderSave && providerSaveAttempts === 0) {
+        providerSaveAttempts += 1;
+        await route.fulfill({
+          status: 500,
+          json: { detail: "DNS provider could not be saved." },
+        });
+        return;
+      }
+      providerSaveAttempts += 1;
+      await route.fulfill({ json: {} });
+    } else if (method === "DELETE" && /^\/api\/certificates\/\d+$/.test(path)) {
+      const id = Number(path.split("/").at(-1));
+      certificates = certificates.filter((item) => item.id !== id);
+      await route.fulfill({ json: {} });
+    } else if (method === "PUT" && /^\/api\/remote-connections\/\d+$/.test(path)) {
+      const id = Number(path.split("/").at(-1));
+      const update = JSON.parse(body ?? "{}") as Pick<
+        RemoteConnection,
+        "name" | "host" | "port" | "username" | "auth_method" | "key_path"
+      >;
+      remoteConnections = remoteConnections.map((item) =>
+        item.id === id ? { ...item, ...update } : item,
+      );
+      await route.fulfill({ json: {} });
+    } else if (method === "POST" && /^\/api\/remote-connections\/\d+\/test$/.test(path)) {
+      if (options.remoteTestDelayMs) {
+        await new Promise((resolve) => setTimeout(resolve, options.remoteTestDelayMs));
+      }
+      const id = Number(path.split("/")[3]);
+      const { trust_fingerprint: fingerprint } = JSON.parse(body ?? "{}") as {
+        trust_fingerprint: string | null;
+      };
+      if (fingerprint) {
+        remoteConnections = remoteConnections.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                host_key_type: "ssh-ed25519",
+                host_key_fingerprint: fingerprint,
+              }
+            : item,
+        );
+        await route.fulfill({ json: { status: "ok" } });
+      } else {
+        await route.fulfill({
+          json: {
+            status: "untrusted_host_key",
+            key_type: "ssh-ed25519",
+            fingerprint: "SHA256:new-host-key",
+          },
+        });
+      }
+    } else if (method === "DELETE" && /^\/api\/remote-connections\/\d+\/host-key$/.test(path)) {
+      const id = Number(path.split("/")[3]);
+      remoteConnections = remoteConnections.map((item) =>
+        item.id === id ? { ...item, host_key_type: null, host_key_fingerprint: null } : item,
+      );
+      await route.fulfill({ json: {} });
+    } else {
+      await route.fulfill({ json: {} });
+    }
+  });
+
+  return requests;
+}
+
+async function signIn(page: Page) {
+  await page.goto("/");
+  await page.getByLabel("Admin password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Your certificates at a glance." })).toBeVisible();
+}
+
+test("issue a managed certificate through the full wizard", async ({ page }) => {
+  const requests = await mockApi(page, { providers: [provider] });
+  await signIn(page);
+  await page.goto("/#/certificates/new");
+
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Enter the certificate name, such as example.com.")).toBeVisible();
+  await page.getByLabel("Certificate name").fill("issue.example");
+  await page.getByLabel("Domains").fill("issue.example, www.issue.example");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(
+    page.getByText("Choose an enabled DNS provider to verify the domains."),
+  ).toBeVisible();
+  await page.getByLabel("DNS provider").selectOption("1");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("admin@example.com")).toBeVisible();
+  await page.getByRole("button", { name: "Issue certificate" }).click();
+
+  await expect(page).toHaveURL(/#\/certificates$/);
+  await expect(page.getByText("Certificate issued and deployed.").first()).toBeVisible();
+  const issueRequest = requests.find((request) => request.path === "/api/certificates/issue");
+  expect(issueRequest?.method).toBe("POST");
+  expect(JSON.parse(issueRequest?.body ?? "{}")).toMatchObject({
+    name: "issue.example",
+    domains: ["issue.example", "www.issue.example"],
+    provider_id: 1,
+    location: "local",
+    deploy_path: "/deploy",
+  });
+});
+
+test("issue remote and app-serving certificates with the matching destinations", async ({
+  page,
+}) => {
+  const requests = await mockApi(page, {
+    providers: [provider],
+    remoteConnections: [remoteConnection()],
+  });
+  await signIn(page);
+  const wizard = page.locator("form").first();
+
+  await page.goto("/#/certificates/new");
+  await wizard.getByLabel("Certificate type").selectOption("remote");
+  await wizard.getByLabel("Remote connection").selectOption("7");
+  await wizard.getByLabel("Directory on the remote machine").fill("/etc/ssl/remote.example");
+  await wizard.getByRole("button", { name: "Next", exact: true }).click();
+  await wizard.getByLabel("Certificate name").fill("remote.example");
+  await wizard.getByLabel("Domains").fill("remote.example");
+  await wizard.getByLabel("Account email").fill("ops@example.com");
+  await wizard.getByRole("button", { name: "Next", exact: true }).click();
+  await wizard.getByLabel("DNS provider").selectOption("1");
+  await wizard.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(wizard.getByText("Web 1")).toBeVisible();
+  await expect(wizard.getByText("/etc/ssl/remote.example")).toBeVisible();
+  await wizard.getByRole("button", { name: "Issue certificate" }).click();
+  await expect(page).toHaveURL(/#\/certificates$/);
+
+  await page.goto("/#/certificates/new");
+  const localWizard = page.locator("form").first();
+  const serveApp = localWizard.getByRole("checkbox", {
+    name: "Use this certificate for Let's Renew's own HTTPS",
+  });
+  await serveApp.check();
+  await expect(localWizard.getByLabel("Copy to directory")).toBeDisabled();
+  await localWizard.getByRole("button", { name: "Next", exact: true }).click();
+  await localWizard.getByLabel("Certificate name").fill("app.example");
+  await localWizard.getByLabel("Domains").fill("app.example");
+  await localWizard.getByRole("button", { name: "Next", exact: true }).click();
+  await localWizard.getByLabel("DNS provider").selectOption("1");
+  await localWizard.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(localWizard.getByText("Used for Let's Renew's own HTTPS")).toBeVisible();
+  await localWizard.getByRole("button", { name: "Issue certificate" }).click();
+  await expect(page).toHaveURL(/#\/certificates$/);
+
+  const issued = requests.filter((request) => request.path === "/api/certificates/issue");
+  expect(issued).toHaveLength(2);
+  expect(JSON.parse(issued[0].body ?? "{}")).toMatchObject({
+    name: "remote.example",
+    email: "ops@example.com",
+    location: "remote",
+    deploy_path: null,
+    serve_app: false,
+    remote_connection_id: 7,
+    remote_deploy_path: "/etc/ssl/remote.example",
+  });
+  expect(JSON.parse(issued[1].body ?? "{}")).toMatchObject({
+    name: "app.example",
+    location: "local",
+    deploy_path: "/deploy",
+    serve_app: true,
+    remote_connection_id: null,
+    remote_deploy_path: null,
+  });
+});
+
+test("renew managed certificates and show each result independently", async ({ page }) => {
+  const results: RenewResult[] = [
+    { id: 1, status: "renewed", detail: "" },
+    { id: 2, name: "second.example", status: "failed", detail: "DNS verification failed" },
+  ];
+  const requests = await mockApi(page, {
+    certificates: [certificate(1, "first.example"), certificate(2, "second.example")],
+    providers: [provider, { ...provider, id: 2, name: "Disabled", enabled: false }],
+    renewResults: results,
+    renewDelayMs: 150,
+  });
+  await signIn(page);
+  await page.goto("/#/certificates/renew");
+
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Choose at least one certificate to renew.")).toBeVisible();
+  await page.getByRole("checkbox", { name: /first\.example/ }).check();
+  const secondCertificate = page.getByRole("checkbox", { name: /second\.example/ });
+  await secondCertificate.check();
+  await secondCertificate.uncheck();
+  await expect(secondCertificate).not.toBeChecked();
+  await secondCertificate.check();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(
+    page.getByText("Choose an enabled DNS provider to verify the certificates."),
+  ).toBeVisible();
+  await expect(page.getByRole("option", { name: "Disabled" })).toHaveCount(0);
+  await page.getByLabel("DNS provider").selectOption("1");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("first.example, second.example")).toBeVisible();
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByRole("checkbox", { name: /first\.example/ })).toBeChecked();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Renew 2 certificates" }).click();
+  await expect(page.getByRole("button", { name: "Renewing certificates…" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Renewal results" })).toContainText("Renewed");
+  await expect(page.getByRole("region", { name: "Renewal results" })).toContainText(
+    "Failed: DNS verification failed",
+  );
+  await expect(
+    requests.find((request) => request.path === "/api/certificates/renew-many")?.body,
+  ).toContain('"certificate_ids":[1,2]');
+  await expect(
+    requests.find((request) => request.path === "/api/certificates/renew-many")?.body,
+  ).toContain('"provider_id":1');
+
+  await page.getByRole("button", { name: "Renew more" }).click();
+  await expect(page.getByText("Step 1 of 3: Certificates")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /first\.example/ })).not.toBeChecked();
+});
+
+test("change a managed certificate's local and remote copy destination", async ({ page }) => {
+  const requests = await mockApi(page, {
+    certificates: [certificate(1, "copy.example", { deploy_path: "/srv/certificates" })],
+    providers: [provider],
+    remoteConnections: [remoteConnection()],
+    failFirstDestinationSave: true,
+  });
+  await signIn(page);
+  await page.goto("/#/certificates/1");
+
+  await page.getByRole("button", { name: "Change copy destination" }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.locator("form").getByText("/srv/certificates")).toBeVisible();
+  await page.getByRole("button", { name: "Back" }).click();
+
+  await page.getByLabel("Certificate type").selectOption("remote");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(
+    page.getByText("Choose a remote connection and a directory on that machine."),
+  ).toBeVisible();
+  await page.getByLabel("Remote connection").selectOption("7");
+  await page.getByLabel("Directory on the remote machine").fill("/etc/ssl/copy.example");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Web 1")).toBeVisible();
+  await expect(page.getByText("/etc/ssl/copy.example")).toBeVisible();
+  await page.getByRole("button", { name: "Save and copy" }).click();
+
+  await expect(page.getByText("Copy destination could not be saved.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save and copy" })).toBeEnabled();
+  await page.getByRole("button", { name: "Save and copy" }).click();
+  await expect(
+    page.getByText("Copy destination saved and the certificate copied there."),
+  ).toBeVisible();
+  const request = requests.find((item) => item.path === "/api/certificates/1/destination");
+  expect(request?.method).toBe("PUT");
+  expect(JSON.parse(request?.body ?? "{}")).toEqual({
+    location: "remote",
+    deploy_path: null,
+    remote_connection_id: 7,
+    remote_deploy_path: "/etc/ssl/copy.example",
+  });
+});
+
+test("edit a remote password connection and verify its host key before trusting it", async ({
+  page,
+}) => {
+  const connection = remoteConnection({
+    auth_method: "password",
+    has_password: true,
+    has_private_key: false,
+    host_key_fingerprint: null,
+    host_key_type: null,
+  });
+  const requests = await mockApi(page, {
+    remoteConnections: [connection],
+    remoteTestDelayMs: 150,
+  });
+  await signIn(page);
+  await page.goto("/#/settings/remote-connections");
+
+  await page.getByRole("button", { name: "Edit Web 1" }).click();
+  await expect(page.getByRole("heading", { name: "Edit Web 1" })).toBeVisible();
+  await expect(page.getByLabel("Password")).toBeVisible();
+  await expect(page.getByText("Saved. Leave empty to keep it.")).toBeVisible();
+  await page.getByLabel("Host").fill("web2.example.com");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(
+    page.getByText("Remote connection saved. Its secrets are encrypted in the database."),
+  ).toBeVisible();
+
+  const row = page.locator("article").filter({ hasText: "Web 1" });
+  await row.getByRole("button", { name: "Test connection" }).click();
+  await expect(row.getByRole("button", { name: "Testing…" })).toBeVisible();
+  const trustDialog = page.getByRole("alertdialog");
+  await expect(trustDialog).toContainText("Trust the host key of Web 1?");
+  await expect(trustDialog).toContainText("SHA256:new-host-key");
+  await trustDialog.getByRole("button", { name: "Trust and connect" }).click();
+  await expect(page.getByText("Host key trusted")).toBeVisible();
+  await expect(
+    page.getByText("Connected: the login and SFTP both work, and the host key is trusted."),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Forget the host key of Web 1" }).click();
+  await expect(
+    page.getByText("Host key forgotten. Test the connection to trust it again."),
+  ).toBeVisible();
+  const testRequests = requests.filter(
+    (request) => request.path === "/api/remote-connections/7/test",
+  );
+  expect(testRequests).toHaveLength(2);
+  expect(testRequests[0].body).toContain('"trust_fingerprint":null');
+  expect(testRequests[1].body).toContain('"trust_fingerprint":"SHA256:new-host-key"');
+  expect(requests.some((request) => request.path === "/api/remote-connections/7/host-key")).toBe(
+    true,
+  );
+});
+
+test("import existing local and trusted remote certificates for monitoring", async ({ page }) => {
+  const requests = await mockApi(page, { remoteConnections: [remoteConnection()] });
+  await signIn(page);
+  await page.goto("/#/certificates/new");
+
+  const importForm = page.locator("form").filter({ has: page.getByLabel("Label") });
+  await page.getByLabel("Label").fill("local-watch");
+  await page.getByLabel("Certificate file path").fill("/etc/ssl/local/fullchain.pem");
+  await page.getByLabel("Private key file path").fill("/etc/ssl/local/privkey.pem");
+  await page.getByRole("button", { name: "Add certificate" }).click();
+  await expect(page).toHaveURL(/#\/certificates$/);
+
+  await page.goto("/#/certificates/new");
+  await page.getByLabel("Label").fill("remote-watch");
+  await importForm.getByLabel("Certificate type").selectOption("remote");
+  await page.getByLabel("Remote connection").selectOption("7");
+  await page
+    .getByLabel("Certificate path on the remote machine")
+    .fill("/etc/ssl/remote/fullchain.pem");
+  await page.getByRole("button", { name: "Add certificate" }).click();
+  await expect(page).toHaveURL(/#\/certificates$/);
+
+  const imports = requests.filter((request) => request.path === "/api/certificates/import");
+  expect(imports).toHaveLength(2);
+  expect(JSON.parse(imports[0].body ?? "{}")).toMatchObject({
+    name: "local-watch",
+    location: "local",
+    cert_path: "/etc/ssl/local/fullchain.pem",
+    key_path: "/etc/ssl/local/privkey.pem",
+    remote_connection_id: null,
+  });
+  expect(JSON.parse(imports[1].body ?? "{}")).toMatchObject({
+    name: "remote-watch",
+    location: "remote",
+    cert_path: "/etc/ssl/remote/fullchain.pem",
+    key_path: null,
+    remote_connection_id: 7,
+  });
+});
+
+test("validate custom DNS provider JSON and retry after a save failure", async ({ page }) => {
+  const requests = await mockApi(page, { failFirstProviderSave: true });
+  await signIn(page);
+  await page.goto("/#/settings/dns-providers");
+  await page.getByLabel("Provider", { exact: true }).selectOption("");
+  await page.getByLabel("Configuration name").fill("Custom DNS");
+  await page.getByLabel("Plugin identifier").fill("certbot-dns-custom");
+  await page.getByLabel("Python package").fill("certbot-dns-custom");
+  await page.getByLabel("Credentials JSON").fill("{");
+  await page.getByLabel("Plugin options JSON").fill("not json");
+  await page.getByRole("button", { name: "Save encrypted credentials" }).click();
+  await expect(page.getByText("Enter valid JSON, for example {}.")).toHaveCount(2);
+  expect(
+    requests.some((request) => request.path === "/api/providers" && request.method === "POST"),
+  ).toBe(false);
+
+  await page.getByLabel("Credentials JSON").fill('{"dns_custom_token":"secret"}');
+  await page.getByLabel("Plugin options JSON").fill('{"propagation-seconds":"30"}');
+  await page.getByRole("button", { name: "Save encrypted credentials" }).click();
+  await expect(page.getByText("DNS provider could not be saved.")).toBeVisible();
+  await expect(page.getByLabel("Credentials JSON")).toHaveValue('{"dns_custom_token":"secret"}');
+  await expect(page.getByLabel("Plugin options JSON")).toHaveValue('{"propagation-seconds":"30"}');
+  await page.getByRole("button", { name: "Save encrypted credentials" }).click();
+  await expect(
+    page.getByText("DNS provider saved. Credentials are encrypted in the database."),
+  ).toBeVisible();
+  const save = requests.find(
+    (request) => request.path === "/api/providers" && request.method === "POST",
+  );
+  expect(JSON.parse(save?.body ?? "{}")).toMatchObject({
+    name: "Custom DNS",
+    plugin: "certbot-dns-custom",
+    package: "certbot-dns-custom",
+    credentials: { dns_custom_token: "secret" },
+    options: { "propagation-seconds": "30" },
+  });
+});
+
+test("sign-in errors recover and signing out clears the session", async ({ page }) => {
+  await mockApi(page, { failFirstLogin: true });
+  await page.goto("/");
+  await page.getByLabel("Admin password").fill("incorrect");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("alert")).toContainText("Request failed (401)");
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeEnabled();
+
+  await page.getByLabel("Admin password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Your certificates at a glance." })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("letsrenew-token"))).toBeNull();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+});
+
+test("theme follows the system preference until a choice is saved", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect(page.getByRole("button", { name: "Switch to the light theme" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Switch to the light theme" }).click();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await page.reload();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await expect(page.getByRole("button", { name: "Switch to the dark theme" })).toBeVisible();
+});
+
+test("dashboard and details distinguish monitored remote and app-serving certificates", async ({
+  page,
+}) => {
+  const remoteMonitored = certificate(3, "remote-watch.example", {
+    domains: [],
+    cert_path: "/etc/ssl/remote-watch/fullchain.pem",
+    key_path: null,
+    issued_at: null,
+    expires_at: null,
+    issuer: null,
+    days_left: null,
+    expired: null,
+    available: false,
+    managed: false,
+    deploy_path: null,
+    location: "remote",
+    remote_connection_id: 7,
+    remote_connection_name: "Web 1",
+    remote_deploy_path: null,
+  });
+  const appServing = certificate(4, "app-serving.example", {
+    days_left: 45,
+    serves_app: true,
+    domains: [],
+  });
+  await mockApi(page, {
+    certificates: [remoteMonitored, appServing],
+    providers: [provider],
+    remoteConnections: [remoteConnection()],
+  });
+  await signIn(page);
+  await expect(page.getByRole("status")).toContainText("1 certificate needs attention");
+  await expect(page.getByRole("heading", { name: "Get started" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "app-serving.example" })).toBeVisible();
+
+  await page.goto("/#/certificates/3");
+  await expect(
+    page.getByText("The certificate could not be read, so its dates are unknown."),
+  ).toBeVisible();
+  await expect(page.getByText("Certificate file (on the remote machine)")).toBeVisible();
+  await expect(
+    page.getByText("Not recorded for certificates that were added to be watched."),
+  ).toBeVisible();
+  await expect(page.getByText("Monitored only: Let's Renew does not renew it")).toBeVisible();
+  await page.getByRole("button", { name: "Check now" }).click();
+  await expect(page.getByText("Certificate checked.")).toBeVisible();
+
+  await page.goto("/#/certificates/4");
+  await expect(page.getByText("Serving Let's Renew")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Renew now" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Change copy destination" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Stop tracking" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Stop tracking" }).click();
+  await expect(page).toHaveURL(/#\/certificates$/);
+  await expect(page.getByText("Certificate removed from tracking.")).toBeVisible();
+  await page.goto("/#/certificates/999");
+  await expect(page.getByText("This certificate is not tracked, or it was removed.")).toBeVisible();
+});
+
+test("certificate filters combine search, status, renewal and sort options", async ({ page }) => {
+  const certificates = [
+    certificate(1, "alpha.example", {
+      days_left: 60,
+      expires_at: "2027-01-30T00:00:00Z",
+      issued_at: "2026-09-01T00:00:00Z",
+    }),
+    certificate(2, "bravo.example", {
+      expired: true,
+      days_left: 0,
+      expires_at: null,
+      issued_at: "2026-10-01T00:00:00Z",
+      managed: false,
+    }),
+    certificate(3, "charlie.example", {
+      domains: [],
+      location: "remote",
+      remote_connection_name: "Web 1",
+      remote_connection_id: 7,
+      days_left: null,
+      expired: null,
+      expires_at: null,
+      issued_at: null,
+      issuer: null,
+      key_path: null,
+      managed: false,
+    }),
+  ];
+  await mockApi(page, { certificates, remoteConnections: [remoteConnection()] });
+  await signIn(page);
+  await page.goto("/#/certificates");
+
+  const table = page.getByRole("table");
+  await page.getByLabel("Sort by").selectOption("issued");
+  await expect(table.getByRole("link").nth(0)).toHaveText("bravo.example");
+  await expect(table.getByRole("link").nth(2)).toHaveText("charlie.example");
+  await page.getByLabel("Sort by").selectOption("name");
+  await expect(table.getByRole("link").nth(0)).toHaveText("alpha.example");
+
+  await page.getByLabel("Type").selectOption("remote");
+  await page.getByLabel("Status").selectOption("unavailable");
+  await page.getByLabel("Renewal").selectOption("monitor");
+  await page.getByLabel("Search").fill("web 1");
+  await expect(table.getByRole("link", { name: "charlie.example" })).toBeVisible();
+  await page.getByLabel("Search").fill("not-present");
+  await expect(page.getByText("No certificates match these filters.")).toBeVisible();
+  await page.getByRole("search").getByRole("button", { name: "Clear filters" }).click();
+  await expect(page.getByText("Showing 3 of 3 certificates")).toBeVisible();
+});
+
+test("renew one certificate successfully", async ({ page }) => {
+  const requests = await mockApi(page, {
+    certificates: [certificate(1, "solo.example")],
+    providers: [provider],
+    renewResults: [{ id: 1, name: "solo.example", status: "renewed", detail: "" }],
+  });
+  await signIn(page);
+  await page.goto("/#/certificates/renew");
+  await page.getByRole("checkbox", { name: /solo\.example/ }).check();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByLabel("DNS provider").selectOption("1");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Renew 1 certificate" }).click();
+  await expect(page.getByText("1 certificates renewed and deployed.")).toBeVisible();
+  expect(
+    requests.find((request) => request.path === "/api/certificates/renew-many")?.body,
+  ).toContain('"certificate_ids":[1]');
+});
+
+test("explain how to proceed when no DNS provider is enabled for renewal", async ({ page }) => {
+  await mockApi(page, {
+    certificates: [certificate(2, "no-provider.example")],
+  });
+  await signIn(page);
+  await page.goto("/#/certificates/renew");
+  await page.getByRole("checkbox", { name: /no-provider\.example/ }).check();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(
+    page.getByText("Add and enable a DNS provider in the DNS providers tab first."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(
+    page.getByText("Choose an enabled DNS provider to verify the certificates."),
+  ).toBeVisible();
+});
+
+test("enforce the 50-certificate renewal batch limit", async ({ page }) => {
+  const certificates = Array.from({ length: 51 }, (_, index) =>
+    certificate(index + 1, `batch-${index + 1}.example`),
+  );
+  await mockApi(page, { certificates });
+  await signIn(page);
+  await page.goto("/#/certificates/renew");
+
+  const checkboxes = await page.getByRole("checkbox").all();
+  expect(checkboxes).toHaveLength(51);
+  for (const checkbox of checkboxes) await checkbox.check();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Renew at most 50 certificates at a time.")).toBeVisible();
+});
+
+test("save and reload Let's Encrypt settings while showing the pending state", async ({ page }) => {
+  await mockApi(page, {
+    settings: { ...settings, acme_email: "" },
+    settingsSaveDelayMs: 150,
+  });
+  await signIn(page);
+  await page.goto("/#/settings/letsencrypt");
+  await page.getByLabel("Account email").fill("ops@example.com");
+  await page.getByLabel("Renew this many days before expiry").fill("14");
+  await page.getByRole("switch", { name: "Use the staging environment" }).click();
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
+  await expect(page.getByText("Settings saved.")).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByLabel("Account email")).toHaveValue("ops@example.com");
+  await expect(page.getByLabel("Renew this many days before expiry")).toHaveValue("14");
+  await expect(page.getByRole("switch", { name: "Use the staging environment" })).toBeChecked();
+});
