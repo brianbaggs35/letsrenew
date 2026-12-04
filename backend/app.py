@@ -6,6 +6,7 @@ import importlib.metadata
 import io
 import json
 import os
+import platform
 import re
 import shutil
 import socket
@@ -1800,6 +1801,104 @@ def forget_host_key(connection_id: int):
 @app.get("/api/health")
 def health():
     return {"status": "ok", "version": APP_VERSION}
+
+
+@app.get("/api/status")
+def status():
+    database_status = "operational"
+    database_version = None
+    try:
+        with db() as connection:
+            database_version = connection.execute("SHOW server_version").fetchone()[
+                "server_version"
+            ]
+    except psycopg.Error:
+        database_status = "down"
+
+    nginx_status = "operational"
+    try:
+        nginx_pid = int(Path("/run/nginx/nginx.pid").read_text())
+        os.kill(nginx_pid, 0)
+    except PermissionError:
+        pass
+    except (OSError, ValueError):
+        nginx_status = "down"
+
+    nginx_version = None
+    try:
+        nginx_result = subprocess.run(
+            ["nginx", "-v"], capture_output=True, text=True, timeout=5, check=False
+        )
+        nginx_output = nginx_result.stderr or nginx_result.stdout
+        version_match = re.search(r"nginx version:\s*(.+)", nginx_output)
+        if nginx_result.returncode == 0 and version_match:
+            nginx_version = version_match.group(1).strip()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+    try:
+        certbot_version = importlib.metadata.version("certbot")
+        certbot_status = "operational"
+    except importlib.metadata.PackageNotFoundError:
+        certbot_version = None
+        certbot_status = "unavailable"
+
+    components = [
+        {
+            "name": "LetsRenew",
+            "status": "operational",
+            "version": APP_VERSION,
+            "detail": "The application is responding.",
+        },
+        {
+            "name": "API",
+            "status": "operational",
+            "version": importlib.metadata.version("fastapi"),
+            "detail": "The authenticated API is responding.",
+        },
+        {
+            "name": "PostgreSQL",
+            "status": database_status,
+            "version": database_version,
+            "detail": "Database connection is healthy."
+            if database_status == "operational"
+            else "Unable to connect to the database.",
+        },
+        {
+            "name": "nginx",
+            "status": nginx_status,
+            "version": nginx_version,
+            "detail": "The web server process is running."
+            if nginx_status == "operational"
+            else "The web server process is unavailable.",
+        },
+        {
+            "name": "Python",
+            "status": "operational",
+            "version": platform.python_version(),
+            "detail": "Application runtime.",
+        },
+        {
+            "name": "Certbot",
+            "status": certbot_status,
+            "version": certbot_version,
+            "detail": "Certificate issuer package."
+            if certbot_status == "operational"
+            else "Certbot is not installed.",
+        },
+    ]
+    overall_status = (
+        "operational"
+        if database_status == "operational"
+        and nginx_status == "operational"
+        and certbot_status == "operational"
+        else "degraded"
+    )
+    return {
+        "overall_status": overall_status,
+        "checked_at": datetime.now(UTC).isoformat(),
+        "components": components,
+    }
 
 
 STATIC_DIR = Path(__file__).with_name("static")
