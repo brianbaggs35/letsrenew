@@ -2,6 +2,8 @@
 
 ## 1.0.6
 
+- Added an original LetsRenew logo and favicon, shown in the navigation (LR-36).
+
 ## 1.0.5
 
 - Use the public Chainguard Node image for frontend builds so local container builds no longer require access to the private image registry (LR-29).
