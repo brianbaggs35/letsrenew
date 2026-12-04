@@ -14,6 +14,7 @@ import StatusBadge from "@/components/shared/StatusBadge.vue";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { certificateStatus, formattedDate } from "@/lib/certificate-status";
+import { certificateLocation, certificateRenewal } from "@/lib/certificate-detail";
 import { injectWorkspace } from "@/composables/workspace-context";
 
 /** Let's Encrypt certificates last 90 days, so a full bar is a fresh one. */
@@ -34,6 +35,9 @@ const provider = computed(
 );
 const confirmOpen = ref(false);
 const changingDestination = ref(false);
+const automationEnabled = computed(
+  () => certificate.value?.automation_enabled ?? certificate.value?.managed ?? false,
+);
 
 function saveDestination(body: unknown) {
   return certificate.value
@@ -51,40 +55,15 @@ const validity = computed(() => [
   },
 ]);
 
-const location = computed(() => {
-  const item = certificate.value;
-  if (!item) return [];
-  const remote = item.location === "remote";
-  return [
-    { label: "Type", value: remote ? "Remote: on another machine" : "Local: on this machine" },
-    { label: "Connection", value: remote ? item.remote_connection_name : null },
-    {
-      label:
-        remote && !item.managed ? "Certificate file (on the remote machine)" : "Certificate file",
-      value: item.cert_path,
-    },
-    { label: "Private key file", value: item.key_path },
-    {
-      label: remote ? "Copied to (on the remote machine)" : "Copied to",
-      value: remote ? item.remote_deploy_path : item.deploy_path,
-    },
-  ];
-});
-
-const renewal = computed(() => {
-  const item = certificate.value;
-  if (!item) return [];
-  if (!item.managed)
-    return [{ label: "Renewal", value: "Monitored only: Let's Renew does not renew it" }];
-  return [
-    { label: "Renewal", value: "Renewed automatically" },
-    { label: "DNS provider", value: provider.value },
-    {
-      label: "Renews when",
-      value: `${workspace.settings.value.renew_before_days} days or fewer are left`,
-    },
-  ];
-});
+const location = computed(() => certificateLocation(certificate.value));
+const renewal = computed(() =>
+  certificateRenewal(
+    certificate.value,
+    automationEnabled.value,
+    provider.value,
+    workspace.settings.value.renew_before_days,
+  ),
+);
 
 async function remove() {
   if (certificate.value && (await workspace.remove(certificate.value.id))) {
@@ -116,6 +95,26 @@ async function remove() {
         >
           <RefreshCw aria-hidden="true" />
           Renew now
+        </Button>
+        <Button
+          v-if="certificate.managed"
+          variant="outline"
+          @click="
+            certificate.automation_id
+              ? workspace.updateAutomation(certificate.automation_id, !automationEnabled)
+              : workspace.setupAutomation(certificate.id)
+          "
+        >
+          {{
+            certificate.automation_id
+              ? automationEnabled
+                ? "Pause automation"
+                : "Resume automation"
+              : "Set up renewal automation"
+          }}
+        </Button>
+        <Button v-if="certificate.automation_id" as-child variant="outline">
+          <RouterLink to="/automations">Manage automation</RouterLink>
         </Button>
         <Button
           v-else-if="certificate.location === 'remote'"

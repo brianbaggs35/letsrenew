@@ -102,6 +102,11 @@ describe("Settings", () => {
     });
     expect((field(wrapper, "API key secret").element as HTMLInputElement).value).toBe("");
 
+    await field(wrapper, "Plugin options JSON").setValue("not valid JSON");
+    await submit(wrapper);
+    expect(wrapper.text()).toContain("Enter valid JSON");
+    await field(wrapper, "Plugin options JSON").setValue("{}");
+
     await field(wrapper, "Provider").setValue("cloudflare");
     expect((field(wrapper, "Configuration name").element as HTMLInputElement).value).toBe(
       "Cloudflare",
@@ -115,6 +120,11 @@ describe("Settings", () => {
 
     await field(wrapper, "Provider").setValue("google");
     expect(field(wrapper, "Service account JSON").element.tagName).toBe("TEXTAREA");
+    await field(wrapper, "Service account JSON").setValue('{"project_id":"test-project"}');
+    await submit(wrapper);
+    expect(bodyOf(fetchMock, "/api/providers").credentials).toEqual({
+      service_account_json: '{"project_id":"test-project"}',
+    });
   });
 
   it("selects the first provider once the catalog arrives", async () => {

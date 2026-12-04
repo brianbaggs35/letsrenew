@@ -4,7 +4,7 @@
 
 - Added an original LetsRenew logo and favicon, shown in the navigation (LR-36).
 
-- Manage automatic renewals and optional post-renew copy workflows from the Automations page (LR-34).
+- Create, pause, resume and remove renewal automations, with optional post-renew copy workflows, from the Automations page or certificate details (LR-34).
 
 ## 1.0.5
 

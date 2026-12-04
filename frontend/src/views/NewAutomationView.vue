@@ -9,7 +9,7 @@ const workspace = injectWorkspace();
 const router = useRouter();
 
 async function createAutomation(body: unknown) {
-  const created = await workspace.issue(body);
+  const created = await workspace.createAutomation(body);
   if (created) await router.push("/automations");
   return created;
 }

@@ -46,6 +46,14 @@ export const certificate = {
   remote_deploy_path: null,
 };
 
+export const renewalAutomation = {
+  id: 10,
+  certificate_id: certificate.id,
+  enabled: true,
+  created_at: certificate.created_at,
+  certificate: { ...certificate, automation_id: 10, automation_enabled: true },
+};
+
 export const catalog = [
   {
     name: "IONOS",
@@ -93,12 +101,18 @@ export const remoteConnection = {
 };
 
 export function response(data: unknown, status = 200) {
-  return { ok: status >= 200 && status < 300, status, json: async () => data };
+  return { ok: status >= 200 && status < 300, status, json: () => Promise.resolve(data) };
+}
+
+function requestPath(input: RequestInfo | URL) {
+  if (typeof input === "string") return input;
+  return input instanceof URL ? input.href : input.url;
 }
 
 export function installFetch(overrides: Record<string, unknown> = {}) {
   const handlers: Record<string, unknown> = {
     "/api/certificates": [],
+    "/api/automations": [],
     "/api/providers": [],
     "/api/providers/catalog": catalog,
     "/api/settings": settings,
@@ -106,12 +120,12 @@ export function installFetch(overrides: Record<string, unknown> = {}) {
     "/api/login": { token: "test-token" },
     ...overrides,
   };
-  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input), "http://localhost");
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(requestPath(input), "http://localhost");
     const method = init?.method ?? "GET";
     const result = handlers[`${method} ${url.pathname}`] ?? handlers[url.pathname];
-    if (result instanceof Error) throw result;
-    if (typeof result === "function") return (result as () => unknown)();
+    if (result instanceof Error) return Promise.reject(result);
+    if (typeof result === "function") return Promise.resolve((result as () => unknown)());
     if (
       result &&
       typeof result === "object" &&
@@ -119,9 +133,9 @@ export function installFetch(overrides: Record<string, unknown> = {}) {
       "status" in result &&
       "json" in result
     ) {
-      return result;
+      return Promise.resolve(result);
     }
-    return response(result);
+    return Promise.resolve(response(result));
   });
   vi.stubGlobal("fetch", fetchMock);
   return { fetchMock, handlers };
@@ -174,8 +188,15 @@ export async function chooseInDialog(text: string) {
 }
 
 export function bodyOf(fetchMock: ReturnType<typeof installFetch>["fetchMock"], path: string) {
-  const call = fetchMock.mock.calls
-    .filter((entry) => String(entry[0]) === path && entry[1]?.body)
-    .at(-1);
-  return JSON.parse(String(call?.[1]?.body));
+  const calls = fetchMock.mock.calls;
+  for (let index = calls.length - 1; index >= 0; index--) {
+    const call = calls[index];
+    if (requestPath(call[0]) === path && call[1]?.body) {
+      if (typeof call[1].body !== "string") {
+        throw new TypeError(`Request body for ${path} was not a string`);
+      }
+      return JSON.parse(call[1].body);
+    }
+  }
+  throw new Error(`No request body found for ${path}`);
 }

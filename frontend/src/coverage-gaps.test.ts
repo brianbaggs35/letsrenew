@@ -1,5 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { defineComponent, h } from "vue";
 
 vi.mock("vue-sonner", async (importOriginal) => ({
   ...(await importOriginal<typeof import("vue-sonner")>()),
@@ -83,6 +84,16 @@ describe("shared pieces", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it("refuses to inject when a component has no workspace provider", () => {
+    const component = defineComponent({
+      setup() {
+        injectWorkspace();
+        return () => h("div");
+      },
+    });
+    expect(() => mount(component)).toThrow("injectWorkspace was used outside the app");
   });
 
   it("orders the expiry list by days left, and treats a missing day count as expired", () => {

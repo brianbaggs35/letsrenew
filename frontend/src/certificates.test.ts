@@ -1,12 +1,16 @@
 import { flushPromises } from "@vue/test-utils";
 import { toast } from "vue-sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import CertificateFilters from "@/components/certificates/CertificateFilters.vue";
+import DestinationFields from "@/components/certificates/DestinationFields.vue";
+import { certificateLocation, certificateRenewal } from "./lib/certificate-detail";
 import {
   filterCertificates,
   isFiltering,
   noFilter,
   sortCertificates,
 } from "./lib/certificate-filters";
+import type { Certificate } from "./lib/types";
 import {
   buttonWithText,
   certificate,
@@ -123,6 +127,53 @@ describe("certificate filters", () => {
   });
 });
 
+describe("certificate detail information", () => {
+  const managedCertificate = certificate as Certificate;
+
+  it("describes certificate locations including imported remote files", () => {
+    expect(certificateLocation(undefined)).toEqual([]);
+    expect(certificateLocation(managedCertificate)).toMatchObject([
+      { label: "Type", value: "Local: on this machine" },
+      { label: "Connection", value: null },
+      { label: "Certificate file", value: managedCertificate.cert_path },
+      { label: "Private key file", value: managedCertificate.key_path },
+      { label: "Copied to", value: managedCertificate.deploy_path },
+    ]);
+
+    const remoteImported = {
+      ...managedCertificate,
+      managed: false,
+      location: "remote",
+      remote_deploy_path: "/etc/ssl",
+    } as Certificate;
+    expect(certificateLocation(remoteImported)).toMatchObject([
+      { label: "Type", value: "Remote: on another machine" },
+      { label: "Connection", value: remoteImported.remote_connection_name },
+      { label: "Certificate file (on the remote machine)" },
+      { label: "Private key file", value: remoteImported.key_path },
+      { label: "Copied to (on the remote machine)", value: "/etc/ssl" },
+    ]);
+
+    const managedRemote = { ...remoteImported, managed: true } as Certificate;
+    expect(certificateLocation(managedRemote)[2].label).toBe("Certificate file");
+  });
+
+  it("describes monitored, paused and scheduled renewal states", () => {
+    expect(certificateRenewal(undefined, false, null, 30)).toEqual([]);
+    expect(certificateRenewal({ ...managedCertificate, managed: false }, false, null, 30)).toEqual([
+      { label: "Renewal", value: "Monitored only: Let's Renew does not renew it" },
+    ]);
+    expect(certificateRenewal(managedCertificate, false, null, 30)).toEqual([
+      { label: "Renewal", value: "Automatic renewal is not scheduled" },
+    ]);
+    expect(certificateRenewal(managedCertificate, true, "IONOS", 21)).toEqual([
+      { label: "Renewal", value: "Renewed automatically" },
+      { label: "DNS provider", value: "IONOS" },
+      { label: "Renews when", value: "21 days or fewer are left" },
+    ]);
+  });
+});
+
 describe("Certificates index and certificate page", () => {
   beforeEach(() => {
     sessionStorage.clear();
@@ -162,9 +213,14 @@ describe("Certificates index and certificate page", () => {
     await field(wrapper, "Search").setValue("nothing like it");
     expect(wrapper.text()).toContain("No certificates match these filters.");
     expect(wrapper.find("table").exists()).toBe(false);
-    await buttonWithText(wrapper, "Clear filters")?.trigger("click");
+    const clearButtons = wrapper
+      .findAll("button")
+      .filter((button) => button.text() === "Clear filters");
+    await clearButtons.at(-1)?.trigger("click");
     expect(rows(wrapper)).toHaveLength(4);
     expect((field(wrapper, "Search").element as HTMLInputElement).value).toBe("");
+    wrapper.findComponent(CertificateFilters).vm.$emit("update:filter", noFilter());
+    await flushPromises();
 
     await field(wrapper, "Status").setValue("expiring");
     expect(rows(wrapper)).toEqual(["far.example"]);
@@ -173,8 +229,37 @@ describe("Certificates index and certificate page", () => {
     expect(rows(wrapper)).toHaveLength(3);
     await field(wrapper, "Sort by").setValue("name");
     expect(rows(wrapper)).toEqual(["example.com", "lost.example", "old.example"]);
+    await wrapper.get("form[role=search]").trigger("submit");
     await wrapper.get("form[role=search] button").trigger("click");
     expect(rows(wrapper)).toHaveLength(4);
+  });
+
+  it("accepts destination model updates in the issue and copy wizards", async () => {
+    install();
+    const issueWrapper = await mountApp("test-token", "/certificates/new");
+    const remoteDestination = {
+      location: "remote",
+      deploy_path: "",
+      serve_app: false,
+      remote_connection_id: 7,
+      remote_deploy_path: "/etc/ssl/example",
+    };
+    issueWrapper.findComponent(DestinationFields).vm.$emit("update:modelValue", remoteDestination);
+    await flushPromises();
+    expect((field(issueWrapper, "Certificate type").element as HTMLSelectElement).value).toBe(
+      "remote",
+    );
+    issueWrapper.unmount();
+
+    install();
+    const copyWrapper = await mountApp("test-token", "/certificates/1");
+    await buttonWithText(copyWrapper, "Change copy destination")?.trigger("click");
+    copyWrapper.findComponent(DestinationFields).vm.$emit("update:modelValue", remoteDestination);
+    await flushPromises();
+    expect((field(copyWrapper, "Certificate type").element as HTMLSelectElement).value).toBe(
+      "remote",
+    );
+    copyWrapper.unmount();
   });
 
   it("shows an empty state that leads to the new certificate page", async () => {

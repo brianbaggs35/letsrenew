@@ -2,15 +2,9 @@
 import { RefreshCw, Trash2 } from "@lucide/vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import { Button } from "@/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table";
 import { certificateStatus, formattedDate } from "@/lib/certificate-status";
+import { isAutoRenewing } from "@/lib/certificate-filters";
 import type { Certificate } from "@/lib/types";
 
 defineProps<{ certificates: Certificate[] }>();
@@ -24,14 +18,42 @@ const subtitle = (certificate: Certificate) =>
   <Table>
     <TableHeader>
       <TableRow>
-        <TableHead>Certificate</TableHead>
-        <TableHead class="hidden sm:table-cell">Type</TableHead>
-        <TableHead class="hidden lg:table-cell">Issued</TableHead>
-        <TableHead>Expires</TableHead>
-        <TableHead class="hidden md:table-cell">Renewal</TableHead>
-        <TableHead class="hidden text-right sm:table-cell">
+        <th
+          scope="col"
+          class="text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap"
+        >
+          Certificate
+        </th>
+        <th
+          scope="col"
+          class="text-foreground hidden h-10 px-2 text-left align-middle font-medium whitespace-nowrap sm:table-cell"
+        >
+          Type
+        </th>
+        <th
+          scope="col"
+          class="text-foreground hidden h-10 px-2 text-left align-middle font-medium whitespace-nowrap lg:table-cell"
+        >
+          Issued
+        </th>
+        <th
+          scope="col"
+          class="text-foreground h-10 px-2 text-left align-middle font-medium whitespace-nowrap"
+        >
+          Expires
+        </th>
+        <th
+          scope="col"
+          class="text-foreground hidden h-10 px-2 text-left align-middle font-medium whitespace-nowrap md:table-cell"
+        >
+          Renewal
+        </th>
+        <th
+          scope="col"
+          class="text-foreground hidden h-10 px-2 text-right align-middle font-medium whitespace-nowrap sm:table-cell"
+        >
           <span class="sr-only">Actions</span>
-        </TableHead>
+        </th>
       </TableRow>
     </TableHeader>
     <TableBody>
@@ -72,8 +94,16 @@ const subtitle = (certificate: Certificate) =>
           </p>
         </TableCell>
         <TableCell class="hidden md:table-cell">
-          <StatusBadge :tone="certificate.managed ? 'success' : 'neutral'">
-            {{ certificate.managed ? "Auto-renew" : "Monitor only" }}
+          <StatusBadge :tone="isAutoRenewing(certificate) ? 'success' : 'neutral'">
+            {{
+              isAutoRenewing(certificate)
+                ? "Auto-renew"
+                : certificate.managed
+                  ? certificate.automation_id === null
+                    ? "Not scheduled"
+                    : "Paused"
+                  : "Monitor only"
+            }}
           </StatusBadge>
           <StatusBadge v-if="certificate.serves_app" tone="brand" class="mt-1">
             Serving Let's Renew

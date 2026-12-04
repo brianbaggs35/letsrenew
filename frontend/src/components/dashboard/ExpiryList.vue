@@ -7,6 +7,7 @@ import SectionCard from "@/components/shared/SectionCard.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import { Button } from "@/components/ui/button";
 import { certificateStatus, formattedDate } from "@/lib/certificate-status";
+import { isAutoRenewing } from "@/lib/certificate-filters";
 import type { Certificate } from "@/lib/types";
 
 const props = defineProps<{ certificates: Certificate[]; limit?: number }>();
@@ -53,7 +54,7 @@ const upcoming = computed(() =>
         />
         <p class="text-muted-foreground text-xs">
           Expires {{ formattedDate(certificate.expires_at) }}
-          <template v-if="certificate.managed"> · renews automatically</template>
+          <template v-if="isAutoRenewing(certificate)"> · renews automatically</template>
         </p>
       </li>
     </ol>

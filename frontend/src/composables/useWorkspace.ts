@@ -7,6 +7,7 @@ import type {
   HostKeyPrompt,
   Provider,
   RemoteConnection,
+  RenewalAutomation,
   RenewResult,
   Settings,
 } from "@/lib/types";
@@ -14,6 +15,7 @@ import type {
 /** The certificates, DNS providers and provider catalog, and the actions that change them. */
 export function useWorkspace(session: Session) {
   const certificates = ref<Certificate[]>([]);
+  const automations = ref<RenewalAutomation[]>([]);
   const providers = ref<Provider[]>([]);
   const catalog = ref<CatalogItem[]>([]);
   const settings = ref<Settings>({ acme_email: "", acme_staging: false, renew_before_days: 30 });
@@ -26,12 +28,14 @@ export function useWorkspace(session: Session) {
     try {
       [
         certificates.value,
+        automations.value,
         providers.value,
         catalog.value,
         settings.value,
         remoteConnections.value,
       ] = await Promise.all([
         session.api<Certificate[]>("/api/certificates"),
+        session.api<RenewalAutomation[]>("/api/automations"),
         session.api<Provider[]>("/api/providers"),
         session.api<CatalogItem[]>("/api/providers/catalog"),
         session.api<Settings>("/api/settings"),
@@ -62,6 +66,7 @@ export function useWorkspace(session: Session) {
 
   return {
     certificates,
+    automations,
     providers,
     catalog,
     settings,
@@ -84,6 +89,21 @@ export function useWorkspace(session: Session) {
       perform(
         () => send(`/api/certificates/${id}/destination`, "PUT", body),
         "Copy destination saved and the certificate copied there.",
+      ),
+    setupAutomation: (certificateId: number) =>
+      perform(
+        () => send(`/api/certificates/${certificateId}/automation`, "POST"),
+        "Renewal automation enabled.",
+      ),
+    updateAutomation: (id: number, enabled: boolean) =>
+      perform(
+        () => send(`/api/automations/${id}`, "PUT", { enabled }),
+        enabled ? "Renewal automation resumed." : "Renewal automation paused.",
+      ),
+    removeAutomation: (id: number) =>
+      perform(
+        () => send(`/api/automations/${id}`, "DELETE"),
+        "Renewal automation removed. The certificate is still tracked.",
       ),
     /**
      * Renews several managed certificates with one DNS provider. Each one succeeds or fails on its
@@ -115,6 +135,11 @@ export function useWorkspace(session: Session) {
       perform(
         () => send("/api/certificates/issue", "POST", body),
         "Certificate issued and deployed.",
+      ),
+    createAutomation: (body: unknown) =>
+      perform(
+        () => send("/api/automations", "POST", body),
+        "Renewal automation created and certificate issued.",
       ),
     importCertificate: (body: unknown) =>
       perform(

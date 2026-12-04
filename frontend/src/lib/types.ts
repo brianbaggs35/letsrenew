@@ -13,6 +13,8 @@ export type Certificate = {
   expired: boolean | null;
   available: boolean;
   managed: boolean;
+  automation_id?: number | null;
+  automation_enabled?: boolean;
   deploy_path: string | null;
   serves_app: boolean;
   /** Local certificates are on this machine; remote ones are copied to, or read from, another. */
@@ -20,6 +22,14 @@ export type Certificate = {
   remote_connection_id: number | null;
   remote_connection_name: string | null;
   remote_deploy_path: string | null;
+};
+
+export type RenewalAutomation = {
+  id: number;
+  certificate_id: number;
+  enabled: boolean;
+  created_at: string;
+  certificate: Certificate;
 };
 
 export type CertificateLocation = "local" | "remote";
