@@ -57,6 +57,7 @@ RENEW_BEFORE_DAYS = int(os.environ.get("RENEW_BEFORE_DAYS", "30"))
 
 API_TOKEN = "API token"
 API_KEY = "API key"
+IONOS_DEFAULT_ENDPOINT = "https://api.hosting.ionos.com"
 
 
 def _field(key: str, label: str, secret: bool = True, optional: bool = False) -> dict[str, Any]:
@@ -468,6 +469,8 @@ def prepare_credentials(
         return None, {names[key]: value for key, value in credentials.items() if key in names}
     if mode == "json":
         return write_credentials(provider_id, {}, credentials.get("service_account_json", "")), {}
+    if plugin == "ionos" and not credentials.get("dns_ionos_endpoint"):
+        credentials = {**credentials, "dns_ionos_endpoint": IONOS_DEFAULT_ENDPOINT}
     return write_credentials(provider_id, credentials), {}
 
 
