@@ -881,6 +881,84 @@ def test_delete_certificate_and_health(client):
     assert application.APP_VERSION == "1.0.6"
 
 
+def test_status_reports_runtime_versions_and_component_health(client, monkeypatch):
+    monkeypatch.setattr(application.Path, "read_text", lambda _path: "123")
+    monkeypatch.setattr(application.os, "kill", lambda _pid, _signal: None)
+    monkeypatch.setattr(
+        application.subprocess,
+        "run",
+        lambda *_args, **_kwargs: Mock(
+            returncode=0, stderr="nginx version: nginx/1.29.0", stdout=""
+        ),
+    )
+    monkeypatch.setattr(application.importlib.metadata, "version", lambda _package: "5.2.0")
+
+    response = client.get("/api/status", headers=auth())
+
+    assert response.status_code == 200
+    report = response.json()
+    components = {component["name"]: component for component in report["components"]}
+    assert report["overall_status"] == "operational"
+    assert report["checked_at"]
+    assert components["LetsRenew"]["version"] == application.APP_VERSION
+    assert components["API"]["version"] == "5.2.0"
+    assert components["PostgreSQL"]["status"] == "operational"
+    assert components["PostgreSQL"]["version"]
+    assert components["nginx"]["version"] == "nginx/1.29.0"
+    assert components["Python"]["version"]
+    assert components["Certbot"]["version"] == "5.2.0"
+
+
+def test_status_reports_database_failure_as_degraded(client, monkeypatch):
+    monkeypatch.setattr(
+        application,
+        "db",
+        Mock(side_effect=application.psycopg.OperationalError("database unavailable")),
+    )
+
+    response = client.get("/api/status", headers=auth())
+
+    assert response.status_code == 200
+    report = response.json()
+    database = next(
+        component for component in report["components"] if component["name"] == "PostgreSQL"
+    )
+    assert report["overall_status"] == "degraded"
+    assert database["status"] == "down"
+    assert database["version"] is None
+
+
+def test_status_handles_permission_limited_nginx_and_missing_certbot(client, monkeypatch):
+    monkeypatch.setattr(application.Path, "read_text", lambda _path: "123")
+
+    def denied_signal(_pid, _signal):
+        raise PermissionError("signal permission denied")
+
+    monkeypatch.setattr(application.os, "kill", denied_signal)
+    monkeypatch.setattr(
+        application.subprocess,
+        "run",
+        lambda *_args, **_kwargs: Mock(returncode=1, stderr="", stdout=""),
+    )
+
+    def installed_version(package):
+        if package == "certbot":
+            raise application.importlib.metadata.PackageNotFoundError(package)
+        return "0.135.0"
+
+    monkeypatch.setattr(application.importlib.metadata, "version", installed_version)
+
+    response = client.get("/api/status", headers=auth())
+
+    assert response.status_code == 200
+    report = response.json()
+    components = {component["name"]: component for component in report["components"]}
+    assert report["overall_status"] == "degraded"
+    assert components["nginx"]["status"] == "operational"
+    assert components["nginx"]["version"] is None
+    assert components["Certbot"]["status"] == "unavailable"
+
+
 def test_static_file_mount_uses_existing_directory(tmp_path):
     static_dir = tmp_path / "static"
     static_dir.mkdir()

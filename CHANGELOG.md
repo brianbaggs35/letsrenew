@@ -2,6 +2,8 @@
 
 ## 1.0.6
 
+- Add a Status page with live service health and application, PostgreSQL, nginx, Python and Certbot versions (LR-37).
+
 - Added an original LetsRenew logo and favicon, shown in the navigation (LR-36).
 
 - Create, pause, resume and remove renewal automations, with optional post-renew copy workflows, from the Automations page or certificate details (LR-34).
