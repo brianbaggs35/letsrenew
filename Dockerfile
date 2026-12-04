@@ -12,6 +12,7 @@ ARG WOLFI_BASE=cgr.dev/chainguard/wolfi-base@sha256:37b0731176b66bf79b928f00b7f0
 ARG PYTHON_VERSION=3.14
 ARG POSTGRES_VERSION=18
 ARG UV_VERSION=0.13.12
+ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:93392e072927d7aa481d63dea2c8cafb33363806b5f4eee119d589483250b1f6
 
 # Every apk call goes through docker/apk-retry.sh: a package download that stalls on a CI
 # runner fails the whole build otherwise, and the script runs the call again. It's mounted
@@ -32,7 +33,7 @@ RUN --mount=type=bind,source=docker/apk-retry.sh,target=/apk-retry.sh \
 # ---- Frontend: type-check and build static assets ------------------------------------
 # The web app is the same on every CPU, so a multi-platform release builds it once, natively
 # on the build machine, instead of under emulation for each platform.
-FROM --platform=$BUILDPLATFORM cgr.dev/baggs.ca/node:26.14.0-ossl35-dev@sha256:b5a3c079606838a3cabd19e0dfd15a6e9c3d70faaa0216790200adc1b7c6072a AS frontend-build
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS frontend-build
 WORKDIR /app
 COPY --chown=65532:65532 frontend/package.json frontend/package-lock.json ./
 # npm tries a failed download twice by default; a slow connection needs more.
