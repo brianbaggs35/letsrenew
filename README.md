@@ -61,9 +61,9 @@ The initial version focuses on a single local administrator, DNS-01 issuance, mo
 Every pull request and push to `main`/`master` runs the CI workflow: Ruff (lint and format), Pyright, Bandit, `pip-audit` and pytest with branch coverage (90% minimum) for the API; ESLint, Prettier, vue-tsc, Vitest with coverage (90% minimum), a production build and `npm audit` for the web app; Playwright browser specs; and a container job that lints the Dockerfile, scans the source and the built image with Trivy, and smoke tests the running container. A SonarQube Cloud job (project `brianbaggs35_letsrenew`, settings in `sonar-project.properties`) holds the code to its quality gate and fails the pull request, listing each issue, if any are open. CodeQL and a workflow security audit (zizmor) run as their own workflows, and Dependabot proposes dependency updates weekly. Publishing a GitHub Release automatically runs the release workflow, which builds, scans and smoke tests the image for amd64 and arm64, publishes one multi-platform image with versioned and `latest` tags to GHCR, and signs a build provenance and an SBOM attestation for it; check an image with `gh attestation verify oci://ghcr.io/brianbaggs35/letsrenew:<version> --repo brianbaggs35/letsrenew`. GitHub does not trigger workflows when a release is first saved as a draft; to publish its image while it remains a draft, run the **Release** workflow manually from the Actions tab and enter the release tag:
 
 ```sh
-git tag v1.0.5
-git push origin v1.0.5
-gh release create v1.0.5 --generate-notes
+git tag v1.0.6
+git push origin v1.0.6
+gh release create v1.0.6 --generate-notes
 ```
 
 Python dependencies are locked with hashes: edit `backend/requirements.in` (or `requirements-dev.in`) and regenerate with `uv pip compile requirements.in --python-version 3.14 --generate-hashes --only-binary :all: -o requirements.txt` (and the same for `requirements-dev.in`) from `backend/`. Install with `pip install --require-hashes --only-binary :all: -r requirements.txt`.
