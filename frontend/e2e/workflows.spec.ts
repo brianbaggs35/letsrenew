@@ -385,7 +385,7 @@ test("create and manage an automation, then set it up from its certificate", asy
   const row = page.getByRole("row").filter({ hasText: "automation.example" });
   await expect(row.getByText("Active")).toBeVisible();
   await row.getByRole("button", { name: "Pause automation.example" }).click();
-  await expect(page.getByText("Paused")).toBeVisible();
+  await expect(row.getByText("Paused", { exact: true })).toBeVisible();
   await row.getByRole("button", { name: "Resume automation.example" }).click();
   await expect(row.getByText("Active")).toBeVisible();
 
