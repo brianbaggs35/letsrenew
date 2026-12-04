@@ -1815,7 +1815,6 @@ def _database_status() -> tuple[str, str | None, str]:
 
 
 def _nginx_status() -> tuple[str, str | None, str]:
-    nginx_status = "down"
     try:
         nginx_pid = int(Path("/run/nginx/nginx.pid").read_text())
         os.kill(nginx_pid, 0)
