@@ -180,25 +180,27 @@ def test_renewal_automation_crud_keeps_certificate_when_removed(client):
     )
     assert paused.status_code == 200
     assert paused.json()["enabled"] is False
-    assert client.get("/api/automations", headers=headers).json()[0]["enabled"] is False
+    paused_list = client.get("/api/automations", headers=headers)
+    assert paused_list.json()[0]["enabled"] is False
 
     removed = client.delete(f"/api/automations/{automation_id}", headers=headers)
     assert removed.status_code == 200
     assert removed.json() == {"status": "deleted"}
-    assert client.get("/api/automations", headers=headers).json() == []
+    empty_list = client.get("/api/automations", headers=headers)
+    assert empty_list.json() == []
     certificates = client.get("/api/certificates", headers=headers).json()
     assert len(certificates) == 1
     assert certificates[0]["id"] == certificate_id
     assert certificates[0]["automation_id"] is None
     assert certificates[0]["automation_enabled"] is False
-    assert client.get(f"/api/automations/{automation_id}", headers=headers).status_code == 404
-    assert (
-        client.put(
-            f"/api/automations/{automation_id}", headers=headers, json={"enabled": True}
-        ).status_code
-        == 404
+    missing_automation = client.get(f"/api/automations/{automation_id}", headers=headers)
+    assert missing_automation.status_code == 404
+    missing_update = client.put(
+        f"/api/automations/{automation_id}", headers=headers, json={"enabled": True}
     )
-    assert client.delete(f"/api/automations/{automation_id}", headers=headers).status_code == 404
+    assert missing_update.status_code == 404
+    repeated_delete = client.delete(f"/api/automations/{automation_id}", headers=headers)
+    assert repeated_delete.status_code == 404
 
 
 def test_setup_automation_reactivates_existing_managed_certificate(client):
@@ -214,7 +216,8 @@ def test_setup_automation_reactivates_existing_managed_certificate(client):
     assert response.status_code == 201
     assert response.json()["id"] == automation["id"]
     assert response.json()["enabled"] is True
-    assert client.post("/api/certificates/999999/automation", headers=headers).status_code == 404
+    missing_setup = client.post("/api/certificates/999999/automation", headers=headers)
+    assert missing_setup.status_code == 404
 
 
 def test_automation_wizard_creates_managed_certificate_and_automation(client, monkeypatch):
