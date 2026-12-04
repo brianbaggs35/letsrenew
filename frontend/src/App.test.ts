@@ -115,6 +115,7 @@ describe("LetsRenew app", () => {
     installFetch();
     const wrapper = await mountApp("test-token", "/");
     expect(wrapper.router.currentRoute.value.path).toBe("/");
+    expect(wrapper.get('[data-slot="sidebar-header"] img[alt=""]').attributes("src")).toBeTruthy();
     const nav = wrapper.get('[data-slot="sidebar-content"]');
     expect(nav.get('[aria-current="page"]').text()).toBe("Dashboard");
     expect(wrapper.get("header p").text()).toBe("Dashboard");

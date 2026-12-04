@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LogOut, ShieldCheck } from "@lucide/vue";
+import { LogOut } from "@lucide/vue";
 import { useRoute } from "vue-router";
 import {
   Sidebar,
@@ -29,11 +29,7 @@ const route = useRoute();
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" as-child tooltip="LetsRenew">
               <RouterLink to="/">
-                <span
-                  class="bg-primary text-primary-foreground grid size-8 shrink-0 place-items-center rounded-lg shadow-sm"
-                >
-                  <ShieldCheck class="size-5" aria-hidden="true" />
-                </span>
+                <img src="/logo.svg" alt="" class="size-8 shrink-0" />
                 <span class="text-base font-semibold tracking-tight">LetsRenew</span>
               </RouterLink>
             </SidebarMenuButton>
