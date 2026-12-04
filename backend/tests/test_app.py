@@ -717,7 +717,7 @@ def test_delete_certificate_and_health(client):
         "status": "ok",
         "version": application.APP_VERSION,
     }
-    assert application.APP_VERSION == "1.0.4"
+    assert application.APP_VERSION == "1.0.5"
 
 
 def test_static_file_mount_uses_existing_directory(tmp_path):
