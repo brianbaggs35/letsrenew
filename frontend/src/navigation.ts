@@ -1,5 +1,5 @@
 import type { Component } from "vue";
-import { LayoutDashboard, Settings, ShieldCheck } from "@lucide/vue";
+import { LayoutDashboard, RefreshCw, Settings, ShieldCheck } from "@lucide/vue";
 
 export type NavigationItem = { to: string; label: string; icon: Component };
 
@@ -12,5 +12,6 @@ export function isCurrent(item: NavigationItem, path: string) {
 export const navigation: NavigationItem[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
   { to: "/certificates", label: "Certificates", icon: ShieldCheck },
+  { to: "/automations", label: "Automations", icon: RefreshCw },
   { to: "/settings", label: "Settings", icon: Settings },
 ];

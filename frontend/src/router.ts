@@ -3,7 +3,9 @@ import DashboardView from "@/views/DashboardView.vue";
 import CertificatesView from "@/views/CertificatesView.vue";
 import CertificateDetailView from "@/views/CertificateDetailView.vue";
 import NewCertificateView from "@/views/NewCertificateView.vue";
+import NewAutomationView from "@/views/NewAutomationView.vue";
 import RenewCertificatesView from "@/views/RenewCertificatesView.vue";
+import AutomationsView from "@/views/AutomationsView.vue";
 import SettingsView from "@/views/SettingsView.vue";
 import DnsProvidersSettings from "@/components/settings/DnsProvidersSettings.vue";
 import LetsEncryptSettings from "@/components/settings/LetsEncryptSettings.vue";
@@ -20,6 +22,8 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
       { path: "/", name: "dashboard", component: DashboardView },
       { path: "/certificates", name: "certificates", component: CertificatesView },
       { path: "/certificates/new", name: "certificate-new", component: NewCertificateView },
+      { path: "/automations", name: "automations", component: AutomationsView },
+      { path: "/automations/new", name: "automation-new", component: NewAutomationView },
       { path: "/certificates/renew", name: "certificates-renew", component: RenewCertificatesView },
       {
         path: String.raw`/certificates/:id(\d+)`,

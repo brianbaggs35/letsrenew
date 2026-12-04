@@ -19,7 +19,17 @@ const props = defineProps<{
   /** The account email saved in Settings, used when this one is left empty. */
   defaultEmail: string;
   submit: (body: unknown) => Promise<boolean>;
+  mode?: "certificate" | "automation";
 }>();
+const automationMode = computed(() => props.mode === "automation");
+const sectionTitle = computed(() =>
+  automationMode.value ? "Create an automatic renewal" : "Issue with Let's Encrypt",
+);
+const sectionDescription = computed(() =>
+  automationMode.value
+    ? "Let's Renew issues this certificate, renews it automatically and runs its copy workflow after renewal."
+    : "Validated over DNS, so it works for wildcards and private hosts.",
+);
 
 const steps = ["Location", "General", "Verification", "Review"] as const;
 const current = ref(0);
@@ -121,10 +131,7 @@ const summary = computed(() => [
 </script>
 
 <template>
-  <SectionCard
-    title="Issue with Let's Encrypt"
-    description="Validated over DNS, so it works for wildcards and private hosts."
-  >
+  <SectionCard :title="sectionTitle" :description="sectionDescription">
     <form class="grid gap-6" novalidate @submit.prevent="onSubmit">
       <WizardProgress :steps="steps" :current="current" />
 
@@ -203,7 +210,11 @@ const summary = computed(() => [
       </div>
 
       <div v-else class="grid gap-4">
-        <p class="text-muted-foreground text-sm">
+        <p v-if="automationMode" class="text-muted-foreground text-sm">
+          Check the details. The certificate will renew automatically when it approaches expiry. The
+          selected copy destination runs after issue and each renewal.
+        </p>
+        <p v-else class="text-muted-foreground text-sm">
           Check the details. Let's Renew issues the certificate, verifies it over DNS and deploys
           it.
         </p>
@@ -219,7 +230,15 @@ const summary = computed(() => [
         <Button v-if="!last" type="submit">Next</Button>
         <Button v-else type="submit" :disabled="busy">
           <LoaderCircle v-if="busy" class="animate-spin" aria-hidden="true" />
-          {{ busy ? "Issuing certificate…" : "Issue certificate" }}
+          {{
+            automationMode
+              ? busy
+                ? "Creating automation…"
+                : "Create automation"
+              : busy
+                ? "Issuing certificate…"
+                : "Issue certificate"
+          }}
         </Button>
       </div>
     </form>

@@ -4,6 +4,8 @@
 
 - Added an original LetsRenew logo and favicon, shown in the navigation (LR-36).
 
+- Manage automatic renewals and optional post-renew copy workflows from the Automations page (LR-34).
+
 ## 1.0.5
 
 - Use the public Chainguard Node image for frontend builds so local container builds no longer require access to the private image registry (LR-29).
