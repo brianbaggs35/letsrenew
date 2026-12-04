@@ -4,6 +4,7 @@ import type {
   Certificate,
   Provider,
   RemoteConnection,
+  RenewalAutomation,
   RenewResult,
   Settings,
 } from "../src/lib/types";
@@ -83,6 +84,7 @@ function remoteConnection(overrides: Partial<RemoteConnection> = {}): RemoteConn
 
 type MockOptions = {
   certificates?: Certificate[];
+  automations?: RenewalAutomation[];
   providers?: Provider[];
   catalog?: CatalogItem[];
   settings?: Settings;
@@ -99,7 +101,22 @@ type MockOptions = {
 type ApiRequest = { method: string; path: string; body: string | null };
 
 async function mockApi(page: Page, options: MockOptions = {}) {
-  let certificates = options.certificates ?? [];
+  let certificates = (options.certificates ?? []).map((item) => ({
+    ...item,
+    automation_id: item.managed ? (item.automation_id ?? item.id) : null,
+    automation_enabled: item.managed ? (item.automation_enabled ?? true) : false,
+  }));
+  let automations =
+    options.automations ??
+    certificates
+      .filter((item) => item.managed)
+      .map((item) => ({
+        id: item.automation_id ?? item.id,
+        certificate_id: item.id,
+        enabled: item.automation_enabled ?? true,
+        created_at: item.created_at,
+        certificate: item,
+      }));
   const providers = options.providers ?? [];
   const providerCatalog = options.catalog ?? catalog;
   let remoteConnections = options.remoteConnections ?? [];
@@ -130,6 +147,82 @@ async function mockApi(page: Page, options: MockOptions = {}) {
       }
     } else if (method === "GET" && path === "/api/certificates") {
       await route.fulfill({ json: certificates });
+    } else if (method === "GET" && path === "/api/automations") {
+      await route.fulfill({ json: automations });
+    } else if (method === "POST" && path === "/api/automations") {
+      const input = JSON.parse(body ?? "{}") as Partial<Certificate> & {
+        name: string;
+        domains: string[];
+      };
+      const id = Math.max(0, ...certificates.map((item) => item.id)) + 1;
+      const created = certificate(id, input.name, {
+        domains: input.domains,
+        provider_id: input.provider_id ?? 1,
+        deploy_path: input.deploy_path ?? null,
+        managed: true,
+        automation_id: id,
+        automation_enabled: true,
+      });
+      certificates = [...certificates, created];
+      const automation: RenewalAutomation = {
+        id,
+        certificate_id: id,
+        enabled: true,
+        created_at: created.created_at,
+        certificate: created,
+      };
+      automations = [...automations, automation];
+      await route.fulfill({ status: 201, json: automation });
+    } else if (method === "POST" && /^\/api\/certificates\/\d+\/automation$/.test(path)) {
+      const certificateId = Number(path.split("/")[3]);
+      const automation = automations.find((item) => item.certificate_id === certificateId);
+      if (automation) {
+        automation.enabled = true;
+        automation.certificate.automation_enabled = true;
+      } else {
+        const tracked = certificates.find((item) => item.id === certificateId);
+        if (tracked) {
+          const created: RenewalAutomation = {
+            id: Math.max(0, ...automations.map((item) => item.id)) + 1,
+            certificate_id: certificateId,
+            enabled: true,
+            created_at: tracked.created_at,
+            certificate: { ...tracked, automation_enabled: true },
+          };
+          automations = [...automations, created];
+          certificates = certificates.map((item) =>
+            item.id === certificateId
+              ? { ...item, automation_id: created.id, automation_enabled: true }
+              : item,
+          );
+        }
+      }
+      await route.fulfill({ status: 201, json: automations.at(-1) });
+    } else if (method === "PUT" && /^\/api\/automations\/\d+$/.test(path)) {
+      const id = Number(path.split("/").at(-1));
+      const { enabled } = JSON.parse(body ?? "{}") as { enabled: boolean };
+      automations = automations.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              enabled,
+              certificate: { ...item.certificate, automation_enabled: enabled },
+            }
+          : item,
+      );
+      certificates = certificates.map((item) =>
+        item.automation_id === id ? { ...item, automation_enabled: enabled } : item,
+      );
+      await route.fulfill({ json: automations.find((item) => item.id === id) });
+    } else if (method === "DELETE" && /^\/api\/automations\/\d+$/.test(path)) {
+      const id = Number(path.split("/").at(-1));
+      automations = automations.filter((item) => item.id !== id);
+      certificates = certificates.map((item) =>
+        item.automation_id === id
+          ? { ...item, automation_id: null, automation_enabled: false }
+          : item,
+      );
+      await route.fulfill({ json: { status: "deleted" } });
     } else if (method === "GET" && path === "/api/providers") {
       await route.fulfill({ json: providers });
     } else if (method === "GET" && path === "/api/providers/catalog") {
@@ -269,6 +362,91 @@ test("issue a managed certificate through the full wizard", async ({ page }) => 
     provider_id: 1,
     location: "local",
     deploy_path: "/deploy",
+  });
+});
+
+test("create and manage an automation, then set it up from its certificate", async ({ page }) => {
+  const requests = await mockApi(page, { providers: [provider] });
+  await signIn(page);
+  await page.goto("/#/automations/new");
+
+  const wizard = page.locator("form").first();
+  await wizard.getByRole("button", { name: "Next", exact: true }).click();
+  await wizard.getByRole("button", { name: "Next", exact: true }).click();
+  await wizard.getByLabel("Certificate name").fill("automation.example");
+  await wizard.getByLabel("Domains").fill("automation.example");
+  await wizard.getByRole("button", { name: "Next", exact: true }).click();
+  await wizard.getByLabel("DNS provider").selectOption("1");
+  await wizard.getByRole("button", { name: "Next", exact: true }).click();
+  await wizard.getByRole("button", { name: "Create automation" }).click();
+
+  await expect(page).toHaveURL(/#\/automations$/);
+  await expect(page.getByText("Renewal automation created and certificate issued.")).toBeVisible();
+  const row = page.getByRole("row").filter({ hasText: "automation.example" });
+  await expect(row.getByText("Active")).toBeVisible();
+  await row.getByRole("button", { name: "Pause automation.example" }).click();
+  await expect(page.getByText("Paused")).toBeVisible();
+  await row.getByRole("button", { name: "Resume automation.example" }).click();
+  await expect(row.getByText("Active")).toBeVisible();
+
+  await row.getByRole("button", { name: "Remove automation for automation.example" }).click();
+  const removeDialog = page.getByRole("alertdialog");
+  await expect(removeDialog).toContainText("certificate and its files will remain tracked");
+  await removeDialog.getByRole("button", { name: "Remove automation" }).click();
+  await expect(page.getByText("No renewal automations yet.")).toBeVisible();
+
+  await page.goto("/#/certificates/1");
+  await page.getByRole("button", { name: "Set up renewal automation" }).click();
+  await expect(page.getByText("Renewal automation enabled.").first()).toBeVisible();
+  await page.goto("/#/automations");
+  await expect(page.getByRole("row").filter({ hasText: "automation.example" })).toContainText(
+    "Active",
+  );
+
+  expect(
+    requests
+      .filter((request) => request.path === "/api/automations")
+      .map((request) => request.method),
+  ).toContain("POST");
+  expect(
+    requests
+      .filter((request) => request.path === "/api/automations/1")
+      .map((request) => request.method),
+  ).toEqual(["PUT", "PUT", "DELETE"]);
+  expect(
+    requests.some(
+      (request) => request.path === "/api/certificates/1/automation" && request.method === "POST",
+    ),
+  ).toBe(true);
+});
+
+test("configure a remote post-renew copy from the Automations page", async ({ page }) => {
+  const requests = await mockApi(page, {
+    certificates: [certificate(7, "remote-copy.example")],
+    remoteConnections: [remoteConnection()],
+  });
+  await signIn(page);
+  await page.goto("/#/automations");
+
+  await page.getByRole("button", { name: "Configure workflow for remote-copy.example" }).click();
+  await page.getByLabel("Certificate type").selectOption("remote");
+  await page.getByLabel("Remote connection").selectOption("7");
+  await page.getByLabel("Directory on the remote machine").fill("/etc/ssl/remote-copy");
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("/etc/ssl/remote-copy")).toBeVisible();
+  await page.getByRole("button", { name: "Save and copy" }).click();
+  await expect(
+    page.getByText("Copy destination saved and the certificate copied there."),
+  ).toBeVisible();
+
+  const request = requests.find(
+    (item) => item.path === "/api/certificates/7/destination" && item.method === "PUT",
+  );
+  expect(JSON.parse(request?.body ?? "{}")).toEqual({
+    location: "remote",
+    deploy_path: null,
+    remote_connection_id: 7,
+    remote_deploy_path: "/etc/ssl/remote-copy",
   });
 });
 

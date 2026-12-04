@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import SectionCard from "@/components/shared/SectionCard.vue";
 import { certificateStatus, type CertificateStatus } from "@/lib/certificate-status";
+import { isAutoRenewing } from "@/lib/certificate-filters";
 import type { Certificate, Settings } from "@/lib/types";
 
 const props = defineProps<{ certificates: Certificate[]; settings: Settings }>();
@@ -21,7 +22,7 @@ const counts = computed(() => {
   }));
 });
 const total = computed(() => props.certificates.length);
-const managed = computed(() => props.certificates.filter((item) => item.managed).length);
+const managed = computed(() => props.certificates.filter(isAutoRenewing).length);
 </script>
 
 <template>

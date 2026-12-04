@@ -4,6 +4,7 @@ import os
 import sqlite3
 import stat
 import subprocess
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
@@ -151,7 +152,141 @@ def insert_certificate(
                 datetime.now(UTC).isoformat(),
             ),
         ).fetchall()
+        connection.execute(
+            """INSERT INTO renewal_automations (certificate_id, enabled, created_at)
+            VALUES (%s, TRUE, %s)""",
+            (inserted["id"], datetime.now(UTC).isoformat()),
+        )
         return inserted["id"]
+
+
+def test_renewal_automation_crud_keeps_certificate_when_removed(client):
+    certificate_id = insert_certificate()
+    headers = auth()
+    automations = client.get("/api/automations", headers=headers)
+    assert automations.status_code == 200
+    automation = automations.json()[0]
+    assert automation["certificate_id"] == certificate_id
+    assert automation["enabled"] is True
+    assert automation["certificate"]["id"] == certificate_id
+
+    automation_id = automation["id"]
+    details = client.get(f"/api/automations/{automation_id}", headers=headers)
+    assert details.status_code == 200
+    assert details.json()["id"] == automation_id
+
+    paused = client.put(
+        f"/api/automations/{automation_id}", headers=headers, json={"enabled": False}
+    )
+    assert paused.status_code == 200
+    assert paused.json()["enabled"] is False
+    assert client.get("/api/automations", headers=headers).json()[0]["enabled"] is False
+
+    removed = client.delete(f"/api/automations/{automation_id}", headers=headers)
+    assert removed.status_code == 200
+    assert removed.json() == {"status": "deleted"}
+    assert client.get("/api/automations", headers=headers).json() == []
+    certificates = client.get("/api/certificates", headers=headers).json()
+    assert len(certificates) == 1
+    assert certificates[0]["id"] == certificate_id
+    assert certificates[0]["automation_id"] is None
+    assert certificates[0]["automation_enabled"] is False
+    assert client.get(f"/api/automations/{automation_id}", headers=headers).status_code == 404
+    assert (
+        client.put(
+            f"/api/automations/{automation_id}", headers=headers, json={"enabled": True}
+        ).status_code
+        == 404
+    )
+    assert client.delete(f"/api/automations/{automation_id}", headers=headers).status_code == 404
+
+
+def test_setup_automation_reactivates_existing_managed_certificate(client):
+    certificate_id = insert_certificate()
+    headers = auth()
+    automation = client.get("/api/automations", headers=headers).json()[0]
+    paused = client.put(
+        f"/api/automations/{automation['id']}", headers=headers, json={"enabled": False}
+    )
+    assert paused.json()["enabled"] is False
+
+    response = client.post(f"/api/certificates/{certificate_id}/automation", headers=headers)
+    assert response.status_code == 201
+    assert response.json()["id"] == automation["id"]
+    assert response.json()["enabled"] is True
+    assert client.post("/api/certificates/999999/automation", headers=headers).status_code == 404
+
+
+def test_automation_wizard_creates_managed_certificate_and_automation(client, monkeypatch):
+    provider_id = create_provider(client)
+
+    def issue(name, domains, email, chosen_provider_id, deploy_path, *args):
+        assert name == "wizard.example"
+        assert domains == ["wizard.example"]
+        assert email == "admin@example.com"
+        assert chosen_provider_id == provider_id
+        insert_certificate(name=name, deploy_path=deploy_path, provider_id=provider_id)
+
+    monkeypatch.setattr(application, "issue_certificate", issue)
+    response = client.post(
+        "/api/automations",
+        headers=auth(),
+        json={
+            "name": "wizard.example",
+            "domains": ["wizard.example"],
+            "email": "admin@example.com",
+            "provider_id": provider_id,
+            "deploy_path": "/deploy",
+            "location": "local",
+        },
+    )
+    assert response.status_code == 201
+    automation = response.json()
+    assert automation["enabled"] is True
+    assert automation["certificate"]["name"] == "wizard.example"
+    assert automation["certificate"]["automation_enabled"] is True
+
+
+def test_automation_creation_reports_missing_database_record(client, monkeypatch):
+    async def issue_without_storing(data):
+        return None
+
+    monkeypatch.setattr(application, "issue_certificate_request", issue_without_storing)
+    response = client.post(
+        "/api/automations",
+        headers=auth(),
+        json={
+            "name": "missing.example",
+            "domains": ["missing.example"],
+            "email": "admin@example.com",
+            "provider_id": 1,
+        },
+    )
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Renewal automation was not created"
+
+
+def test_setup_automation_reports_missing_insert_row(monkeypatch):
+    class Cursor:
+        def __init__(self, row):
+            self.row = row
+
+        def fetchone(self):
+            return self.row
+
+    class Connection:
+        def execute(self, query, params):
+            if query.startswith("SELECT id FROM certificates"):
+                return Cursor({"id": 1})
+            return Cursor(None)
+
+    @contextmanager
+    def fake_db():
+        yield Connection()
+
+    monkeypatch.setattr(application, "db", fake_db)
+    with pytest.raises(application.HTTPException, match="Could not enable renewal automation"):
+        application.setup_certificate_automation(1)
 
 
 def test_certificate_details_reports_missing_and_expired_files(tmp_path):
@@ -178,7 +313,7 @@ def test_certificate_details_reports_missing_and_expired_files(tmp_path):
     assert result["managed"] is True
 
 
-def test_database_rolls_back_exceptions():
+def test_database_rolls_back_exceptions(client):
     def fail_inside_transaction():
         with db() as connection:
             connection.execute(
@@ -446,6 +581,29 @@ def test_renew_due_certificates_skips_not_due_and_handles_failure(client, monkey
     application.renew_due_certificates()
     assert calls == ["due.example"]
     assert "Renewal failed for due.example" in capsys.readouterr().out
+
+
+def test_renew_due_certificates_only_schedules_enabled_automations(client, monkeypatch):
+    provider_id = create_provider(client)
+    insert_certificate("active.example", provider_id=provider_id)
+    paused_id = insert_certificate("paused.example", provider_id=provider_id)
+    with db() as connection:
+        connection.execute(
+            "UPDATE renewal_automations SET enabled = FALSE WHERE certificate_id = %s",
+            (paused_id,),
+        )
+    monkeypatch.setattr(application, "certificate_details", lambda row: {"days_left": 1})
+    renewals = []
+    monkeypatch.setattr(
+        application,
+        "run_renewal",
+        lambda row: renewals.append(row["name"]) or subprocess.CompletedProcess([], 0, "", ""),
+    )
+    monkeypatch.setattr(application, "deliver_certificate", lambda row: None)
+
+    application.renew_due_certificates()
+
+    assert renewals == ["active.example"]
 
 
 def test_renew_due_certificates_deploys_success_and_logs_exception(client, monkeypatch, capsys):

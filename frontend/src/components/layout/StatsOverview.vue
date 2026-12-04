@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { CalendarClock, CircleAlert, RefreshCw, ShieldCheck } from "@lucide/vue";
 import StatCard from "@/components/shared/StatCard.vue";
 import { certificateStatus } from "@/lib/certificate-status";
+import { isAutoRenewing } from "@/lib/certificate-filters";
 import type { Certificate } from "@/lib/types";
 
 const props = defineProps<{ certificates: Certificate[]; loading: boolean }>();
@@ -30,7 +31,7 @@ const stats = computed(() => {
     },
     {
       label: "Auto-renewing",
-      value: props.certificates.filter((item) => item.managed).length,
+      value: props.certificates.filter(isAutoRenewing).length,
       icon: RefreshCw,
       tone: "text-success",
     },

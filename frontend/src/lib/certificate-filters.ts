@@ -20,6 +20,9 @@ export const noFilter = (): CertificateFilter => ({
 export const isFiltering = (filter: CertificateFilter) =>
   JSON.stringify(filter) !== JSON.stringify(noFilter());
 
+export const isAutoRenewing = (certificate: Certificate) =>
+  certificate.automation_enabled ?? certificate.managed;
+
 function matchesSearch(certificate: Certificate, search: string) {
   const needle = search.trim().toLowerCase();
   if (!needle) return true;
@@ -38,7 +41,7 @@ export function filterCertificates(certificates: Certificate[], filter: Certific
       matchesSearch(certificate, filter.search) &&
       (filter.location === "all" || certificate.location === filter.location) &&
       (filter.status === "all" || certificateStatus(certificate).key === filter.status) &&
-      (filter.renewal === "all" || certificate.managed === (filter.renewal === "auto")),
+      (filter.renewal === "all" || isAutoRenewing(certificate) === (filter.renewal === "auto")),
   );
 }
 
