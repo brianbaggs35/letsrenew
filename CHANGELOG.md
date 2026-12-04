@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Use the default IONOS DNS API endpoint when the optional endpoint is omitted, so the Certbot plugin can read the credentials file (LR-30).
+
 ## 1.0.4
 
 - `make up` prints the address with the HTTPS port and server name from `.env`, so a custom port such as `4433` is shown correctly. The README explains how to set one (LR-21).

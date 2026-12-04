@@ -897,6 +897,29 @@ def test_provider_catalog_describes_the_credential_fields(client):
 
 def test_prepare_credentials_for_each_plugin_style(tmp_path, monkeypatch):
     monkeypatch.setattr(application, "CREDENTIALS_DIR", tmp_path / "secure")
+    ionos, environment = application.prepare_credentials(
+        2, "ionos", {"dns_ionos_prefix": "prefix", "dns_ionos_secret": "secret"}
+    )
+    assert ionos is not None
+    assert ionos.read_text() == (
+        "dns_ionos_prefix = prefix\n"
+        "dns_ionos_secret = secret\n"
+        "dns_ionos_endpoint = https://api.hosting.ionos.com\n"
+    )
+    assert environment == {}
+
+    custom_ionos, _ = application.prepare_credentials(
+        6,
+        "ionos",
+        {
+            "dns_ionos_prefix": "prefix",
+            "dns_ionos_secret": "secret",
+            "dns_ionos_endpoint": "https://custom.ionos.example",
+        },
+    )
+    assert custom_ionos is not None
+    assert "dns_ionos_endpoint = https://custom.ionos.example\n" in custom_ionos.read_text()
+
     ini, environment = application.prepare_credentials(
         3, "cloudflare", {"dns_cloudflare_api_token": "token"}
     )
