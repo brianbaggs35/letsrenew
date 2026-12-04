@@ -1803,26 +1803,28 @@ def health():
     return {"status": "ok", "version": APP_VERSION}
 
 
-@app.get("/api/status")
-def status():
-    database_status = "operational"
-    database_version = None
+def _database_status() -> tuple[str, str | None, str]:
     try:
         with db() as connection:
-            database_version = connection.execute("SHOW server_version").fetchone()[
-                "server_version"
-            ]
+            version_row = connection.execute("SHOW server_version").fetchone()
     except psycopg.Error:
-        database_status = "down"
+        return "down", None, "Unable to connect to the database."
+    if version_row is None:
+        return "down", None, "Unable to read the database version."
+    return "operational", version_row["server_version"], "Database connection is healthy."
 
-    nginx_status = "operational"
+
+def _nginx_status() -> tuple[str, str | None, str]:
+    nginx_status = "down"
     try:
         nginx_pid = int(Path("/run/nginx/nginx.pid").read_text())
         os.kill(nginx_pid, 0)
     except PermissionError:
-        pass
+        nginx_status = "operational"
     except (OSError, ValueError):
         nginx_status = "down"
+    else:
+        nginx_status = "operational"
 
     nginx_version = None
     try:
@@ -1834,14 +1836,30 @@ def status():
         if nginx_result.returncode == 0 and version_match:
             nginx_version = version_match.group(1).strip()
     except (OSError, subprocess.TimeoutExpired):
-        pass
+        # nginx health comes from the PID check even when its version command is unavailable.
+        nginx_version = None
 
+    detail = (
+        "The web server process is running."
+        if nginx_status == "operational"
+        else "The web server process is unavailable."
+    )
+    return nginx_status, nginx_version, detail
+
+
+def _certbot_status() -> tuple[str, str | None, str]:
     try:
-        certbot_version = importlib.metadata.version("certbot")
-        certbot_status = "operational"
+        version = importlib.metadata.version("certbot")
     except importlib.metadata.PackageNotFoundError:
-        certbot_version = None
-        certbot_status = "unavailable"
+        return "unavailable", None, "Certbot is not installed."
+    return "operational", version, "Certificate issuer package."
+
+
+@app.get("/api/status")
+def status():
+    database_status, database_version, database_detail = _database_status()
+    nginx_status, nginx_version, nginx_detail = _nginx_status()
+    certbot_status, certbot_version, certbot_detail = _certbot_status()
 
     components = [
         {
@@ -1860,17 +1878,13 @@ def status():
             "name": "PostgreSQL",
             "status": database_status,
             "version": database_version,
-            "detail": "Database connection is healthy."
-            if database_status == "operational"
-            else "Unable to connect to the database.",
+            "detail": database_detail,
         },
         {
             "name": "nginx",
             "status": nginx_status,
             "version": nginx_version,
-            "detail": "The web server process is running."
-            if nginx_status == "operational"
-            else "The web server process is unavailable.",
+            "detail": nginx_detail,
         },
         {
             "name": "Python",
@@ -1882,16 +1896,12 @@ def status():
             "name": "Certbot",
             "status": certbot_status,
             "version": certbot_version,
-            "detail": "Certificate issuer package."
-            if certbot_status == "operational"
-            else "Certbot is not installed.",
+            "detail": certbot_detail,
         },
     ]
     overall_status = (
         "operational"
-        if database_status == "operational"
-        and nginx_status == "operational"
-        and certbot_status == "operational"
+        if all(component["status"] == "operational" for component in components)
         else "degraded"
     )
     return {
