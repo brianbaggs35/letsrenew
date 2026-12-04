@@ -928,6 +928,24 @@ def test_status_reports_database_failure_as_degraded(client, monkeypatch):
     assert database["version"] is None
 
 
+def test_status_handles_empty_database_version_result(client, monkeypatch):
+    @contextmanager
+    def empty_database():
+        yield Mock(execute=Mock(return_value=Mock(fetchone=Mock(return_value=None))))
+
+    monkeypatch.setattr(application, "db", empty_database)
+
+    response = client.get("/api/status", headers=auth())
+
+    assert response.status_code == 200
+    report = response.json()
+    database = next(
+        component for component in report["components"] if component["name"] == "PostgreSQL"
+    )
+    assert database["status"] == "down"
+    assert database["version"] is None
+
+
 def test_status_handles_permission_limited_nginx_and_missing_certbot(client, monkeypatch):
     monkeypatch.setattr(application.Path, "read_text", lambda _path: "123")
 
