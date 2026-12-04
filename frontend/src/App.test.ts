@@ -13,6 +13,7 @@ import {
   login,
   mountApp,
   providers,
+  remoteConnection,
   response,
   settings,
 } from "./test-helpers";
@@ -133,6 +134,82 @@ describe("LetsRenew app", () => {
     await wrapper.get('a[href="/"]').trigger("click");
     await flushPromises();
     expect(wrapper.router.currentRoute.value.path).toBe("/");
+  });
+
+  it("lists managed renewals and saves an optional post-renew copy workflow", async () => {
+    const { fetchMock } = installFetch({
+      "/api/certificates": [
+        certificate,
+        { ...certificate, id: 2, name: "watch.example", managed: false },
+      ],
+      "/api/providers": providers,
+    });
+    const wrapper = await mountApp("test-token", "/automations");
+
+    expect(wrapper.get('[data-slot="sidebar-content"] [aria-current="page"]').text()).toBe(
+      "Automations",
+    );
+    expect(wrapper.text()).toContain("example.com");
+    expect(wrapper.text()).not.toContain("watch.example");
+
+    await wrapper.get('button[aria-label="Configure workflow for example.com"]').trigger("click");
+    await field(wrapper, "Copy to directory").setValue("/opt/renewed-certs");
+    await nextStep(wrapper);
+    await buttonWithText(wrapper, "Save and copy")?.trigger("click");
+    await flushPromises();
+
+    expect(bodyOf(fetchMock, "/api/certificates/1/destination")).toEqual({
+      location: "local",
+      deploy_path: "/opt/renewed-certs",
+      remote_connection_id: null,
+      remote_deploy_path: null,
+    });
+  });
+
+  it("configures a remote copy workflow for a managed renewal", async () => {
+    const { fetchMock } = installFetch({
+      "/api/certificates": [certificate],
+      "/api/providers": providers,
+      "/api/remote-connections": [{ ...remoteConnection, host_key_fingerprint: "SHA256:trusted" }],
+    });
+    const wrapper = await mountApp("test-token", "/automations");
+
+    await wrapper.get('button[aria-label="Configure workflow for example.com"]').trigger("click");
+    await field(wrapper, "Certificate type").setValue("remote");
+    await field(wrapper, "Remote connection").setValue("7");
+    await field(wrapper, "Directory on the remote machine").setValue("/etc/ssl/example");
+    await nextStep(wrapper);
+    await buttonWithText(wrapper, "Save and copy")?.trigger("click");
+    await flushPromises();
+
+    expect(bodyOf(fetchMock, "/api/certificates/1/destination")).toEqual({
+      location: "remote",
+      deploy_path: null,
+      remote_connection_id: 7,
+      remote_deploy_path: "/etc/ssl/example",
+    });
+  });
+
+  it("creates a managed renewal from the Automations wizard", async () => {
+    const { fetchMock } = installFetch({ "/api/providers": providers });
+    const wrapper = await mountApp("test-token", "/automations/new");
+
+    await nextStep(wrapper);
+    await field(wrapper, "Certificate name").setValue("renew.example");
+    await field(wrapper, "Domains").setValue("renew.example");
+    await nextStep(wrapper);
+    await field(wrapper, "DNS provider").setValue("1");
+    await nextStep(wrapper);
+    await nextStep(wrapper);
+
+    expect(bodyOf(fetchMock, "/api/certificates/issue")).toMatchObject({
+      name: "renew.example",
+      domains: ["renew.example"],
+      provider_id: 1,
+      location: "local",
+      deploy_path: "/deploy",
+    });
+    expect(wrapper.router.currentRoute.value.path).toBe("/automations");
   });
 
   it("collapses and expands the menu", async () => {
