@@ -328,7 +328,7 @@ async function mockApi(page: Page, options: MockOptions = {}) {
 async function signIn(page: Page) {
   await page.goto("/");
   await page.getByLabel("Admin password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Your certificates at a glance." })).toBeVisible();
 }
 
@@ -747,12 +747,12 @@ test("sign-in errors recover and signing out clears the session", async ({ page 
   await mockApi(page, { failFirstLogin: true });
   await page.goto("/");
   await page.getByLabel("Admin password").fill("incorrect");
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("Request failed (401)");
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeEnabled();
 
   await page.getByLabel("Admin password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Your certificates at a glance." })).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
