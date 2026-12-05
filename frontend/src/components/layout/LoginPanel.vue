@@ -7,18 +7,32 @@ import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { errorMessage, type Session } from "@/composables/useSession";
+import { supportsPasskeys } from "@/lib/passkeys";
 
 const props = defineProps<{ session: Session }>();
 
 const password = ref("");
 const error = ref("");
 const busy = ref(false);
+const passkeysAvailable = supportsPasskeys();
 
 async function submit() {
   error.value = "";
   busy.value = true;
   try {
     await props.session.signIn(password.value);
+  } catch (reason) {
+    error.value = errorMessage(reason);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function submitPasskey() {
+  error.value = "";
+  busy.value = true;
+  try {
+    await props.session.signInWithPasskey();
   } catch (reason) {
     error.value = errorMessage(reason);
   } finally {
@@ -38,8 +52,7 @@ async function submit() {
         </div>
         <h1 class="text-2xl leading-none font-semibold">Welcome back</h1>
         <CardDescription>
-          Enter the admin password printed when you first ran
-          <code class="font-mono">make up</code>.
+          Sign in with your admin password or a passkey registered under Settings → Profile.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -62,6 +75,17 @@ async function submit() {
             {{ busy ? "Signing in…" : "Sign in" }}
           </Button>
         </form>
+        <Button
+          v-if="passkeysAvailable"
+          type="button"
+          variant="outline"
+          class="mt-3 w-full"
+          aria-label="Sign in with a passkey"
+          :disabled="busy"
+          @click="submitPasskey"
+        >
+          Sign in with a passkey
+        </Button>
       </CardContent>
     </Card>
   </main>

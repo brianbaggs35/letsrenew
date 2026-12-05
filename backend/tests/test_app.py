@@ -19,8 +19,10 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 
-def auth(password="test-admin-password"):
-    return {"Authorization": f"Bearer {password}"}
+def auth():
+    with db() as connection:
+        token = application.issue_session(connection)
+    return {"Authorization": f"Bearer {token}"}
 
 
 def test_login_rejects_bad_password_and_accepts_good_one(client):
@@ -28,7 +30,20 @@ def test_login_rejects_bad_password_and_accepts_good_one(client):
     assert outcome.status_code == 401
     response = client.post("/api/login", json={"password": "test-admin-password"})
     assert response.status_code == 200
-    assert response.json()["token"] == "test-admin-password"
+    assert response.json()["token"] != "test-admin-password"
+    assert (
+        client.get(
+            "/api/certificates",
+            headers={"Authorization": f"Bearer {response.json()['token']}"},
+        ).status_code
+        == 200
+    )
+    with db() as connection:
+        password_hash = connection.execute(
+            "SELECT password_hash FROM admin_account WHERE id = 1"
+        ).fetchone()["password_hash"]
+    assert "test-admin-password" not in password_hash
+    assert application.verify_password("test-admin-password", password_hash)
 
 
 def test_api_requires_authentication(client):
@@ -36,6 +51,13 @@ def test_api_requires_authentication(client):
     assert outcome.status_code == 401
     outcome = client.get("/api/certificates", headers=auth())
     assert outcome.status_code == 200
+    assert (
+        client.get(
+            "/api/certificates",
+            headers={"Authorization": "Bearer test-admin-password"},
+        ).status_code
+        == 401
+    )
 
 
 def test_provider_credentials_are_encrypted_in_database(client):
@@ -662,9 +684,8 @@ def test_provider_catalog_and_provider_lifecycle(client, monkeypatch):
     )
     installed.assert_called_once_with("certbot-dns-test")
 
-    assert (
-        client.delete(f"/api/providers/{provider_id}", headers=auth()).json()["status"] == "deleted"
-    )
+    deleted = client.delete(f"/api/providers/{provider_id}", headers=auth())
+    assert deleted.json()["status"] == "deleted"
     outcome = client.delete(f"/api/providers/{provider_id}", headers=auth())
     assert outcome.status_code == 404
 
@@ -910,13 +931,15 @@ def test_status_reports_runtime_versions_and_component_health(client, monkeypatc
 
 
 def test_status_reports_database_failure_as_degraded(client, monkeypatch):
+    headers = auth()
+    monkeypatch.setattr(application, "session_is_valid", lambda _token: True)
     monkeypatch.setattr(
         application,
         "db",
         Mock(side_effect=application.psycopg.OperationalError("database unavailable")),
     )
 
-    response = client.get("/api/status", headers=auth())
+    response = client.get("/api/status", headers=headers)
 
     assert response.status_code == 200
     report = response.json()
@@ -929,13 +952,16 @@ def test_status_reports_database_failure_as_degraded(client, monkeypatch):
 
 
 def test_status_handles_empty_database_version_result(client, monkeypatch):
+    headers = auth()
+    monkeypatch.setattr(application, "session_is_valid", lambda _token: True)
+
     @contextmanager
     def empty_database():
         yield Mock(execute=Mock(return_value=Mock(fetchone=Mock(return_value=None))))
 
     monkeypatch.setattr(application, "db", empty_database)
 
-    response = client.get("/api/status", headers=auth())
+    response = client.get("/api/status", headers=headers)
 
     assert response.status_code == 200
     report = response.json()

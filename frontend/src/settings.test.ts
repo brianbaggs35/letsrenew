@@ -34,6 +34,95 @@ describe("Settings", () => {
     vi.clearAllMocks();
   });
 
+  it("adds Profile settings and changes the admin password", async () => {
+    const { fetchMock, handlers } = installFetch({ "/api/profile": { passkeys: [] } });
+    handlers["PUT /api/profile/password"] = { token: "rotated-token" };
+    const wrapper = await mountApp("test-token", "/settings/profile");
+    expect(wrapper.text()).toContain("Change password");
+    expect(wrapper.text()).toContain("Passkeys");
+
+    await field(wrapper, "Current password").setValue("current-password");
+    await field(wrapper, "New password").setValue("a-new-password-with-12-chars");
+    await field(wrapper, "Confirm new password").setValue("a-new-password-with-12-chars");
+    await submit(wrapper);
+
+    expect(bodyOf(fetchMock, "/api/profile/password")).toEqual({
+      current_password: "current-password",
+      new_password: "a-new-password-with-12-chars",
+    });
+    expect(sessionStorage.getItem("letsrenew-token")).toBe("rotated-token");
+    expect(toast.success).toHaveBeenCalledWith(
+      "Password changed. Your other sessions have been signed out.",
+    );
+  });
+
+  it("adds a passkey using the browser WebAuthn API", async () => {
+    const originalCredentials = navigator.credentials;
+    const byte = new Uint8Array([1, 2, 3]).buffer;
+    const fakeCredential = {
+      id: "passkey-id",
+      rawId: byte,
+      type: "public-key",
+      authenticatorAttachment: "platform",
+      response: {
+        clientDataJSON: byte,
+        attestationObject: byte,
+        getTransports: () => ["internal"],
+      },
+    };
+    const { fetchMock, handlers } = installFetch({
+      "/api/profile": { passkeys: [] },
+      "POST /api/profile/passkeys/registration/options": {
+        challenge: "AQ",
+        rp: { id: "localhost", name: "Let's Renew" },
+        user: { id: "AQ", name: "admin", displayName: "LetsRenew admin" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        timeout: 60000,
+        attestation: "none",
+        authenticatorSelection: {
+          residentKey: "required",
+          userVerification: "required",
+        },
+      },
+      "POST /api/profile/passkeys/registration/verify": { id: "AQ", name: "Laptop" },
+    });
+    Object.defineProperty(navigator, "credentials", {
+      configurable: true,
+      value: {
+        create: vi.fn().mockResolvedValue(fakeCredential),
+        get: vi.fn(),
+      },
+    });
+    vi.stubGlobal("PublicKeyCredential", class {});
+    try {
+      const wrapper = await mountApp("test-token", "/settings/profile");
+      await field(wrapper, "Passkey name").setValue("Laptop");
+      await wrapper.findAll("form")[1].trigger("submit");
+      await flushPromises();
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/profile/passkeys/registration/verify",
+        expect.objectContaining({ method: "POST" }),
+      );
+      expect(bodyOf(fetchMock, "/api/profile/passkeys/registration/verify")).toMatchObject({
+        name: "Laptop",
+        credential: {
+          id: "passkey-id",
+          type: "public-key",
+          response: { attestationObject: "AQID", transports: ["internal"] },
+        },
+      });
+      expect(toast.success).toHaveBeenCalledWith("Passkey added.");
+      expect(handlers["/api/profile"]).toEqual({ passkeys: [] });
+    } finally {
+      Object.defineProperty(navigator, "credentials", {
+        configurable: true,
+        value: originalCredentials,
+      });
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("opens on Let's Encrypt and moves between sections with the tabs", async () => {
     installFetch();
     const wrapper = await mountApp("test-token", "/settings");

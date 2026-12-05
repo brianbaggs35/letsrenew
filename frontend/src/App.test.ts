@@ -36,7 +36,7 @@ describe("LetsRenew app", () => {
     handlers["/api/login"] = response({ detail: "Incorrect password" }, 401);
     const wrapper = await mountApp();
     expect(wrapper.text()).toContain("Welcome back");
-    expect(wrapper.text()).toContain("make up");
+    expect(wrapper.text()).toContain("admin password");
     await login(wrapper);
     expect(wrapper.get('[role="alert"]').text()).toContain("Incorrect password");
 
@@ -49,6 +49,57 @@ describe("LetsRenew app", () => {
     expect(wrapper.text()).toContain("Your certificates");
     expect(sessionStorage.getItem("letsrenew-token")).toBe("test-token");
     expect(wrapper.text()).toContain("No certificates tracked yet.");
+  });
+
+  it("signs in with a passkey when browser WebAuthn is available", async () => {
+    const originalCredentials = navigator.credentials;
+    const byte = new Uint8Array([1, 2, 3]).buffer;
+    const { fetchMock } = installFetch({
+      "POST /api/passkeys/authentication/options": {
+        challenge: "AQ",
+        rpId: "localhost",
+        timeout: 60000,
+        userVerification: "required",
+      },
+      "POST /api/passkeys/authentication/verify": { token: "passkey-session" },
+    });
+    Object.defineProperty(navigator, "credentials", {
+      configurable: true,
+      value: {
+        create: vi.fn(),
+        get: vi.fn().mockResolvedValue({
+          id: "passkey-id",
+          rawId: byte,
+          type: "public-key",
+          authenticatorAttachment: "platform",
+          response: {
+            clientDataJSON: byte,
+            authenticatorData: byte,
+            signature: byte,
+            userHandle: null,
+          },
+        }),
+      },
+    });
+    vi.stubGlobal("PublicKeyCredential", class {});
+    try {
+      const wrapper = await mountApp();
+      expect(wrapper.text()).toContain("Sign in with a passkey");
+      await wrapper.get('button[aria-label="Sign in with a passkey"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.text()).toContain("Your certificates");
+    } finally {
+      Object.defineProperty(navigator, "credentials", {
+        configurable: true,
+        value: originalCredentials,
+      });
+      vi.unstubAllGlobals();
+    }
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/passkeys/authentication/verify",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(sessionStorage.getItem("letsrenew-token")).toBe("passkey-session");
   });
 
   it("loads certificates, shows expiration states, and supports renew and delete", async () => {
