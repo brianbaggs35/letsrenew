@@ -2,6 +2,7 @@
 
 ## 1.0.7
 
+- Browse existing local or remote certificates, prefill their domains, and set up LetsRenew-managed renewal with automatic deployment (LR-44).
 - Update the application version to 1.0.7 (LR-45).
 - Add a Profile page for changing the admin password and managing passkeys (LR-42).
 

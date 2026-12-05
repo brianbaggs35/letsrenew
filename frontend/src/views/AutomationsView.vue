@@ -171,6 +171,7 @@ async function removeAutomation() {
         :certificate="editing"
         :remote-connections="workspace.remoteConnections.value"
         :submit="saveWorkflow"
+        :browse-files="workspace.browseFiles"
         @close="editingId = null"
       />
     </div>

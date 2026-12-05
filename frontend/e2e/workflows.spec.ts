@@ -231,6 +231,16 @@ async function mockApi(page: Page, options: MockOptions = {}) {
       await route.fulfill({ json: workspaceSettings });
     } else if (method === "GET" && path === "/api/remote-connections") {
       await route.fulfill({ json: remoteConnections });
+    } else if (method === "POST" && path === "/api/certificates/inspect") {
+      await route.fulfill({
+        json: {
+          name: "test.example",
+          domains: ["test.example", "www.test.example"],
+          issued_at: "2026-09-01T00:00:00Z",
+          expires_at: "2026-12-30T00:00:00Z",
+          issuer: "Let's Encrypt",
+        },
+      });
     } else if (method === "POST" && path === "/api/certificates/renew-many") {
       if (options.renewDelayMs) {
         await new Promise((resolve) => setTimeout(resolve, options.renewDelayMs));
@@ -674,7 +684,7 @@ test("import existing local and trusted remote certificates for monitoring", asy
   await page.getByLabel("Label").fill("local-watch");
   await page.getByLabel("Certificate file path").fill("/etc/ssl/local/fullchain.pem");
   await page.getByLabel("Private key file path").fill("/etc/ssl/local/privkey.pem");
-  await page.getByRole("button", { name: "Add certificate" }).click();
+  await page.getByRole("button", { name: "Track only" }).click();
   await expect(page).toHaveURL(/#\/certificates$/);
 
   await page.goto("/#/certificates/new");
@@ -684,7 +694,7 @@ test("import existing local and trusted remote certificates for monitoring", asy
   await page
     .getByLabel("Certificate path on the remote machine")
     .fill("/etc/ssl/remote/fullchain.pem");
-  await page.getByRole("button", { name: "Add certificate" }).click();
+  await page.getByRole("button", { name: "Track only" }).click();
   await expect(page).toHaveURL(/#\/certificates$/);
 
   const imports = requests.filter((request) => request.path === "/api/certificates/import");
@@ -702,6 +712,51 @@ test("import existing local and trusted remote certificates for monitoring", asy
     cert_path: "/etc/ssl/remote/fullchain.pem",
     key_path: null,
     remote_connection_id: 7,
+  });
+});
+
+test("adopt an existing certificate for managed renewal and deploy the replacement", async ({
+  page,
+}) => {
+  const requests = await mockApi(page, { providers: [provider] });
+  await signIn(page);
+  await page.goto("/#/certificates/new");
+
+  const existingForm = page.locator("form").nth(1);
+  await existingForm.getByLabel("Label").fill("test.example");
+  await existingForm
+    .getByLabel("Certificate file path")
+    .fill("/certificates/live/test/fullchain.pem");
+  await existingForm.getByRole("button", { name: "Set up automatic renewal" }).click();
+
+  const adoptionForm = page.locator("form").first();
+  await adoptionForm.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(adoptionForm.getByLabel("Certificate name")).toHaveValue("test.example");
+  await expect(adoptionForm.getByLabel("Domains")).toHaveValue("test.example\nwww.test.example");
+  await adoptionForm.getByRole("button", { name: "Next", exact: true }).click();
+  await adoptionForm.getByRole("button", { name: "Next", exact: true }).click();
+  await adoptionForm.getByLabel("DNS provider").selectOption("1");
+  await adoptionForm.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(
+    adoptionForm.getByText(
+      "LetsRenew will obtain a new certificate and keep renewing it automatically.",
+    ),
+  ).toBeVisible();
+  await adoptionForm.getByRole("button", { name: "Issue and set up renewal" }).click();
+
+  await expect(page).toHaveURL(/#\/certificates$/);
+  const inspection = requests.find((request) => request.path === "/api/certificates/inspect");
+  expect(JSON.parse(inspection?.body ?? "{}")).toMatchObject({
+    cert_path: "/certificates/live/test/fullchain.pem",
+    location: "local",
+  });
+  const issue = requests.find((request) => request.path === "/api/certificates/issue");
+  expect(JSON.parse(issue?.body ?? "{}")).toMatchObject({
+    name: "test.example",
+    domains: ["test.example", "www.test.example"],
+    provider_id: 1,
+    location: "local",
+    deploy_path: "/deploy/test.example",
   });
 });
 
