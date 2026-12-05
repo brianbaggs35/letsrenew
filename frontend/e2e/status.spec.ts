@@ -7,7 +7,7 @@ const services = [
   {
     name: "LetsRenew",
     status: "operational",
-    version: "1.0.6",
+    version: "1.0.7",
     detail: "The application is responding.",
   },
   {

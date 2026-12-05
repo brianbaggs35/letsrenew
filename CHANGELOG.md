@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.7
+
+- Update the application version to 1.0.7 (LR-45).
+
 ## 1.0.6
 
 - Add a Status page with live service health and application, PostgreSQL, nginx, Python and Certbot versions (LR-37).
