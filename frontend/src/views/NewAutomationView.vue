@@ -31,6 +31,7 @@ async function createAutomation(body: unknown) {
       :remote-connections="workspace.remoteConnections.value"
       :default-email="workspace.settings.value.acme_email"
       :submit="createAutomation"
+      :browse-files="workspace.browseFiles"
     />
   </div>
 </template>

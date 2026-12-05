@@ -11,7 +11,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import type { CertificateLocation, Provider, RemoteConnection } from "@/lib/types";
+import type {
+  CertificateAdoption,
+  CertificateLocation,
+  Provider,
+  RemoteConnection,
+} from "@/lib/types";
+import type { BrowseResult } from "@/lib/types";
 
 const props = defineProps<{
   providers: Provider[];
@@ -20,15 +26,30 @@ const props = defineProps<{
   defaultEmail: string;
   submit: (body: unknown) => Promise<boolean>;
   mode?: "certificate" | "automation";
+  adoption?: CertificateAdoption;
+  browseFiles?: (
+    path: string,
+    remoteConnectionId: number | null,
+    directoriesOnly: boolean,
+    purpose?: "certificate" | "deployment",
+  ) => Promise<BrowseResult>;
 }>();
+const emit = defineEmits<{ cancel: [] }>();
+const adopting = computed(() => Boolean(props.adoption));
 const automationMode = computed(() => props.mode === "automation");
 const sectionTitle = computed(() =>
-  automationMode.value ? "Create an automatic renewal" : "Issue with Let's Encrypt",
+  adopting.value
+    ? "Set up automatic renewal"
+    : automationMode.value
+      ? "Create an automatic renewal"
+      : "Issue with Let's Encrypt",
 );
 const sectionDescription = computed(() =>
-  automationMode.value
-    ? "Let's Renew issues this certificate, renews it automatically and runs its copy workflow after renewal."
-    : "Validated over DNS, so it works for wildcards and private hosts.",
+  adopting.value
+    ? "LetsRenew will issue a new certificate for these domains and deploy it to your chosen destination. Your existing certificate and renewal setup stay untouched."
+    : automationMode.value
+      ? "Let's Renew issues this certificate, renews it automatically and runs its copy workflow after renewal."
+      : "Validated over DNS, so it works for wildcards and private hosts.",
 );
 
 const steps = ["Location", "General", "Verification", "Review"] as const;
@@ -37,15 +58,15 @@ const problem = ref("");
 const busy = ref(false);
 
 const form = ref({
-  name: "",
-  domains: "",
+  name: props.adoption?.name ?? "",
+  domains: props.adoption?.domains.join("\n") ?? "",
   email: "",
   provider_id: 0,
-  location: "local" as CertificateLocation,
-  deploy_path: "/deploy",
+  location: (props.adoption?.location ?? "local") as CertificateLocation,
+  deploy_path: props.adoption ? `/deploy/${props.adoption.name}` : "/deploy",
   serve_app: false,
-  remote_connection_id: 0,
-  remote_deploy_path: "",
+  remote_connection_id: props.adoption?.remote_connection_id ?? 0,
+  remote_deploy_path: props.adoption ? `/etc/ssl/letsrenew/${props.adoption.name}` : "",
 });
 
 // Only enabled providers can verify a new certificate; disabled ones stay saved.
@@ -139,7 +160,8 @@ const summary = computed(() => [
         v-if="current === 0"
         v-model="form"
         :remote-connections="remoteConnections"
-        allow-serve-app
+        :allow-serve-app="!adopting"
+        :browse-files="browseFiles"
       />
 
       <div v-else-if="current === 1" class="grid gap-4">
@@ -210,7 +232,12 @@ const summary = computed(() => [
       </div>
 
       <div v-else class="grid gap-4">
-        <p v-if="automationMode" class="text-muted-foreground text-sm">
+        <p v-if="adopting" class="text-muted-foreground text-sm">
+          LetsRenew will obtain a new certificate and keep renewing it automatically. After
+          confirming it works at the selected destination, update your web server to use these
+          files; the old certificate is not modified.
+        </p>
+        <p v-else-if="automationMode" class="text-muted-foreground text-sm">
           Check the details. The certificate will renew automatically when it approaches expiry. The
           selected copy destination runs after issue and each renewal.
         </p>
@@ -224,20 +251,39 @@ const summary = computed(() => [
       <p v-if="problem" role="alert" class="text-destructive text-sm">{{ problem }}</p>
 
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <Button type="button" variant="outline" :disabled="current === 0 || busy" @click="back">
+        <Button
+          v-if="adopting && current === 0"
+          type="button"
+          variant="outline"
+          :disabled="busy"
+          @click="emit('cancel')"
+        >
+          Cancel
+        </Button>
+        <Button
+          v-if="!(adopting && current === 0)"
+          type="button"
+          variant="outline"
+          :disabled="current === 0 || busy"
+          @click="back"
+        >
           Back
         </Button>
         <Button v-if="!last" type="submit">Next</Button>
         <Button v-else type="submit" :disabled="busy">
           <LoaderCircle v-if="busy" class="animate-spin" aria-hidden="true" />
           {{
-            automationMode
+            adopting
               ? busy
-                ? "Creating automation…"
-                : "Create automation"
-              : busy
-                ? "Issuing certificate…"
-                : "Issue certificate"
+                ? "Setting up renewal…"
+                : "Issue and set up renewal"
+              : automationMode
+                ? busy
+                  ? "Creating automation…"
+                  : "Create automation"
+                : busy
+                  ? "Issuing certificate…"
+                  : "Issue certificate"
           }}
         </Button>
       </div>

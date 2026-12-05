@@ -8,11 +8,18 @@ import WizardProgress from "@/components/wizard/WizardProgress.vue";
 import { Button } from "@/components/ui/button";
 import { destinationProblem } from "@/lib/destination";
 import type { Certificate, DestinationForm, RemoteConnection } from "@/lib/types";
+import type { BrowseResult } from "@/lib/types";
 
 const props = defineProps<{
   certificate: Certificate;
   remoteConnections: RemoteConnection[];
   submit: (body: unknown) => Promise<boolean>;
+  browseFiles?: (
+    path: string,
+    remoteConnectionId: number | null,
+    directoriesOnly: boolean,
+    purpose?: "certificate" | "deployment",
+  ) => Promise<BrowseResult>;
 }>();
 const emit = defineEmits<{ close: [] }>();
 
@@ -89,6 +96,7 @@ const summary = computed(() => [
         v-if="current === 0"
         v-model="form"
         :remote-connections="remoteConnections"
+        :browse-files="browseFiles"
       />
       <div v-else class="grid gap-4">
         <DescriptionList :items="summary" />

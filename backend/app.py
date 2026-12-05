@@ -12,6 +12,7 @@ import secrets
 import shutil
 import socket
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,7 @@ import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -69,6 +70,7 @@ REMOTE_NOT_FOUND = "Remote connection not found"
 PASSKEY_AUTHENTICATION_FAILED = "Passkey authentication failed"
 SSH_TIMEOUT = 15
 CERTIFICATES_DIR = Path(os.environ.get("CERTIFICATES_DIR", "/certificates"))
+DEPLOY_DIR = Path(os.environ.get("DEPLOY_DIR", "/deploy"))
 CREDENTIALS_DIR = Path(tempfile.gettempdir()) / "letsrenew-credentials"
 PASSWORD = os.environ.get("APP_PASSWORD", "")
 KEY = os.environ.get("APP_ENCRYPTION_KEY", "")
@@ -924,6 +926,13 @@ def deploy_remote_certificate(
 
 
 def read_remote_certificate(connection_id: int, remote_path: str) -> dict[str, str]:
+    certificate = load_remote_certificate(connection_id, remote_path)
+    return certificate_summary(certificate)
+
+
+def load_remote_certificate(connection_id: int, remote_path: str) -> x509.Certificate:
+    if not re.fullmatch(REMOTE_PATH_PATTERN, remote_path):
+        raise HTTPException(422, "The certificate path on the remote machine must be absolute")
     with ssh_session(load_trusted_connection(connection_id)) as client, client.open_sftp() as sftp:
         try:
             with sftp.open(remote_path, "rb") as handle:
@@ -931,7 +940,7 @@ def read_remote_certificate(connection_id: int, remote_path: str) -> dict[str, s
         except OSError as exc:
             raise HTTPException(422, f"Could not read {remote_path} on the remote machine") from exc
     try:
-        return certificate_summary(x509.load_pem_x509_certificate(contents))
+        return x509.load_pem_x509_certificate(contents)
     except ValueError as exc:
         raise HTTPException(422, "The remote file is not a valid PEM certificate") from exc
 
@@ -1136,15 +1145,18 @@ REMOTE_PATH_PATTERN = r"^/[^\x00]*$"
 MANAGED_CERTIFICATE_SQL = "SELECT * FROM certificates WHERE id = %s AND managed"
 
 
-class ImportInput(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
+class CertificateSourceInput(BaseModel):
     # A local certificate is a path inside the mounted certificate directory; a remote one is a
     # path on the machine behind `remote_connection_id`.
     cert_path: str
-    key_path: str | None = None
-    deploy_path: str | None = None
     location: Literal["local", "remote"] = "local"
     remote_connection_id: int | None = None
+
+
+class ImportInput(CertificateSourceInput):
+    name: str = Field(min_length=1, max_length=100)
+    key_path: str | None = None
+    deploy_path: str | None = None
 
 
 class IssueInput(BaseModel):
@@ -1421,6 +1433,116 @@ def list_certificates():
     return [certificate_details(row) for row in rows]
 
 
+def browse_local_directory(
+    path: str, directories_only: bool, deployment: bool = False
+) -> dict[str, Any]:
+    directory_root = DEPLOY_DIR if deployment else CERTIFICATES_DIR
+    try:
+        root = os.path.realpath(directory_root, strict=True)
+    except (OSError, RuntimeError) as exc:
+        message = (
+            "The mounted deployment directory is unavailable"
+            if deployment
+            else "The mounted certificate directory is unavailable"
+        )
+        raise HTTPException(422, message) from exc
+    if path:
+        try:
+            relative = PurePath(path).relative_to(PurePath(root))
+        except ValueError as exc:
+            raise HTTPException(422, "A path is outside the mounted directory") from exc
+        if ".." in relative.parts:
+            raise HTTPException(422, "A path is outside the mounted directory")
+        requested = str(Path(root, *relative.parts))
+    else:
+        requested = root
+    try:
+        resolved = os.path.realpath(requested, strict=True)
+        if os.path.commonpath((root, resolved)) != root:
+            raise HTTPException(422, "A path is outside the mounted certificate directory")
+        if not os.path.isdir(resolved):
+            raise HTTPException(422, "The selected path is not a directory")
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(422, "The selected directory is not readable") from exc
+
+    entries = []
+    try:
+        for item in Path(resolved).iterdir():
+            is_directory = item.is_dir()
+            if directories_only and not is_directory:
+                continue
+            if not directories_only and not is_directory:
+                if item.suffix.lower() not in {".pem", ".crt", ".cer", ".key"}:
+                    continue
+            entries.append(
+                {
+                    "name": item.name,
+                    "path": str(item),
+                    "is_directory": is_directory,
+                }
+            )
+    except OSError as exc:
+        raise HTTPException(422, "The selected directory is not readable") from exc
+    entries.sort(key=lambda entry: (not entry["is_directory"], entry["name"].lower()))
+    parent = str(Path(resolved).parent)
+    if os.path.commonpath((root, parent)) != root:
+        parent = root
+    return {"path": resolved, "parent": parent, "entries": entries}
+
+
+def browse_remote_directory(
+    connection_id: int, path: str, directories_only: bool
+) -> dict[str, Any]:
+    if not re.fullmatch(REMOTE_PATH_PATTERN, path):
+        raise HTTPException(422, "The remote directory path must be absolute")
+    with ssh_session(load_trusted_connection(connection_id)) as client, client.open_sftp() as sftp:
+        try:
+            normalized = sftp.normalize(path)
+            attributes = sftp.listdir_attr(normalized)
+        except OSError as exc:
+            raise HTTPException(422, f"Could not browse {path} on the remote machine") from exc
+
+    entries = []
+    for attribute in attributes:
+        is_directory = stat.S_ISDIR(attribute.st_mode or 0)
+        if directories_only and not is_directory:
+            continue
+        if not directories_only and not is_directory:
+            suffix = (
+                "." + attribute.filename.rsplit(".", 1)[-1].lower()
+                if "." in attribute.filename
+                else ""
+            )
+            if suffix not in {".pem", ".crt", ".cer", ".key"}:
+                continue
+        child = f"{normalized.rstrip('/')}/{attribute.filename}"
+        entries.append({"name": attribute.filename, "path": child, "is_directory": is_directory})
+    entries.sort(key=lambda entry: (not entry["is_directory"], entry["name"].lower()))
+    parent = normalized.rstrip("/").rsplit("/", 1)[0] or "/"
+    return {"path": normalized, "parent": parent, "entries": entries}
+
+
+@app.get(
+    "/api/files/browse",
+    responses={
+        404: {"description": "The remote connection does not exist"},
+        409: {"description": "The remote connection's host key is not trusted yet"},
+        422: {"description": "The directory is outside the allowed area or unreadable"},
+        502: {"description": "The remote machine could not be reached or refused the login"},
+    },
+)
+@app.get("/api/certificates/browse")
+def browse_files(
+    path: str = "",
+    remote_connection_id: int | None = None,
+    directories_only: bool = False,
+    purpose: Literal["certificate", "deployment"] = "certificate",
+):
+    if remote_connection_id is not None:
+        return browse_remote_directory(remote_connection_id, path or "/", directories_only)
+    return browse_local_directory(path, directories_only, purpose == "deployment")
+
+
 def automation_query(connection: psycopg.Connection[DictRow], automation_id: int) -> DictRow | None:
     return connection.execute(
         """SELECT renewal_automations.id AS automation_id,
@@ -1467,6 +1589,47 @@ def get_automation(automation_id: int):
     if row is None:
         raise HTTPException(404, RENEWAL_AUTOMATION_NOT_FOUND)
     return renewal_automation_details(row)
+
+
+@app.post(
+    "/api/certificates/inspect",
+    responses={
+        404: {"description": "The remote connection does not exist"},
+        409: {"description": "The remote connection's host key is not trusted yet"},
+        422: {"description": "The certificate is outside the mounted directory or unreadable"},
+        502: {"description": "The remote machine could not be reached or refused the login"},
+    },
+)
+def inspect_certificate(data: CertificateSourceInput):
+    if data.location == "remote":
+        if data.remote_connection_id is None:
+            raise HTTPException(422, "Choose the remote connection that holds the certificate")
+        certificate = load_remote_certificate(data.remote_connection_id, data.cert_path)
+    else:
+        cert_path = resolve_certificate_path(data.cert_path)
+        try:
+            contents = cert_path.read_bytes()
+        except OSError as exc:
+            raise HTTPException(422, "Certificate path must be a readable file") from exc
+        try:
+            certificate = x509.load_pem_x509_certificate(contents)
+        except ValueError as exc:
+            raise HTTPException(422, "File is not a valid PEM certificate") from exc
+
+    try:
+        domains = certificate.extensions.get_extension_for_class(
+            x509.SubjectAlternativeName
+        ).value.get_values_for_type(x509.DNSName)
+    except x509.ExtensionNotFound:
+        common_name = certificate.subject.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)
+        domains = [str(common_name[0].value)] if common_name else []
+    domains = list(dict.fromkeys(domain.lower() for domain in domains))
+    name = next((domain.removeprefix("*.") for domain in domains), "certificate")
+    return {
+        "name": name,
+        "domains": domains,
+        **certificate_summary(certificate),
+    }
 
 
 @app.post(

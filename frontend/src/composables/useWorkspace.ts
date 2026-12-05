@@ -10,6 +10,8 @@ import type {
   RenewalAutomation,
   RenewResult,
   Settings,
+  BrowseResult,
+  CertificateInspection,
 } from "@/lib/types";
 
 /** The certificates, DNS providers and provider catalog, and the actions that change them. */
@@ -63,6 +65,17 @@ export function useWorkspace(session: Session) {
 
   const send = (url: string, method: string, body?: unknown) =>
     session.api(url, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+  const browseFiles = (
+    path: string,
+    remoteConnectionId: number | null,
+    directoriesOnly: boolean,
+    purpose: "certificate" | "deployment" = "certificate",
+  ) =>
+    session.api<BrowseResult>(
+      `/api/files/browse?path=${encodeURIComponent(path)}&directories_only=${directoriesOnly}` +
+        `&purpose=${purpose}` +
+        (remoteConnectionId ? `&remote_connection_id=${remoteConnectionId}` : ""),
+    );
 
   return {
     session,
@@ -74,6 +87,7 @@ export function useWorkspace(session: Session) {
     remoteConnections,
     loading,
     load,
+    browseFiles,
     renew: (id: number) =>
       perform(
         () => send(`/api/certificates/${id}/renew`, "POST"),
@@ -147,6 +161,17 @@ export function useWorkspace(session: Session) {
         () => send("/api/certificates/import", "POST", body),
         "Certificate added for expiration monitoring.",
       ),
+    inspectCertificate: async (body: unknown) => {
+      try {
+        return await session.api<CertificateInspection>("/api/certificates/inspect", {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+      } catch (reason) {
+        toast.error(errorMessage(reason));
+        return null;
+      }
+    },
     saveSettings: (body: Settings) =>
       perform(() => send("/api/settings", "PUT", body), "Settings saved."),
     saveRemoteConnection: (id: number | null, body: unknown) =>

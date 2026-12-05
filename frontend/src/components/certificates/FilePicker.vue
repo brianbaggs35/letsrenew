@@ -1,0 +1,121 @@
+<script setup lang="ts">
+import { ref, watch } from "vue";
+import { ChevronLeft, Folder, File, LoaderCircle } from "@lucide/vue";
+import { toast } from "vue-sonner";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { errorMessage } from "@/composables/useSession";
+import type { BrowseResult } from "@/lib/types";
+
+const props = defineProps<{
+  label: string;
+  remoteConnectionId?: number;
+  directoriesOnly?: boolean;
+  purpose?: "certificate" | "deployment";
+  browse: (
+    path: string,
+    remoteConnectionId: number | null,
+    directoriesOnly: boolean,
+    purpose?: "certificate" | "deployment",
+  ) => Promise<BrowseResult>;
+}>();
+
+const model = defineModel<string>({ required: true });
+const open = ref(false);
+const result = ref<BrowseResult | null>(null);
+const loading = ref(false);
+
+async function loadDirectory(path = "") {
+  loading.value = true;
+  try {
+    result.value = await props.browse(
+      path,
+      props.remoteConnectionId ?? null,
+      props.directoriesOnly ?? false,
+      props.purpose ?? "certificate",
+    );
+  } catch (reason) {
+    toast.error(errorMessage(reason));
+  } finally {
+    loading.value = false;
+  }
+}
+
+watch(open, (isOpen) => {
+  if (isOpen) void loadDirectory(props.remoteConnectionId ? "/" : "");
+});
+
+function choose(entry?: BrowseResult["entries"][number]) {
+  if (entry?.is_directory) {
+    void loadDirectory(entry.path);
+    return;
+  }
+  model.value = entry ? entry.path : (result.value?.path ?? model.value);
+  open.value = false;
+}
+</script>
+
+<template>
+  <Dialog v-model:open="open">
+    <DialogTrigger as-child>
+      <Button type="button" variant="outline" size="sm">Browse</Button>
+    </DialogTrigger>
+    <DialogContent class="max-h-[80vh] overflow-hidden sm:max-w-xl">
+      <DialogHeader>
+        <DialogTitle>Browse {{ label }}</DialogTitle>
+        <DialogDescription>
+          Choose a folder or certificate file from the available machine.
+        </DialogDescription>
+      </DialogHeader>
+      <div class="border rounded-md">
+        <div class="flex items-center gap-2 border-b p-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            :disabled="loading || !result?.parent"
+            @click="loadDirectory(result?.parent)"
+          >
+            <ChevronLeft class="size-4" />
+            <span class="sr-only">Parent folder</span>
+          </Button>
+          <code class="min-w-0 flex-1 truncate text-xs">{{ result?.path || "Loading..." }}</code>
+        </div>
+        <div class="max-h-80 min-h-40 overflow-y-auto p-2">
+          <div v-if="loading" class="flex h-36 items-center justify-center">
+            <LoaderCircle class="size-5 animate-spin" />
+          </div>
+          <div v-else-if="result && result.entries.length" class="grid gap-1">
+            <button
+              v-for="entry in result.entries"
+              :key="entry.path"
+              type="button"
+              class="hover:bg-accent flex w-full items-center gap-2 rounded-md px-3 py-2 text-left"
+              @click="choose(entry)"
+            >
+              <Folder v-if="entry.is_directory" class="size-4 shrink-0" />
+              <File v-else class="size-4 shrink-0" />
+              <span class="truncate">{{ entry.name }}</span>
+            </button>
+          </div>
+          <p v-else class="text-muted-foreground py-12 text-center text-sm">
+            This folder has no available items.
+          </p>
+        </div>
+      </div>
+      <DialogFooter v-if="directoriesOnly">
+        <Button type="button" variant="secondary" :disabled="loading" @click="choose()">
+          Choose this folder
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+</template>

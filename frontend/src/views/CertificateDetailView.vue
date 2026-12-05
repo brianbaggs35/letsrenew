@@ -167,6 +167,7 @@ async function remove() {
           :certificate="certificate"
           :remote-connections="workspace.remoteConnections.value"
           :submit="saveDestination"
+          :browse-files="workspace.browseFiles"
           @close="changingDestination = false"
         />
       </template>
