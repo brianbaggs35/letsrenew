@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Container healthcheck: GET /api/health through nginx on the TLS port.
+"""Container healthcheck: verify the database and API auth gate through nginx on TLS.
 
 It connects to this container's own nginx, but checks the certificate the way a browser does,
 for the name people browse to: the one Let's Renew issued for itself, or the self-signed one it
-makes when there isn't one. So an expired certificate, or one for another name, makes the
-container unhealthy too.
+makes when there isn't one. It verifies database availability directly and checks that the API
+responds, without relying on an admin password that can be changed after first run.
 """
 
 import http.client
@@ -14,10 +14,15 @@ import socket
 import ssl
 import sys
 
+import psycopg
+
 PORT = 8443
 # The certificate nginx is serving, put here by install-certificate.sh when the container starts
 # and again whenever a renewed certificate is loaded.
 CERTIFICATE = "/run/letsrenew/tls/cert.pem"
+DATABASE_URL = os.environ.get(
+    "LETSRENEW_DATABASE_URL", "host=/run/postgresql dbname=letsrenew user=letsrenew"
+)
 
 
 class LoopbackConnection(http.client.HTTPSConnection):
@@ -33,6 +38,10 @@ class LoopbackConnection(http.client.HTTPSConnection):
 
 
 def healthy() -> bool:
+    with psycopg.connect(DATABASE_URL, connect_timeout=2) as database:
+        if database.execute("SELECT 1").fetchone() != (1,):
+            return False
+
     context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     # The certificate being served is the trust anchor, which also works for a leaf certificate.
@@ -41,11 +50,10 @@ def healthy() -> bool:
     server_name = os.environ.get("LETSRENEW_SERVER_NAME") or "localhost"
     connection = LoopbackConnection(server_name, context)
     try:
-        connection.request(
-            "GET", "/api/health", headers={"Authorization": f"Bearer {os.environ['APP_PASSWORD']}"}
-        )
+        connection.request("GET", "/api/health")
         response = connection.getresponse()
-        return response.status == 200 and json.load(response).get("status") == "ok"
+        body = json.load(response)
+        return response.status == 401 and body.get("detail") == "Authentication required"
     finally:
         connection.close()
 
