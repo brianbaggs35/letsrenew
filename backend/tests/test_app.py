@@ -895,6 +895,7 @@ def test_delete_certificate_and_health(client):
     assert outcome.status_code == 200
     outcome = client.delete("/api/certificates/999", headers=auth())
     assert outcome.status_code == 404
+    assert client.get("/api/health").status_code == 401
     assert client.get("/api/health", headers=auth()).json() == {
         "status": "ok",
         "version": application.APP_VERSION,

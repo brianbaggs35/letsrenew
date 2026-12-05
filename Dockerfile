@@ -120,6 +120,6 @@ ENV LETSRENEW_RELEASE=${RELEASE}
 VOLUME ["/data"]
 EXPOSE 8080 8443
 # Checks the whole path (nginx, TLS, API, database), not just the API process.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD ["python", "/app/docker/healthcheck.py"]
 ENTRYPOINT ["/app/docker/entrypoint.sh"]
