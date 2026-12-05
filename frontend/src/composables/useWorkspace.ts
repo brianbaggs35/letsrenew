@@ -65,6 +65,7 @@ export function useWorkspace(session: Session) {
     session.api(url, { method, body: body === undefined ? undefined : JSON.stringify(body) });
 
   return {
+    session,
     certificates,
     automations,
     providers,

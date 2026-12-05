@@ -11,6 +11,7 @@ import StatusView from "@/views/StatusView.vue";
 import DnsProvidersSettings from "@/components/settings/DnsProvidersSettings.vue";
 import LetsEncryptSettings from "@/components/settings/LetsEncryptSettings.vue";
 import RemoteConnectionsSettings from "@/components/settings/RemoteConnectionsSettings.vue";
+import ProfileSettings from "@/components/settings/ProfileSettings.vue";
 
 /**
  * The app's pages. Hash URLs (`/#/settings`) keep every address working without the web server
@@ -38,6 +39,7 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
         redirect: "/settings/letsencrypt",
         children: [
           { path: "letsencrypt", name: "settings-letsencrypt", component: LetsEncryptSettings },
+          { path: "profile", name: "settings-profile", component: ProfileSettings },
           {
             path: "dns-providers",
             name: "settings-dns-providers",

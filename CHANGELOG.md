@@ -3,6 +3,7 @@
 ## 1.0.7
 
 - Update the application version to 1.0.7 (LR-45).
+- Add a Profile page for changing the admin password and managing passkeys (LR-42).
 
 ## 1.0.6
 

@@ -9,6 +9,7 @@ const router = useRouter();
 
 const sections = [
   { key: "letsencrypt", label: "Let's Encrypt" },
+  { key: "profile", label: "Profile" },
   { key: "dns-providers", label: "DNS providers" },
   { key: "remote-connections", label: "Remote connections" },
 ];

@@ -7,7 +7,7 @@ async function signIn(page: Page) {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
   await page.getByLabel("Admin password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Your certificates at a glance." })).toBeVisible();
 }
 
@@ -75,6 +75,105 @@ test("the Let's Encrypt settings are saved and kept", async ({ page }) => {
   await expect(page.getByLabel("Account email")).toHaveValue("admin@example.com");
   await expect(page.getByLabel("Renew this many days before expiry")).toHaveValue("21");
   await expect(page.getByRole("switch", { name: "Use the staging environment" })).toBeChecked();
+});
+
+test("the admin can change their password and register a passkey", async ({ page }) => {
+  const registeredPasskeys: { id: string; name: string; created_at: string }[] = [];
+  await page.route("**/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const responses: Record<string, unknown> = {
+      "/api/login": { token: "admin-session-token" },
+      "/api/certificates": [],
+      "/api/automations": [],
+      "/api/providers": [],
+      "/api/providers/catalog": [],
+      "/api/settings": { acme_email: "", acme_staging: false, renew_before_days: 30 },
+      "/api/remote-connections": [],
+    };
+    return route.fulfill({ json: responses[path] ?? {} });
+  });
+  await page.addInitScript(() => {
+    const bytes = new Uint8Array([1, 2, 3]).buffer;
+    Object.defineProperty(window, "PublicKeyCredential", {
+      configurable: true,
+      value: class {},
+    });
+    Object.defineProperty(navigator, "credentials", {
+      configurable: true,
+      value: {
+        create: async () => ({
+          id: "laptop-passkey",
+          rawId: bytes,
+          type: "public-key",
+          authenticatorAttachment: "platform",
+          response: {
+            clientDataJSON: bytes,
+            attestationObject: bytes,
+            getTransports: () => ["internal"],
+          },
+        }),
+        get: async () => null,
+      },
+    });
+  });
+  await page.route("**/api/profile", (route) =>
+    route.fulfill({ json: { passkeys: registeredPasskeys } }),
+  );
+  await page.route("**/api/profile/password", (route) =>
+    route.fulfill({ json: { token: "updated-session-token" } }),
+  );
+  await page.route("**/api/profile/passkeys/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/registration/options")) {
+      await route.fulfill({
+        json: {
+          challenge: "AQ",
+          rp: { id: "localhost", name: "Let's Renew" },
+          user: { id: "AQ", name: "admin", displayName: "LetsRenew admin" },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          timeout: 60000,
+          attestation: "none",
+          authenticatorSelection: {
+            residentKey: "required",
+            userVerification: "required",
+          },
+        },
+      });
+    } else if (path.endsWith("/registration/verify")) {
+      registeredPasskeys.push({
+        id: "laptop-passkey",
+        name: route.request().postDataJSON().name,
+        created_at: "2026-12-05T00:00:00Z",
+      });
+      await route.fulfill({
+        json: { id: "laptop-passkey", name: "Laptop" },
+      });
+    } else if (route.request().method() === "DELETE") {
+      registeredPasskeys.length = 0;
+      await route.fulfill({ json: { deleted: true } });
+    } else {
+      await route.fallback();
+    }
+  });
+
+  await signIn(page);
+  await openFromMenu(page, "Settings");
+  await page.getByRole("tab", { name: "Profile" }).click();
+  await page.getByLabel("Current password").fill(password);
+  await page.getByLabel("New password", { exact: true }).fill("a-new-password-with-12-chars");
+  await page.getByLabel("Confirm new password").fill("a-new-password-with-12-chars");
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(
+    page.getByText("Password changed. Your other sessions have been signed out."),
+  ).toBeVisible();
+
+  await page.getByLabel("Passkey name").fill("Laptop");
+  await page.getByRole("button", { name: "Add passkey" }).click();
+  const passkey = page.getByRole("listitem").filter({ hasText: "Laptop" });
+  await expect(passkey).toBeVisible();
+  await passkey.getByRole("button", { name: "Remove Laptop" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove passkey" }).click();
+  await expect(page.getByText("No passkeys registered.")).toBeVisible();
 });
 
 test("a remote connection is saved without exposing its secrets, then removed", async ({
@@ -252,6 +351,7 @@ for (const width of [320, 390, 768, 1280]) {
       "/#/automations",
       "/#/automations/new",
       "/#/settings/letsencrypt",
+      "/#/settings/profile",
       "/#/settings/dns-providers",
       "/#/settings/remote-connections",
     ]) {
@@ -280,6 +380,7 @@ for (const scheme of ["light", "dark"] as const) {
       "/#/automations",
       "/#/automations/new",
       "/#/settings/letsencrypt",
+      "/#/settings/profile",
       "/#/settings/dns-providers",
       "/#/settings/remote-connections",
     ]) {

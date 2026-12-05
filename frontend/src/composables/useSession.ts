@@ -1,4 +1,10 @@
 import { computed, ref } from "vue";
+import {
+  createPasskeyCredential,
+  getPasskeyCredential,
+  type AuthenticationOptionsJSON,
+  type RegistrationOptionsJSON,
+} from "@/lib/passkeys";
 
 const STORAGE_KEY = "letsrenew-token";
 
@@ -38,11 +44,58 @@ export function useSession() {
       method: "POST",
       body: JSON.stringify({ password }),
     });
-    token.value = result.token;
-    sessionStorage.setItem(STORAGE_KEY, result.token);
+    setToken(result.token);
   }
 
-  return { authenticated, api, signIn, signOut };
+  async function signInWithPasskey() {
+    const options = await api<AuthenticationOptionsJSON>("/api/passkeys/authentication/options", {
+      method: "POST",
+    });
+    const credential = await getPasskeyCredential(options);
+    const result = await api<{ token: string }>("/api/passkeys/authentication/verify", {
+      method: "POST",
+      body: JSON.stringify({ credential }),
+    });
+    setToken(result.token);
+  }
+
+  async function registerPasskey(name: string) {
+    const options = await api<RegistrationOptionsJSON>(
+      "/api/profile/passkeys/registration/options",
+      { method: "POST" },
+    );
+    const credential = await createPasskeyCredential(options);
+    return api("/api/profile/passkeys/registration/verify", {
+      method: "POST",
+      body: JSON.stringify({ name, credential }),
+    });
+  }
+
+  async function changePassword(currentPassword: string, newPassword: string) {
+    const result = await api<{ token: string }>("/api/profile/password", {
+      method: "PUT",
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    });
+    setToken(result.token);
+  }
+
+  function setToken(value: string) {
+    token.value = value;
+    sessionStorage.setItem(STORAGE_KEY, value);
+  }
+
+  return {
+    authenticated,
+    api,
+    signIn,
+    signInWithPasskey,
+    registerPasskey,
+    changePassword,
+    signOut,
+  };
 }
 
 export type Session = ReturnType<typeof useSession>;

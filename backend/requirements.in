@@ -5,3 +5,4 @@ uvicorn[standard]==0.55.0
 pip==26.3
 psycopg[binary]
 paramiko==5.1.0
+webauthn==3.0.1

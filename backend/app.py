@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import socket
 import sqlite3
@@ -21,9 +22,11 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import paramiko
 import psycopg
+from anyio import to_thread
 from cryptography import x509
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import FastAPI, HTTPException, Request
@@ -32,6 +35,19 @@ from fastapi.staticfiles import StaticFiles
 from paramiko.hostkeys import HostKeyEntry
 from psycopg.rows import DictRow, dict_row
 from pydantic import BaseModel, Field
+from webauthn import (
+    generate_authentication_options,
+    generate_registration_options,
+    options_to_json,
+    verify_authentication_response,
+    verify_registration_response,
+)
+from webauthn.helpers.exceptions import InvalidAuthenticationResponse, InvalidRegistrationResponse
+from webauthn.helpers.structs import (
+    AuthenticatorSelectionCriteria,
+    ResidentKeyRequirement,
+    UserVerificationRequirement,
+)
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 LEGACY_SQLITE_PATH = DATA_DIR / "letsrenew.sqlite3"
@@ -50,12 +66,14 @@ RENEWAL_AUTOMATION_NOT_FOUND = "Renewal automation not found"
 PRIVATE_KEY_FILENAME = "privkey.pem"
 CERTIFICATE_FILENAME = "fullchain.pem"
 REMOTE_NOT_FOUND = "Remote connection not found"
+PASSKEY_AUTHENTICATION_FAILED = "Passkey authentication failed"
 SSH_TIMEOUT = 15
 CERTIFICATES_DIR = Path(os.environ.get("CERTIFICATES_DIR", "/certificates"))
 CREDENTIALS_DIR = Path(tempfile.gettempdir()) / "letsrenew-credentials"
 PASSWORD = os.environ.get("APP_PASSWORD", "")
 KEY = os.environ.get("APP_ENCRYPTION_KEY", "")
 RENEW_BEFORE_DAYS = int(os.environ.get("RENEW_BEFORE_DAYS", "30"))
+ADMIN_ACCOUNT_ID = 1
 
 
 API_TOKEN = "API token"
@@ -211,6 +229,122 @@ def db() -> Iterator[psycopg.Connection[DictRow]]:
         connection.close()
 
 
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(
+        password.encode(),
+        salt=salt,
+        n=2**15,
+        r=8,
+        p=1,
+        maxmem=64 * 1024 * 1024,
+    )
+    return f"scrypt${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        algorithm, salt_hex, digest_hex = stored_hash.split("$", 2)
+        if algorithm != "scrypt":
+            return False
+        expected = bytes.fromhex(digest_hex)
+        actual = hashlib.scrypt(
+            password.encode(),
+            salt=bytes.fromhex(salt_hex),
+            n=2**15,
+            r=8,
+            p=1,
+            maxmem=64 * 1024 * 1024,
+        )
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(actual, expected)
+
+
+def issue_session(connection: psycopg.Connection[DictRow]) -> str:
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    connection.execute("DELETE FROM admin_sessions WHERE expires_at <= CURRENT_TIMESTAMP")
+    connection.execute(
+        """INSERT INTO admin_sessions (token_hash, expires_at)
+        VALUES (%s, CURRENT_TIMESTAMP + INTERVAL '12 hours')""",
+        (token_hash,),
+    )
+    return token
+
+
+def session_is_valid(token: str) -> bool:
+    if not token or len(token) > 128:
+        return False
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    with db() as connection:
+        row = connection.execute(
+            "SELECT 1 FROM admin_sessions WHERE token_hash = %s AND expires_at > CURRENT_TIMESTAMP",
+            (token_hash,),
+        ).fetchone()
+    return row is not None
+
+
+def encode_base64url(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+
+def decode_base64url(value: str) -> bytes:
+    try:
+        return base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, "Invalid passkey response") from exc
+
+
+def passkey_challenge(credential: dict[str, Any], purpose: str) -> bytes:
+    try:
+        client_data_encoded = credential["response"]["clientDataJSON"]
+        client_data = json.loads(decode_base64url(client_data_encoded))
+        challenge = decode_base64url(client_data["challenge"])
+    except (KeyError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(400, "Invalid passkey response") from exc
+
+    with db() as connection:
+        consumed = connection.execute(
+            """DELETE FROM passkey_challenges
+            WHERE challenge = %s AND purpose = %s AND expires_at > CURRENT_TIMESTAMP
+            RETURNING challenge""",
+            (challenge, purpose),
+        ).fetchone()
+    if consumed is None:
+        raise HTTPException(400, "Passkey challenge is invalid or expired")
+    return challenge
+
+
+def passkey_context(request: Request) -> tuple[str, str]:
+    relying_party_id = request.url.hostname
+    origin = request.headers.get("origin", "")
+    forwarded_scheme = request.headers.get("x-forwarded-proto", request.url.scheme)
+    try:
+        parsed_origin = urlsplit(origin)
+        origin_hostname = parsed_origin.hostname
+        origin_port = parsed_origin.port
+    except ValueError as exc:
+        raise HTTPException(400, "Passkeys require the app's HTTPS origin") from exc
+    if (
+        not relying_party_id
+        or not origin_hostname
+        or forwarded_scheme != "https"
+        or parsed_origin.scheme != "https"
+        or origin_hostname.lower() != relying_party_id.lower()
+        or parsed_origin.username
+        or parsed_origin.password
+        or parsed_origin.path
+        or parsed_origin.query
+        or parsed_origin.fragment
+        or origin_port == 0
+    ):
+        raise HTTPException(400, "Passkeys require the app's HTTPS origin")
+    if origin_port is None:
+        return relying_party_id, f"https://{origin_hostname.lower()}"
+    return relying_party_id, f"https://{parsed_origin.netloc.lower()}"
+
+
 def initialize() -> Fernet:
     if not PASSWORD:
         raise RuntimeError("APP_PASSWORD must be set")
@@ -273,6 +407,45 @@ def initialize() -> Fernet:
                 created_at TEXT NOT NULL
             )"""
         )
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS admin_account (
+                id SMALLINT PRIMARY KEY CHECK (id = 1),
+                password_hash TEXT NOT NULL,
+                user_handle BYTEA NOT NULL
+            )"""
+        )
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS admin_sessions (
+                token_hash TEXT PRIMARY KEY,
+                expires_at TIMESTAMPTZ NOT NULL
+            )"""
+        )
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS passkeys (
+                credential_id BYTEA PRIMARY KEY,
+                public_key BYTEA NOT NULL,
+                sign_count BIGINT NOT NULL DEFAULT 0,
+                name TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS passkey_challenges (
+                challenge BYTEA PRIMARY KEY,
+                purpose TEXT NOT NULL CHECK (purpose IN ('registration', 'authentication')),
+                expires_at TIMESTAMPTZ NOT NULL
+            )"""
+        )
+        has_admin_account = connection.execute(
+            "SELECT EXISTS (SELECT 1 FROM admin_account WHERE id = %s) AS found",
+            (ADMIN_ACCOUNT_ID,),
+        ).fetchone()
+        if not has_admin_account or not has_admin_account["found"]:
+            connection.execute(
+                """INSERT INTO admin_account (id, password_hash, user_handle)
+                VALUES (%s, %s, %s)""",
+                (ADMIN_ACCOUNT_ID, hash_password(PASSWORD), secrets.token_bytes(32)),
+            )
         # Columns added after the first release, so upgraded databases get them too.
         connection.execute(
             "ALTER TABLE certificates "
@@ -912,11 +1085,18 @@ async def credentials_unreadable(_request: Request, _exc: CredentialsUnreadable)
 
 @app.middleware("http")
 async def authenticate(request: Request, call_next):
-    if request.url.path == "/api/login" or not request.url.path.startswith("/api/"):
+    public_auth_paths = {
+        "/api/login",
+        "/api/passkeys/authentication/options",
+        "/api/passkeys/authentication/verify",
+    }
+    if request.url.path in public_auth_paths or not request.url.path.startswith("/api/"):
         return await call_next(request)
     authorization = request.headers.get("authorization", "")
+    if not authorization.startswith("Bearer "):
+        return unauthorized()
     supplied = authorization.removeprefix("Bearer ")
-    if not hmac.compare_digest(supplied, PASSWORD):
+    if not await to_thread.run_sync(session_is_valid, supplied):
         return unauthorized()
     return await call_next(request)
 
@@ -926,7 +1106,21 @@ def unauthorized() -> JSONResponse:
 
 
 class LoginInput(BaseModel):
-    password: str
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class PasswordChangeInput(BaseModel):
+    current_password: str = Field(min_length=1, max_length=1024)
+    new_password: str = Field(min_length=12, max_length=1024)
+
+
+class PasskeyRegistrationInput(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    credential: dict[str, Any]
+
+
+class PasskeyAuthenticationInput(BaseModel):
+    credential: dict[str, Any]
 
 
 class ProviderInput(BaseModel):
@@ -993,9 +1187,222 @@ def resolve_certificate_path(path: str) -> Path:
 
 @app.post("/api/login", responses={401: {"description": "The password is incorrect"}})
 def login(data: LoginInput):
-    if not hmac.compare_digest(data.password, PASSWORD):
-        raise HTTPException(401, "Incorrect password")
-    return {"token": PASSWORD}
+    with db() as connection:
+        account = connection.execute(
+            "SELECT password_hash FROM admin_account WHERE id = %s",
+            (ADMIN_ACCOUNT_ID,),
+        ).fetchone()
+        if account is None or not verify_password(data.password, account["password_hash"]):
+            raise HTTPException(401, "Incorrect password")
+        token = issue_session(connection)
+    return {"token": token}
+
+
+@app.post(
+    "/api/passkeys/authentication/options",
+    responses={400: {"description": "Passkeys require the app's HTTPS origin"}},
+)
+def passkey_authentication_options(request: Request):
+    relying_party_id, _ = passkey_context(request)
+    options = generate_authentication_options(
+        rp_id=relying_party_id,
+        user_verification=UserVerificationRequirement.REQUIRED,
+    )
+    with db() as connection:
+        connection.execute("DELETE FROM passkey_challenges WHERE expires_at <= CURRENT_TIMESTAMP")
+        connection.execute(
+            """INSERT INTO passkey_challenges (challenge, purpose, expires_at)
+            VALUES (%s, 'authentication', CURRENT_TIMESTAMP + INTERVAL '5 minutes')""",
+            (options.challenge,),
+        )
+    return json.loads(options_to_json(options))
+
+
+@app.post(
+    "/api/passkeys/authentication/verify",
+    responses={
+        400: {"description": "The passkey challenge or response is invalid"},
+        401: {"description": PASSKEY_AUTHENTICATION_FAILED},
+    },
+)
+def verify_passkey_authentication(data: PasskeyAuthenticationInput, request: Request):
+    relying_party_id, expected_origin = passkey_context(request)
+    challenge = passkey_challenge(data.credential, "authentication")
+    credential_id = data.credential.get("rawId") or data.credential.get("id")
+    if not isinstance(credential_id, str):
+        raise HTTPException(401, PASSKEY_AUTHENTICATION_FAILED)
+    decoded_credential_id = decode_base64url(credential_id)
+    with db() as connection:
+        stored_credential = connection.execute(
+            "SELECT credential_id, public_key, sign_count FROM passkeys WHERE credential_id = %s",
+            (decoded_credential_id,),
+        ).fetchone()
+        account = connection.execute(
+            "SELECT user_handle FROM admin_account WHERE id = %s",
+            (ADMIN_ACCOUNT_ID,),
+        ).fetchone()
+    if stored_credential is None or account is None:
+        raise HTTPException(401, PASSKEY_AUTHENTICATION_FAILED)
+    response_data = data.credential.get("response")
+    user_handle = response_data.get("userHandle") if isinstance(response_data, dict) else None
+    if user_handle and decode_base64url(user_handle) != bytes(account["user_handle"]):
+        raise HTTPException(401, PASSKEY_AUTHENTICATION_FAILED)
+    try:
+        verification = verify_authentication_response(
+            credential=data.credential,
+            expected_challenge=challenge,
+            expected_rp_id=relying_party_id,
+            expected_origin=expected_origin,
+            credential_public_key=bytes(stored_credential["public_key"]),
+            credential_current_sign_count=stored_credential["sign_count"],
+            require_user_verification=True,
+        )
+    except (InvalidAuthenticationResponse, TypeError, ValueError) as exc:
+        raise HTTPException(401, PASSKEY_AUTHENTICATION_FAILED) from exc
+    with db() as connection:
+        connection.execute(
+            "UPDATE passkeys SET sign_count = %s WHERE credential_id = %s",
+            (verification.new_sign_count, stored_credential["credential_id"]),
+        )
+        token = issue_session(connection)
+    return {"token": token}
+
+
+@app.get("/api/profile")
+def get_profile():
+    with db() as connection:
+        passkeys = connection.execute(
+            "SELECT credential_id, name, created_at FROM passkeys ORDER BY created_at"
+        ).fetchall()
+    return {
+        "passkeys": [
+            {
+                "id": encode_base64url(bytes(passkey["credential_id"])),
+                "name": passkey["name"],
+                "created_at": passkey["created_at"],
+            }
+            for passkey in passkeys
+        ]
+    }
+
+
+@app.put(
+    "/api/profile/password",
+    responses={
+        403: {"description": "The current password is incorrect"},
+        422: {"description": "The new password is invalid or unchanged"},
+    },
+)
+def change_password(data: PasswordChangeInput):
+    with db() as connection:
+        account = connection.execute(
+            "SELECT password_hash FROM admin_account WHERE id = %s FOR UPDATE",
+            (ADMIN_ACCOUNT_ID,),
+        ).fetchone()
+        if account is None or not verify_password(data.current_password, account["password_hash"]):
+            raise HTTPException(403, "Current password is incorrect")
+        if hmac.compare_digest(data.current_password, data.new_password):
+            raise HTTPException(422, "New password must be different")
+        connection.execute(
+            "UPDATE admin_account SET password_hash = %s WHERE id = %s",
+            (hash_password(data.new_password), ADMIN_ACCOUNT_ID),
+        )
+        connection.execute("DELETE FROM admin_sessions")
+        token = issue_session(connection)
+    return {"token": token}
+
+
+@app.post(
+    "/api/profile/passkeys/registration/options",
+    responses={
+        400: {"description": "Passkeys require the app's HTTPS origin"},
+        500: {"description": "The admin account is not initialized"},
+    },
+)
+def passkey_registration_options(request: Request):
+    relying_party_id, _ = passkey_context(request)
+    with db() as connection:
+        account = connection.execute(
+            "SELECT user_handle FROM admin_account WHERE id = %s",
+            (ADMIN_ACCOUNT_ID,),
+        ).fetchone()
+    if account is None:
+        raise HTTPException(500, "Admin account is not initialized")
+    options = generate_registration_options(
+        rp_id=relying_party_id,
+        rp_name="Let's Renew",
+        user_id=bytes(account["user_handle"]),
+        user_name="admin",
+        user_display_name="LetsRenew admin",
+        authenticator_selection=AuthenticatorSelectionCriteria(
+            resident_key=ResidentKeyRequirement.REQUIRED,
+            user_verification=UserVerificationRequirement.REQUIRED,
+        ),
+    )
+    with db() as connection:
+        connection.execute("DELETE FROM passkey_challenges WHERE expires_at <= CURRENT_TIMESTAMP")
+        connection.execute(
+            """INSERT INTO passkey_challenges (challenge, purpose, expires_at)
+            VALUES (%s, 'registration', CURRENT_TIMESTAMP + INTERVAL '5 minutes')""",
+            (options.challenge,),
+        )
+    return json.loads(options_to_json(options))
+
+
+@app.post(
+    "/api/profile/passkeys/registration/verify",
+    responses={
+        400: {"description": "The passkey challenge or response is invalid"},
+        409: {"description": "This passkey is already registered"},
+    },
+)
+def verify_passkey_registration(data: PasskeyRegistrationInput, request: Request):
+    relying_party_id, expected_origin = passkey_context(request)
+    challenge = passkey_challenge(data.credential, "registration")
+    try:
+        verification = verify_registration_response(
+            credential=data.credential,
+            expected_challenge=challenge,
+            expected_rp_id=relying_party_id,
+            expected_origin=expected_origin,
+            require_user_verification=True,
+        )
+    except (InvalidRegistrationResponse, TypeError, ValueError) as exc:
+        raise HTTPException(400, "Passkey registration could not be verified") from exc
+    try:
+        with db() as connection:
+            connection.execute(
+                """INSERT INTO passkeys (credential_id, public_key, sign_count, name)
+                VALUES (%s, %s, %s, %s)""",
+                (
+                    verification.credential_id,
+                    verification.credential_public_key,
+                    verification.sign_count,
+                    data.name,
+                ),
+            )
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(409, "This passkey is already registered") from exc
+    return {"id": encode_base64url(verification.credential_id), "name": data.name}
+
+
+@app.delete(
+    "/api/profile/passkeys/{credential_id}",
+    responses={
+        400: {"description": "The passkey identifier is invalid"},
+        404: {"description": "The passkey does not exist"},
+    },
+)
+def delete_passkey(credential_id: str):
+    decoded_credential_id = decode_base64url(credential_id)
+    with db() as connection:
+        deleted = connection.execute(
+            "DELETE FROM passkeys WHERE credential_id = %s RETURNING credential_id",
+            (decoded_credential_id,),
+        ).fetchone()
+    if deleted is None:
+        raise HTTPException(404, "Passkey not found")
+    return {"deleted": True}
 
 
 @app.get("/api/certificates")
