@@ -807,6 +807,104 @@ def test_certificate_import_errors_and_upsert(client, tmp_path, monkeypatch):
     assert stored_path == str(live_dir / "fullchain.pem")
 
 
+def test_local_file_browse_lists_directories_and_certificate_files(client, tmp_path, monkeypatch):
+    certificate_dir = tmp_path / "browse"
+    (certificate_dir / "live").mkdir(parents=True)
+    (certificate_dir / "fullchain.pem").write_text("certificate")
+    (certificate_dir / "notes.txt").write_text("not a certificate")
+    monkeypatch.setattr(application, "CERTIFICATES_DIR", certificate_dir)
+
+    response = client.get("/api/files/browse", headers=auth())
+    assert response.status_code == 200
+    body = response.json()
+    assert body["path"] == str(certificate_dir)
+    assert body["entries"] == [
+        {"name": "live", "path": str(certificate_dir / "live"), "is_directory": True},
+        {
+            "name": "fullchain.pem",
+            "path": str(certificate_dir / "fullchain.pem"),
+            "is_directory": False,
+        },
+    ]
+
+    directories = client.get(
+        "/api/files/browse",
+        headers=auth(),
+        params={"directories_only": "true"},
+    )
+    assert directories.json()["entries"] == [
+        {"name": "live", "path": str(certificate_dir / "live"), "is_directory": True}
+    ]
+
+    traversal = client.get(
+        "/api/files/browse",
+        headers=auth(),
+        params={"path": str(certificate_dir / ".." / "outside")},
+    )
+    assert traversal.status_code == 422
+
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    (certificate_dir / "outside-link").symlink_to(outside_dir, target_is_directory=True)
+    symlink_escape = client.get(
+        "/api/files/browse",
+        headers=auth(),
+        params={"path": str(certificate_dir / "outside-link")},
+    )
+    assert symlink_escape.status_code == 422
+
+    deployment_dir = tmp_path / "deployment"
+    (deployment_dir / "web").mkdir(parents=True)
+    monkeypatch.setattr(application, "DEPLOY_DIR", deployment_dir)
+    destinations = client.get(
+        "/api/files/browse",
+        headers=auth(),
+        params={"purpose": "deployment", "directories_only": "true"},
+    )
+    assert destinations.status_code == 200
+    assert destinations.json()["path"] == str(deployment_dir)
+    assert destinations.json()["entries"] == [
+        {"name": "web", "path": str(deployment_dir / "web"), "is_directory": True}
+    ]
+
+
+def test_inspect_certificate_suggests_dns_names_for_adoption(client, tmp_path, monkeypatch):
+    certificate_dir = tmp_path / "mounted-certificates"
+    certificate_dir.mkdir()
+    monkeypatch.setattr(application, "CERTIFICATES_DIR", certificate_dir)
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test.example")])
+    now = datetime.now(UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(private_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=60))
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [x509.DNSName("test.example"), x509.DNSName("www.test.example")]
+            ),
+            critical=False,
+        )
+        .sign(private_key, hashes.SHA256())
+    )
+    cert_path = certificate_dir / "fullchain.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+
+    response = client.post(
+        "/api/certificates/inspect",
+        headers=auth(),
+        json={"cert_path": str(cert_path), "location": "local"},
+    )
+    assert response.status_code == 200
+    assert response.json()["name"] == "test.example"
+    assert response.json()["domains"] == ["test.example", "www.test.example"]
+    assert response.json()["issuer"]
+
+
 def test_issue_route_validates_domains_and_calls_issuer(client, monkeypatch):
     assert (
         client.post(

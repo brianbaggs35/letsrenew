@@ -1,17 +1,34 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import { LoaderCircle } from "@lucide/vue";
+import { toast } from "vue-sonner";
 import FormField from "@/components/shared/FormField.vue";
 import SectionCard from "@/components/shared/SectionCard.vue";
 import { Button } from "@/components/ui/button";
 import { FieldDescription } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import type { CertificateLocation, RemoteConnection } from "@/lib/types";
+import type {
+  CertificateAdoption,
+  CertificateInspection,
+  CertificateLocation,
+  RemoteConnection,
+} from "@/lib/types";
+import FilePicker from "@/components/certificates/FilePicker.vue";
+import { errorMessage } from "@/composables/useSession";
 
 const props = defineProps<{
   remoteConnections: RemoteConnection[];
   submit: (body: unknown) => Promise<boolean>;
+  inspectCertificate: (body: unknown) => Promise<CertificateInspection | null>;
+  browseFiles: (
+    path: string,
+    remoteConnectionId: number | null,
+    directoriesOnly: boolean,
+    purpose?: "certificate" | "deployment",
+  ) => Promise<import("@/lib/types").BrowseResult>;
 }>();
+const emit = defineEmits<{ adopt: [certificate: CertificateAdoption] }>();
 
 const form = ref({
   name: "",
@@ -20,6 +37,7 @@ const form = ref({
   key_path: "",
   remote_connection_id: 0,
 });
+const inspecting = ref(false);
 
 async function importCertificate() {
   const remote = form.value.location === "remote";
@@ -30,6 +48,39 @@ async function importCertificate() {
     key_path: remote ? null : form.value.key_path || null,
     remote_connection_id: remote ? Number(form.value.remote_connection_id) : null,
   });
+}
+
+async function setUpRenewal() {
+  const remote = form.value.location === "remote";
+  if (!form.value.cert_path.trim()) {
+    toast.error("Choose the existing certificate file first.");
+    return;
+  }
+  if (remote && !form.value.remote_connection_id) {
+    toast.error("Choose the remote connection that holds the certificate.");
+    return;
+  }
+
+  inspecting.value = true;
+  try {
+    const inspection = await props.inspectCertificate({
+      cert_path: form.value.cert_path,
+      location: form.value.location,
+      remote_connection_id: remote ? Number(form.value.remote_connection_id) : null,
+    });
+    if (!inspection) return;
+    const enteredName = form.value.name.trim();
+    emit("adopt", {
+      ...inspection,
+      name: /^[a-zA-Z0-9.-]+$/.test(enteredName) ? enteredName : inspection.name,
+      location: form.value.location,
+      remote_connection_id: remote ? Number(form.value.remote_connection_id) : null,
+    });
+  } catch (reason) {
+    toast.error(errorMessage(reason));
+  } finally {
+    inspecting.value = false;
+  }
 }
 </script>
 
@@ -90,17 +141,28 @@ async function importCertificate() {
             : 'Certificate file path'
         "
       >
-        <Input
-          :id="id"
-          v-model="form.cert_path"
-          :aria-label="label"
-          :placeholder="
-            form.location === 'remote'
-              ? '/etc/letsencrypt/live/example.com/fullchain.pem'
-              : '/certificates/live/example.com/fullchain.pem'
-          "
-          required
-        />
+        <div class="flex gap-2">
+          <Input
+            :id="id"
+            v-model="form.cert_path"
+            :aria-label="label"
+            :placeholder="
+              form.location === 'remote'
+                ? '/etc/letsencrypt/live/example.com/fullchain.pem'
+                : '/certificates/live/example.com/fullchain.pem'
+            "
+            required
+            class="min-w-0 flex-1"
+          />
+          <FilePicker
+            v-model="form.cert_path"
+            label="certificate"
+            :remote-connection-id="
+              form.location === 'remote' ? form.remote_connection_id || undefined : undefined
+            "
+            :browse="browseFiles"
+          />
+        </div>
       </FormField>
       <FormField
         v-if="form.location === 'local'"
@@ -108,17 +170,27 @@ async function importCertificate() {
         label="Private key file path"
         optional
       >
-        <Input
-          :id="id"
-          v-model="form.key_path"
-          :aria-label="label"
-          placeholder="/certificates/live/example.com/privkey.pem"
-        />
+        <div class="flex gap-2">
+          <Input
+            :id="id"
+            v-model="form.key_path"
+            :aria-label="label"
+            placeholder="/certificates/live/example.com/privkey.pem"
+            class="min-w-0 flex-1"
+          />
+          <FilePicker v-model="form.key_path" label="private key" :browse="browseFiles" />
+        </div>
       </FormField>
-      <Button type="submit" variant="secondary" class="w-full">Add certificate</Button>
+      <div class="grid gap-2 sm:grid-cols-2">
+        <Button type="submit" variant="secondary">Track only</Button>
+        <Button type="button" :disabled="inspecting" @click="setUpRenewal">
+          <LoaderCircle v-if="inspecting" class="animate-spin" aria-hidden="true" />
+          {{ inspecting ? "Reading certificate…" : "Set up automatic renewal" }}
+        </Button>
+      </div>
       <FieldDescription>
-        Imported certificates are monitored only. To renew one with LetsRenew, issue a certificate
-        using the same label and set its deployment directory to this certificate's directory.
+        Track only monitors the existing certificate. Set up automatic renewal issues a new
+        LetsRenew-managed certificate for its domains and deploys it to the destination you choose.
       </FieldDescription>
     </form>
   </SectionCard>

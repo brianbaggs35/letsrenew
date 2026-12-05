@@ -52,6 +52,44 @@ def trusted_connection(client, remote, **overrides):
     return connection_id
 
 
+def test_inspect_remote_certificate_returns_domains_for_adoption(client, remote, tmp_path):
+    certificate_path = make_certificate(tmp_path / "remote-fullchain.pem")
+    (remote.files / "fullchain.pem").write_bytes(certificate_path.read_bytes())
+    connection_id = trusted_connection(client, remote)
+
+    response = client.post(
+        "/api/certificates/inspect",
+        headers=auth(),
+        json={
+            "location": "remote",
+            "remote_connection_id": connection_id,
+            "cert_path": "/fullchain.pem",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["name"] == "test.example"
+    assert response.json()["domains"] == ["test.example"]
+
+
+def test_remote_file_browse_lists_directories_and_certificate_files(client, remote):
+    (remote.files / "live").mkdir()
+    (remote.files / "fullchain.pem").write_text("certificate")
+    (remote.files / "notes.txt").write_text("not a certificate")
+    connection_id = trusted_connection(client, remote)
+
+    response = client.get(
+        "/api/files/browse",
+        headers=auth(),
+        params={"remote_connection_id": connection_id, "path": "/", "directories_only": "false"},
+    )
+    assert response.status_code == 200
+    entries = response.json()["entries"]
+    assert entries == [
+        {"name": "live", "path": "/live", "is_directory": True},
+        {"name": "fullchain.pem", "path": "/fullchain.pem", "is_directory": False},
+    ]
+
+
 def private_key_text(key, passphrase=None):
     buffer = io.StringIO()
     key.write_private_key(buffer, password=passphrase)

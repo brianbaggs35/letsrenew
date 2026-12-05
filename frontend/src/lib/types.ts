@@ -92,3 +92,28 @@ export type RenewResult = {
   status: "renewed" | "failed";
   detail: string;
 };
+
+export type BrowseEntry = {
+  name: string;
+  path: string;
+  is_directory: boolean;
+};
+
+export type BrowseResult = {
+  path: string;
+  parent: string;
+  entries: BrowseEntry[];
+};
+
+export type CertificateInspection = {
+  name: string;
+  domains: string[];
+  issued_at: string;
+  expires_at: string;
+  issuer: string;
+};
+
+export type CertificateAdoption = CertificateInspection & {
+  location: CertificateLocation;
+  remote_connection_id: number | null;
+};

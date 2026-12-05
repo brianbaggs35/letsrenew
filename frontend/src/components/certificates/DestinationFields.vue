@@ -5,6 +5,8 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import type { DestinationForm, RemoteConnection } from "@/lib/types";
+import FilePicker from "@/components/certificates/FilePicker.vue";
+import type { BrowseResult } from "@/lib/types";
 
 /** Where a certificate is copied: a local directory, or a directory on a remote machine. */
 const destination = defineModel<DestinationForm>({ required: true });
@@ -13,6 +15,12 @@ defineProps<{
   remoteConnections: RemoteConnection[];
   /** Only a certificate that is being issued can be used for LetsRenew's own HTTPS. */
   allowServeApp?: boolean;
+  browseFiles?: (
+    path: string,
+    remoteConnectionId: number | null,
+    directoriesOnly: boolean,
+    purpose?: "certificate" | "deployment",
+  ) => Promise<BrowseResult>;
 }>();
 </script>
 
@@ -35,13 +43,24 @@ defineProps<{
         optional
         description="Copied here after every issue and renewal. Leave empty to skip."
       >
-        <Input
-          :id="id"
-          v-model="destination.deploy_path"
-          :aria-label="label"
-          :disabled="destination.serve_app"
-          placeholder="/deploy/example.com"
-        />
+        <div class="flex gap-2">
+          <Input
+            :id="id"
+            v-model="destination.deploy_path"
+            :aria-label="label"
+            :disabled="destination.serve_app"
+            placeholder="/deploy/example.com"
+            class="min-w-0 flex-1"
+          />
+          <FilePicker
+            v-if="browseFiles"
+            v-model="destination.deploy_path"
+            label="destination directory"
+            directories-only
+            purpose="deployment"
+            :browse="browseFiles"
+          />
+        </div>
       </FormField>
       <Field v-if="allowServeApp" orientation="horizontal">
         <Checkbox v-if="allowServeApp" id="issue-serve-app" v-model="destination.serve_app" />
@@ -83,13 +102,24 @@ defineProps<{
         label="Directory on the remote machine"
         description="Receives fullchain.pem and privkey.pem over SFTP; it is created if it does not exist."
       >
-        <Input
-          :id="id"
-          v-model="destination.remote_deploy_path"
-          :aria-label="label"
-          placeholder="/etc/ssl/example.com"
-          required
-        />
+        <div class="flex gap-2">
+          <Input
+            :id="id"
+            v-model="destination.remote_deploy_path"
+            :aria-label="label"
+            placeholder="/etc/ssl/example.com"
+            required
+            class="min-w-0 flex-1"
+          />
+          <FilePicker
+            v-if="browseFiles"
+            v-model="destination.remote_deploy_path"
+            label="remote destination directory"
+            :remote-connection-id="destination.remote_connection_id || undefined"
+            directories-only
+            :browse="browseFiles"
+          />
+        </div>
       </FormField>
     </template>
   </div>
