@@ -35,6 +35,12 @@ const provider = computed(
 const changingDestination = ref(false);
 const confirmOpen = ref(false);
 
+function timeLeft(days: number | null) {
+  if (days === null) return null;
+  const unit = days === 1 ? "day" : "days";
+  return `${days} ${unit}`;
+}
+
 const schedule = computed(() => {
   if (!automation.value || !certificate.value) return [];
   const days = certificate.value.days_left;
@@ -52,7 +58,7 @@ const schedule = computed(() => {
     { label: "Expires", value: formattedDate(certificate.value.expires_at) },
     {
       label: "Time left",
-      value: days === null ? null : `${days} ${days === 1 ? "day" : "days"}`,
+      value: timeLeft(days),
     },
     { label: "DNS provider", value: provider.value },
     { label: "Automation created", value: formattedDate(automation.value.created_at) },
