@@ -3,6 +3,8 @@
 ## 1.0.8
 
 - Update the application version to 1.0.8 (LR-54).
+- Browsing, scanning and tracking certificates on a remote machine no longer time out for no reason: one SSH connection to each machine is kept open for a short while and shared, instead of logging in again for every click, with keep-alive messages, a limit on how long any request may wait, and a connection that has failed or gone quiet is closed and replaced. A time-out now says so, with the connection's name (LR-52).
+- Scanning a folder looks through the folders below it (up to three levels) several at a time, finishes within about 40 seconds with what it found, and says how many folders it did not get to. The list shows Let's Encrypt certificates and offers to show certificates from other authorities too (LR-52).
 
 ## 1.0.7
 

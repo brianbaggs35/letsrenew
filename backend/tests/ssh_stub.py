@@ -34,6 +34,10 @@ class StubServer(paramiko.ServerInterface):
             # The client's request is answered when this method returns; reply to it first.
             time.sleep(0.2)
             channel.send(b"reloaded\n")
+            if "no-status" in text:
+                # The command's output ends, but it never says how it exited.
+                channel.shutdown_write()
+                return
             channel.send_exit_status(1 if "fail" in text else 0)
             channel.close()
 

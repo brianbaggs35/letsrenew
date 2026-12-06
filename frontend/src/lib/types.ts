@@ -168,9 +168,16 @@ export type HookResult = { id: number; name: string; status: HookStatus; detail:
 export type DiscoveredCertificate = CertificateInspection & {
   cert_path: string;
   key_path: string | null;
+  /** Issued by Let's Encrypt (or its staging service). */
+  letsencrypt: boolean;
 };
 
-export type DiscoveryResult = { path: string; certificates: DiscoveredCertificate[] };
+export type DiscoveryResult = {
+  path: string;
+  certificates: DiscoveredCertificate[];
+  /** Folders the scan ran out of time or room to look in. */
+  unchecked_directories: number;
+};
 
 export type ImportOutcome = { name: string; status: "imported" | "failed"; detail: string };
 
