@@ -20,6 +20,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
+MISSING_ID = "00000000-0000-4000-8000-000000000000"
+
 
 def auth():
     with db() as connection:
@@ -181,7 +183,7 @@ def insert_certificate(
             VALUES (%s, TRUE, %s)""",
             (inserted["id"], datetime.now(UTC).isoformat()),
         )
-        return inserted["id"]
+        return str(inserted["id"])
 
 
 def test_renewal_automation_crud_keeps_certificate_when_removed(client):
@@ -240,7 +242,7 @@ def test_setup_automation_reactivates_existing_managed_certificate(client):
     assert response.status_code == 201
     assert response.json()["id"] == automation["id"]
     assert response.json()["enabled"] is True
-    missing_setup = client.post("/api/certificates/999999/automation", headers=headers)
+    missing_setup = client.post(f"/api/certificates/{MISSING_ID}/automation", headers=headers)
     assert missing_setup.status_code == 404
 
 
@@ -979,7 +981,7 @@ def test_issue_route_deploys_to_the_app_tls_directory_when_the_app_serves_it(
 
 
 def test_renew_route_success_errors_and_not_found(client, monkeypatch):
-    outcome = client.post("/api/certificates/999/renew", headers=auth())
+    outcome = client.post(f"/api/certificates/{MISSING_ID}/renew", headers=auth())
     assert outcome.status_code == 404
     provider_id = create_provider(client)
     certificate_id = insert_certificate(provider_id=provider_id)
@@ -1007,7 +1009,7 @@ def test_delete_certificate_and_health(client):
     certificate_id = insert_certificate()
     outcome = client.delete(f"/api/certificates/{certificate_id}", headers=auth())
     assert outcome.status_code == 200
-    outcome = client.delete("/api/certificates/999", headers=auth())
+    outcome = client.delete(f"/api/certificates/{MISSING_ID}", headers=auth())
     assert outcome.status_code == 404
     assert client.get("/api/health").status_code == 401
     assert client.get("/api/health", headers=auth()).json() == {
@@ -1595,7 +1597,9 @@ def test_change_destination_to_remote_uses_the_trusted_connection(client, monkey
 def test_change_destination_rejects_unknown_and_app_serving_certificates(client, tmp_path):
     body = {"location": "local", "deploy_path": str(tmp_path)}
     assert (
-        client.put("/api/certificates/999/destination", headers=auth(), json=body).status_code
+        client.put(
+            f"/api/certificates/{MISSING_ID}/destination", headers=auth(), json=body
+        ).status_code
         == 404
     )
     serving = insert_certificate(deploy_path=str(application.APP_TLS_DIR))
@@ -1662,7 +1666,7 @@ def test_renew_many_reports_each_failure_and_keeps_going(client, monkeypatch):
         "/api/certificates/renew-many",
         headers=auth(),
         json={
-            "certificate_ids": [failing, broken, working, unmanaged, 999],
+            "certificate_ids": [failing, broken, working, unmanaged, MISSING_ID],
             "provider_id": provider_id,
         },
     )

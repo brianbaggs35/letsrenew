@@ -8,7 +8,7 @@ import paramiko
 import pytest
 from app import db
 from ssh_stub import PASSWORD, USERNAME
-from test_app import auth, create_provider, insert_certificate, make_certificate
+from test_app import MISSING_ID, auth, create_provider, insert_certificate, make_certificate
 
 
 def save_connection(client, machine, **overrides):
@@ -426,7 +426,7 @@ def test_remote_import_and_check_report_problems(client, remote):
     assert post_import(remote_connection_id=None).status_code == 422
     assert post_import(remote_connection_id=404).status_code == 404
 
-    missing = client.post("/api/certificates/9/check", headers=auth())
+    missing = client.post(f"/api/certificates/{MISSING_ID}/check", headers=auth())
     assert missing.status_code == 404
     local_id = insert_certificate("local.example", provider_id=None)
     local_check = client.post(f"/api/certificates/{local_id}/check", headers=auth())

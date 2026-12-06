@@ -5,7 +5,7 @@ import subprocess
 import app as application
 import pytest
 from app import db
-from test_app import auth, make_certificate
+from test_app import MISSING_ID, auth, make_certificate
 from test_remote import trusted_connection
 
 COPY_HOOK = {"name": "Copy", "kind": "copy", "directory": "/srv/tls"}
@@ -101,8 +101,8 @@ def test_hooks_are_listed_changed_and_removed(client, managed, deploy_dir):
 
 
 def test_hooks_belong_to_managed_certificates_and_are_limited(client, managed, deploy_dir):
-    assert client.get("/api/certificates/99/hooks", headers=auth()).status_code == 404
-    missing = client.post("/api/certificates/99/hooks", headers=auth(), json=COPY_HOOK)
+    assert client.get(f"/api/certificates/{MISSING_ID}/hooks", headers=auth()).status_code == 404
+    missing = client.post(f"/api/certificates/{MISSING_ID}/hooks", headers=auth(), json=COPY_HOOK)
     assert missing.status_code == 404
 
     for number in range(application.MAX_HOOKS_PER_CERTIFICATE):
@@ -413,7 +413,7 @@ def test_the_renewal_loop_runs_hooks_after_delivering(client, managed, deploy_di
         application, "run_deploy_hooks", lambda certificate_id: ran.append(certificate_id)
     )
     application.renew_due_certificates()
-    assert ran == [managed]
+    assert [str(certificate_id) for certificate_id in ran] == [managed]
     assert live.is_dir()
 
 

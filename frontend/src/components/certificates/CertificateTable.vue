@@ -8,7 +8,7 @@ import { isAutoRenewing } from "@/lib/certificate-filters";
 import type { Certificate } from "@/lib/types";
 
 defineProps<{ certificates: Certificate[] }>();
-defineEmits<{ renew: [id: number]; check: [id: number]; remove: [id: number] }>();
+defineEmits<{ renew: [id: string]; check: [id: string]; remove: [id: string] }>();
 
 const subtitle = (certificate: Certificate) =>
   certificate.domains.join(", ") || certificate.cert_path;

@@ -4,6 +4,10 @@ import { vi } from "vitest";
 import App from "./App.vue";
 import { createAppRouter } from "./router";
 
+/** A certificate or automation id: a UUID made from a small number, so tests can name them. */
+export const uuid = (number: number) =>
+  `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
+
 export const providers = [
   {
     id: 1,
@@ -24,7 +28,7 @@ export const providers = [
 ];
 
 export const certificate = {
-  id: 1,
+  id: uuid(1),
   name: "example.com",
   domains: ["example.com"],
   cert_path: "/cert/example.pem",
@@ -47,11 +51,11 @@ export const certificate = {
 };
 
 export const renewalAutomation = {
-  id: 10,
+  id: uuid(10),
   certificate_id: certificate.id,
   enabled: true,
   created_at: certificate.created_at,
-  certificate: { ...certificate, automation_id: 10, automation_enabled: true },
+  certificate: { ...certificate, automation_id: uuid(10), automation_enabled: true },
 };
 
 export const catalog = [
@@ -132,7 +136,7 @@ export function installFetch(overrides: Record<string, unknown> = {}) {
     const url = new URL(requestPath(input), "http://localhost");
     const method = init?.method ?? "GET";
     // A certificate page asks for its hooks; most tests don't care, so the answer is "none".
-    const noHooks = /^\/api\/certificates\/\d+\/hooks$/.test(url.pathname) ? [] : undefined;
+    const noHooks = /^\/api\/certificates\/[0-9a-f-]+\/hooks$/.test(url.pathname) ? [] : undefined;
     const result = handlers[`${method} ${url.pathname}`] ?? handlers[url.pathname] ?? noHooks;
     if (result instanceof Error) return Promise.reject(result);
     if (typeof result === "function") return Promise.resolve((result as () => unknown)());

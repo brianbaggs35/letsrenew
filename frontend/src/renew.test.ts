@@ -12,6 +12,7 @@ import {
   response,
   type Wrapper,
   providers,
+  uuid,
 } from "./test-helpers";
 
 vi.mock("vue-sonner", async (importOriginal) => ({
@@ -19,13 +20,24 @@ vi.mock("vue-sonner", async (importOriginal) => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
-const second = { ...certificate, id: 2, name: "shop.example", domains: ["shop.example"] };
-const remote = { ...certificate, id: 3, name: "far.example", managed: false, location: "remote" };
+const second = { ...certificate, id: uuid(2), name: "shop.example", domains: ["shop.example"] };
+const remote = {
+  ...certificate,
+  id: uuid(3),
+  name: "far.example",
+  managed: false,
+  location: "remote",
+};
 
-const renewed = (id: number, name: string) => ({ id, name, status: "renewed", detail: "" });
+const renewed = (number: number, name: string) => ({
+  id: uuid(number),
+  name,
+  status: "renewed",
+  detail: "",
+});
 
-async function tick(wrapper: Wrapper, id: number) {
-  await wrapper.get(`#renew-${id}`).trigger("click");
+async function tick(wrapper: Wrapper, number: number) {
+  await wrapper.get(`#renew-${uuid(number)}`).trigger("click");
   await flushPromises();
 }
 
@@ -50,7 +62,7 @@ describe("Renewing several certificates", () => {
     installFetch({ "/api/certificates": [certificate, second, remote] });
     const wrapper = await mountApp("test-token", "/certificates/renew");
 
-    expect(wrapper.find("#renew-3").exists()).toBe(false);
+    expect(wrapper.find(`#renew-${uuid(3)}`).exists()).toBe(false);
     await nextStep(wrapper);
     expect(wrapper.get('[role="alert"]').text()).toBe("Choose at least one certificate to renew.");
     wrapper.unmount();
@@ -88,7 +100,10 @@ describe("Renewing several certificates", () => {
       "/api/certificates": [certificate, second],
       "/api/providers": providers,
       "POST /api/certificates/renew-many": response({
-        results: [renewed(1, "example.com"), { id: 2, status: "failed", detail: "DNS timed out" }],
+        results: [
+          renewed(1, "example.com"),
+          { id: uuid(2), status: "failed", detail: "DNS timed out" },
+        ],
       }),
     });
     const wrapper = await mountApp("test-token", "/certificates/renew");
@@ -104,7 +119,7 @@ describe("Renewing several certificates", () => {
     await flushPromises();
 
     expect(bodyOf(fetchMock, "/api/certificates/renew-many")).toEqual({
-      certificate_ids: [1, 2],
+      certificate_ids: [uuid(1), uuid(2)],
       provider_id: 1,
     });
     expect(wrapper.get('[aria-label="Renewal results"]').text()).toContain("Renewed");
@@ -172,7 +187,7 @@ describe("Renewing several certificates", () => {
     await wrapper.get("form").trigger("submit");
     await flushPromises();
 
-    expect(bodyOf(fetchMock, "/api/certificates/renew-many").certificate_ids).toEqual([2]);
+    expect(bodyOf(fetchMock, "/api/certificates/renew-many").certificate_ids).toEqual([uuid(2)]);
     wrapper.unmount();
   });
 

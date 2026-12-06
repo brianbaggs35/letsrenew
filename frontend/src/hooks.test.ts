@@ -15,6 +15,7 @@ import {
   response,
   settings,
   type Wrapper,
+  uuid,
 } from "./test-helpers";
 
 vi.mock("vue-sonner", async (importOriginal) => ({
@@ -29,7 +30,7 @@ const trusted = {
 };
 const hook: DeployHook = {
   id: 5,
-  certificate_id: 1,
+  certificate_id: uuid(1),
   name: "Link into Certbot",
   kind: "symlink",
   remote_connection_id: 7,
@@ -104,7 +105,7 @@ function install(extra: Record<string, unknown> = {}) {
   return installFetch({
     "/api/certificates": [certificate],
     "/api/remote-connections": [trusted],
-    "/api/certificates/1/hooks": [hook, reload, copy],
+    [`/api/certificates/${uuid(1)}/hooks`]: [hook, reload, copy],
     ...extra,
   });
 }
@@ -187,7 +188,7 @@ describe("Hooks on a certificate", () => {
 
   it("lists the hooks with how they last went", async () => {
     install();
-    wrapper = await mountApp("test-token", "/certificates/1");
+    wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     expect(wrapper.text()).toContain("After renewal");
     expect(wrapper.text()).toContain("Link into Certbot");
     expect(wrapper.text()).toContain("Not run yet");
@@ -197,24 +198,24 @@ describe("Hooks on a certificate", () => {
   });
 
   it("shows an empty state, and none for a certificate that is only watched", async () => {
-    install({ "/api/certificates/1/hooks": [] });
-    wrapper = await mountApp("test-token", "/certificates/1");
+    install({ [`/api/certificates/${uuid(1)}/hooks`]: [] });
+    wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     expect(wrapper.text()).toContain("No hooks yet.");
 
     document.body.innerHTML = "";
     install({
       "/api/certificates": [{ ...certificate, managed: false }],
-      "/api/certificates/1/hooks": [],
+      [`/api/certificates/${uuid(1)}/hooks`]: [],
     });
-    wrapper = await mountApp("test-token", "/certificates/1");
+    wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     expect(wrapper.text()).not.toContain("After renewal");
   });
 
   it("adds a hook that links files on a remote machine", async () => {
     const { fetchMock } = install({
-      "POST /api/certificates/1/hooks": { ...hook, id: 9 },
+      [`POST /api/certificates/${uuid(1)}/hooks`]: { ...hook, id: 9 },
     });
-    wrapper = await mountApp("test-token", "/certificates/1");
+    wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     const add = wrapper.findAll("button").find((button) => button.text() === "Add hook");
     await add?.trigger("click");
     await flushPromises();
@@ -229,7 +230,7 @@ describe("Hooks on a certificate", () => {
     await fill("Directory the links point to", "/srv/letsrenew/example.com");
     await press("Save hook");
 
-    expect(bodyOf(fetchMock, "/api/certificates/1/hooks")).toEqual({
+    expect(bodyOf(fetchMock, `/api/certificates/${uuid(1)}/hooks`)).toEqual({
       name: "Link into Certbot",
       kind: "symlink",
       remote_connection_id: 7,
@@ -247,7 +248,7 @@ describe("Hooks on a certificate", () => {
     const { fetchMock, handlers } = install({
       "PUT /api/hooks/6": response({ detail: "Remote commands are switched off." }, 409),
     });
-    wrapper = await mountApp("test-token", "/certificates/1");
+    wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     await wrapper.get('button[aria-label="Change Reload nginx"]').trigger("click");
     await flushPromises();
     expect(dialogField("Command")?.value).toBe("systemctl reload nginx");
@@ -269,8 +270,10 @@ describe("Hooks on a certificate", () => {
   });
 
   it("saves a local copy hook and offers the deployment folder", async () => {
-    const { fetchMock } = install({ "POST /api/certificates/1/hooks": { ...copy, id: 10 } });
-    wrapper = await mountApp("test-token", "/certificates/1");
+    const { fetchMock } = install({
+      [`POST /api/certificates/${uuid(1)}/hooks`]: { ...copy, id: 10 },
+    });
+    wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     const add = wrapper.findAll("button").find((button) => button.text() === "Add hook");
     await add?.trigger("click");
     await flushPromises();
@@ -279,7 +282,7 @@ describe("Hooks on a certificate", () => {
     dialog()?.querySelector<HTMLElement>("#hook-all-files")?.click();
     await flushPromises();
     await press("Save hook");
-    expect(bodyOf(fetchMock, "/api/certificates/1/hooks")).toMatchObject({
+    expect(bodyOf(fetchMock, `/api/certificates/${uuid(1)}/hooks`)).toMatchObject({
       kind: "copy",
       remote_connection_id: null,
       directory: "/deploy/stage",
@@ -291,7 +294,7 @@ describe("Hooks on a certificate", () => {
     const { handlers } = install({
       "POST /api/hooks/5/run": { id: 5, name: "x", status: "ok", detail: "Linked 2 files" },
     });
-    wrapper = await mountApp("test-token", "/certificates/1");
+    wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     await wrapper.get('button[aria-label="Run Link into Certbot now"]').trigger("click");
     await flushPromises();
     expect(lastToast("success")).toBe("Linked 2 files");
@@ -309,7 +312,7 @@ describe("Hooks on a certificate", () => {
 
   it("removes a hook after asking", async () => {
     const { fetchMock } = install({ "DELETE /api/hooks/6": { status: "deleted" } });
-    wrapper = await mountApp("test-token", "/certificates/1");
+    wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     await wrapper.get('button[aria-label="Remove Reload nginx"]').trigger("click");
     await flushPromises();
     expect(document.body.textContent).toContain("Remove Reload nginx?");
@@ -324,13 +327,13 @@ describe("Hooks on a certificate", () => {
 
   it("says when the hooks cannot be loaded and tries again", async () => {
     const { handlers } = install({
-      "/api/certificates/1/hooks": response({ detail: "No managed certificate" }, 404),
+      [`/api/certificates/${uuid(1)}/hooks`]: response({ detail: "No managed certificate" }, 404),
     });
-    wrapper = await mountApp("test-token", "/certificates/1");
+    wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     expect(wrapper.text()).toContain("The hooks could not be loaded: No managed certificate");
     expect(toast.error).not.toHaveBeenCalled();
 
-    handlers["/api/certificates/1/hooks"] = [hook];
+    handlers[`/api/certificates/${uuid(1)}/hooks`] = [hook];
     await buttonWithText(wrapper, "Try again")?.trigger("click");
     await flushPromises();
     expect(wrapper.text()).not.toContain("could not be loaded");
@@ -339,7 +342,7 @@ describe("Hooks on a certificate", () => {
 
   it("warns on renewal when a hook failed", async () => {
     install({
-      "POST /api/certificates/1/renew": {
+      [`POST /api/certificates/${uuid(1)}/renew`]: {
         status: "renewed",
         hooks: [
           { id: 5, name: "Link", status: "ok", detail: "" },
@@ -347,7 +350,7 @@ describe("Hooks on a certificate", () => {
         ],
       },
     });
-    wrapper = await mountApp("test-token", "/certificates/1");
+    wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     const renew = wrapper.findAll("button").find((button) => button.text() === "Renew now");
     await renew?.trigger("click");
     await flushPromises();

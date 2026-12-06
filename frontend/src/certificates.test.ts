@@ -26,6 +26,7 @@ import {
   providers,
   remoteConnection,
   settings,
+  uuid,
 } from "./test-helpers";
 
 vi.mock("vue-sonner", async (importOriginal) => ({
@@ -35,7 +36,7 @@ vi.mock("vue-sonner", async (importOriginal) => ({
 
 const remote = {
   ...certificate,
-  id: 2,
+  id: uuid(2),
   name: "far.example",
   domains: [],
   managed: false,
@@ -49,7 +50,7 @@ const remote = {
 };
 const expired = {
   ...certificate,
-  id: 3,
+  id: uuid(3),
   name: "old.example",
   days_left: 0,
   expired: true,
@@ -58,7 +59,7 @@ const expired = {
 };
 const unreadable = {
   ...certificate,
-  id: 4,
+  id: uuid(4),
   name: "lost.example",
   days_left: null,
   expired: null,
@@ -252,7 +253,7 @@ describe("Certificates index and certificate page", () => {
     issueWrapper.unmount();
 
     install();
-    const copyWrapper = await mountApp("test-token", "/certificates/1");
+    const copyWrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     await buttonWithText(copyWrapper, "Change copy destination")?.trigger("click");
     copyWrapper.findComponent(DestinationFields).vm.$emit("update:modelValue", remoteDestination);
     await flushPromises();
@@ -521,9 +522,9 @@ describe("Certificates index and certificate page", () => {
 
   it("renews, checks and stops tracking from the list", async () => {
     install({
-      "POST /api/certificates/2/check": {},
-      "POST /api/certificates/1/renew": {},
-      "DELETE /api/certificates/2": {},
+      [`POST /api/certificates/${uuid(2)}/check`]: {},
+      [`POST /api/certificates/${uuid(1)}/renew`]: {},
+      [`DELETE /api/certificates/${uuid(2)}`]: {},
     });
     const wrapper = await mountApp("test-token");
     await wrapper.get('button[aria-label="Renew example.com"]').trigger("click");
@@ -541,7 +542,7 @@ describe("Certificates index and certificate page", () => {
 
   it("shows everything about a managed local certificate", async () => {
     install();
-    const wrapper = await mountApp("test-token", "/certificates/1");
+    const wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     expect(wrapper.get("h1").text()).toBe("example.com");
     const text = wrapper.text();
     expect(text).toContain("45 days left");
@@ -557,8 +558,8 @@ describe("Certificates index and certificate page", () => {
   });
 
   it("shows a remote certificate that is only watched, and checks it", async () => {
-    const { fetchMock } = install({ "POST /api/certificates/2/check": {} });
-    const wrapper = await mountApp("test-token", "/certificates/2");
+    const { fetchMock } = install({ [`POST /api/certificates/${uuid(2)}/check`]: {} });
+    const wrapper = await mountApp("test-token", `/certificates/${uuid(2)}`);
     const text = wrapper.text();
     expect(text).toContain("Remote: on another machine");
     expect(text).toContain("Web 1");
@@ -567,19 +568,21 @@ describe("Certificates index and certificate page", () => {
     expect(text).toContain("Not recorded for certificates that were added to be watched.");
     await buttonWithText(wrapper, "Check now")?.trigger("click");
     await flushPromises();
-    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/certificates/2/check")).toBe(
-      true,
-    );
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url) === `/api/certificates/${uuid(2)}/check`),
+    ).toBe(true);
   });
 
   it("shows a certificate that cannot be read and one that serves the app", async () => {
-    install({ "/api/certificates": [unreadable, { ...certificate, id: 5, serves_app: true }] });
-    const wrapper = await mountApp("test-token", "/certificates/4");
+    install({
+      "/api/certificates": [unreadable, { ...certificate, id: uuid(5), serves_app: true }],
+    });
+    const wrapper = await mountApp("test-token", `/certificates/${uuid(4)}`);
     expect(wrapper.text()).toContain("could not be read, so its dates are unknown");
     expect(buttonWithText(wrapper, "Check now")).toBeUndefined();
-    await go(wrapper, "/certificates/5");
+    await go(wrapper, `/certificates/${uuid(5)}`);
     expect(wrapper.text()).toContain("Serving Let's Renew");
-    await go(wrapper, "/certificates/6");
+    await go(wrapper, `/certificates/${uuid(6)}`);
     expect(wrapper.text()).toContain("This certificate is not tracked, or it was removed.");
     await wrapper.get('a[href="/certificates"]:not([aria-current])').trigger("click");
     await flushPromises();
@@ -587,8 +590,8 @@ describe("Certificates index and certificate page", () => {
   });
 
   it("renews and stops tracking from the certificate page", async () => {
-    const { handlers } = install({ "POST /api/certificates/1/renew": {} });
-    const wrapper = await mountApp("test-token", "/certificates/1");
+    const { handlers } = install({ [`POST /api/certificates/${uuid(1)}/renew`]: {} });
+    const wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     await buttonWithText(wrapper, "Renew now")?.trigger("click");
     await flushPromises();
     expect(toast.success).toHaveBeenCalledWith("Renewal completed and files deployed.");
@@ -596,9 +599,9 @@ describe("Certificates index and certificate page", () => {
     await buttonWithText(wrapper, "Stop tracking")?.trigger("click");
     await flushPromises();
     await chooseInDialog("Cancel");
-    expect(wrapper.router.currentRoute.value.path).toBe("/certificates/1");
+    expect(wrapper.router.currentRoute.value.path).toBe(`/certificates/${uuid(1)}`);
 
-    handlers["DELETE /api/certificates/1"] = {};
+    handlers[`DELETE /api/certificates/${uuid(1)}`] = {};
     handlers["/api/certificates"] = [remote];
     await buttonWithText(wrapper, "Stop tracking")?.trigger("click");
     await flushPromises();
@@ -608,12 +611,16 @@ describe("Certificates index and certificate page", () => {
 
   it("stays on the page when stopping fails", async () => {
     const { handlers } = install();
-    const wrapper = await mountApp("test-token", "/certificates/1");
-    handlers["DELETE /api/certificates/1"] = { ok: false, status: 500, json: async () => ({}) };
+    const wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
+    handlers[`DELETE /api/certificates/${uuid(1)}`] = {
+      ok: false,
+      status: 500,
+      json: async () => ({}),
+    };
     await buttonWithText(wrapper, "Stop tracking")?.trigger("click");
     await flushPromises();
     await chooseInDialog("Stop tracking");
-    expect(wrapper.router.currentRoute.value.path).toBe("/certificates/1");
+    expect(wrapper.router.currentRoute.value.path).toBe(`/certificates/${uuid(1)}`);
   });
 });
 
@@ -631,15 +638,15 @@ describe("Changing a certificate's copy destination", () => {
       "/api/providers": providers,
       "/api/remote-connections": [],
     });
-    handlers["PUT /api/certificates/1/destination"] = response({ status: "copied" });
-    const wrapper = await mountApp("test-token", "/certificates/1");
+    handlers[`PUT /api/certificates/${uuid(1)}/destination`] = response({ status: "copied" });
+    const wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     await buttonWithText(wrapper, "Change copy destination")?.trigger("click");
     expect(wrapper.text()).toContain("Step 1 of 2: Destination");
     await field(wrapper, "Copy to directory").setValue("/copies/example");
     await nextStep(wrapper);
     expect(wrapper.text()).toContain("Step 2 of 2: Review");
     await nextStep(wrapper);
-    expect(bodyOf(fetchMock, "/api/certificates/1/destination")).toEqual({
+    expect(bodyOf(fetchMock, `/api/certificates/${uuid(1)}/destination`)).toEqual({
       location: "local",
       deploy_path: "/copies/example",
       remote_connection_id: null,
@@ -657,7 +664,7 @@ describe("Changing a certificate's copy destination", () => {
       "/api/providers": providers,
       "/api/remote-connections": [{ ...remoteConnection, id: 7, name: "Web 1" }],
     });
-    const wrapper = await mountApp("test-token", "/certificates/1");
+    const wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     await buttonWithText(wrapper, "Change copy destination")?.trigger("click");
     await field(wrapper, "Certificate type").setValue("remote");
     await nextStep(wrapper);
@@ -667,7 +674,7 @@ describe("Changing a certificate's copy destination", () => {
     await nextStep(wrapper);
     expect(wrapper.text()).toContain("Web 1");
     await nextStep(wrapper);
-    expect(bodyOf(fetchMock, "/api/certificates/1/destination")).toEqual({
+    expect(bodyOf(fetchMock, `/api/certificates/${uuid(1)}/destination`)).toEqual({
       location: "remote",
       deploy_path: null,
       remote_connection_id: 7,
@@ -681,8 +688,11 @@ describe("Changing a certificate's copy destination", () => {
       "/api/providers": providers,
       "/api/remote-connections": [],
     });
-    handlers["PUT /api/certificates/1/destination"] = response({ detail: "copy failed" }, 502);
-    const wrapper = await mountApp("test-token", "/certificates/1");
+    handlers[`PUT /api/certificates/${uuid(1)}/destination`] = response(
+      { detail: "copy failed" },
+      502,
+    );
+    const wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     await buttonWithText(wrapper, "Change copy destination")?.trigger("click");
     await nextStep(wrapper);
     await buttonWithText(wrapper, "Back")?.trigger("click");
@@ -698,7 +708,7 @@ describe("Changing a certificate's copy destination", () => {
       "/api/certificates": [{ ...managed, serves_app: true }],
       "/api/providers": providers,
     });
-    const wrapper = await mountApp("test-token", "/certificates/1");
+    const wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     expect(buttonWithText(wrapper, "Change copy destination")).toBeUndefined();
   });
 });

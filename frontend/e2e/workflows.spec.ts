@@ -15,9 +15,16 @@ import type {
 
 const password = process.env.E2E_PASSWORD ?? "e2e-test-password";
 
-function certificate(id: number, name: string, overrides: Partial<Certificate> = {}): Certificate {
+/** Certificates and automations are named by UUID; the specs name them by a small number. */
+const uuid = (number: number) => `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
+
+function certificate(
+  number: number,
+  name: string,
+  overrides: Partial<Certificate> = {},
+): Certificate {
   return {
-    id,
+    id: uuid(number),
     name,
     domains: [name],
     cert_path: `/certificates/${name}/fullchain.pem`,
@@ -166,8 +173,9 @@ async function mockApi(page: Page, options: MockOptions = {}) {
         name: string;
         domains: string[];
       };
-      const id = Math.max(0, ...certificates.map((item) => item.id)) + 1;
-      const created = certificate(id, input.name, {
+      const number = certificates.length + 1;
+      const id = uuid(number);
+      const created = certificate(number, input.name, {
         domains: input.domains,
         provider_id: input.provider_id ?? 1,
         deploy_path: input.deploy_path ?? null,
@@ -185,8 +193,8 @@ async function mockApi(page: Page, options: MockOptions = {}) {
       };
       automations = [...automations, automation];
       await route.fulfill({ status: 201, json: automation });
-    } else if (method === "POST" && /^\/api\/certificates\/\d+\/automation$/.test(path)) {
-      const certificateId = Number(path.split("/")[3]);
+    } else if (method === "POST" && /^\/api\/certificates\/[0-9a-f-]+\/automation$/.test(path)) {
+      const certificateId = path.split("/")[3];
       const automation = automations.find((item) => item.certificate_id === certificateId);
       if (automation) {
         automation.enabled = true;
@@ -195,7 +203,7 @@ async function mockApi(page: Page, options: MockOptions = {}) {
         const tracked = certificates.find((item) => item.id === certificateId);
         if (tracked) {
           const created: RenewalAutomation = {
-            id: Math.max(0, ...automations.map((item) => item.id)) + 1,
+            id: uuid(200 + automations.length + 1),
             certificate_id: certificateId,
             enabled: true,
             created_at: tracked.created_at,
@@ -210,8 +218,8 @@ async function mockApi(page: Page, options: MockOptions = {}) {
         }
       }
       await route.fulfill({ status: 201, json: automations.at(-1) });
-    } else if (method === "PUT" && /^\/api\/automations\/\d+$/.test(path)) {
-      const id = Number(path.split("/").at(-1));
+    } else if (method === "PUT" && /^\/api\/automations\/[0-9a-f-]+$/.test(path)) {
+      const id = path.split("/").at(-1);
       const { enabled } = JSON.parse(body ?? "{}") as { enabled: boolean };
       automations = automations.map((item) =>
         item.id === id
@@ -226,8 +234,8 @@ async function mockApi(page: Page, options: MockOptions = {}) {
         item.automation_id === id ? { ...item, automation_enabled: enabled } : item,
       );
       await route.fulfill({ json: automations.find((item) => item.id === id) });
-    } else if (method === "DELETE" && /^\/api\/automations\/\d+$/.test(path)) {
-      const id = Number(path.split("/").at(-1));
+    } else if (method === "DELETE" && /^\/api\/automations\/[0-9a-f-]+$/.test(path)) {
+      const id = path.split("/").at(-1);
       automations = automations.filter((item) => item.id !== id);
       certificates = certificates.map((item) =>
         item.automation_id === id
@@ -266,7 +274,7 @@ async function mockApi(page: Page, options: MockOptions = {}) {
         await new Promise((resolve) => setTimeout(resolve, options.renewDelayMs));
       }
       await route.fulfill({ json: { results: options.renewResults ?? [] } });
-    } else if (method === "PUT" && /^\/api\/certificates\/\d+\/destination$/.test(path)) {
+    } else if (method === "PUT" && /^\/api\/certificates\/[0-9a-f-]+\/destination$/.test(path)) {
       if (options.failFirstDestinationSave && destinationSaveAttempts === 0) {
         destinationSaveAttempts += 1;
         await route.fulfill({
@@ -276,7 +284,7 @@ async function mockApi(page: Page, options: MockOptions = {}) {
         return;
       }
       destinationSaveAttempts += 1;
-      const id = Number(path.split("/")[3]);
+      const id = path.split("/")[3];
       const destination = JSON.parse(body ?? "{}") as Partial<Certificate>;
       certificates = certificates.map((item) =>
         item.id === id ? { ...item, ...destination } : item,
@@ -288,14 +296,14 @@ async function mockApi(page: Page, options: MockOptions = {}) {
       }
       workspaceSettings = JSON.parse(body ?? "{}") as Settings;
       await route.fulfill({ json: {} });
-    } else if (method === "GET" && /^\/api\/certificates\/\d+\/hooks$/.test(path)) {
+    } else if (method === "GET" && /^\/api\/certificates\/[0-9a-f-]+\/hooks$/.test(path)) {
       await route.fulfill({ json: hooks });
-    } else if (method === "POST" && /^\/api\/certificates\/\d+\/hooks$/.test(path)) {
+    } else if (method === "POST" && /^\/api\/certificates\/[0-9a-f-]+\/hooks$/.test(path)) {
       const input = JSON.parse(body ?? "{}") as Partial<DeployHook>;
       const created = {
         ...input,
         id: Math.max(0, ...hooks.map((item) => item.id)) + 1,
-        certificate_id: Number(path.split("/")[3]),
+        certificate_id: path.split("/")[3],
         remote_connection_name: input.remote_connection_id ? "Web 1" : null,
         created_at: "2026-12-01T00:00:00Z",
         last_run_at: null,
@@ -343,8 +351,8 @@ async function mockApi(page: Page, options: MockOptions = {}) {
       }
       providerSaveAttempts += 1;
       await route.fulfill({ json: {} });
-    } else if (method === "DELETE" && /^\/api\/certificates\/\d+$/.test(path)) {
-      const id = Number(path.split("/").at(-1));
+    } else if (method === "DELETE" && /^\/api\/certificates\/[0-9a-f-]+$/.test(path)) {
+      const id = path.split("/").at(-1);
       certificates = certificates.filter((item) => item.id !== id);
       await route.fulfill({ json: {} });
     } else if (method === "GET" && path === "/api/ssh-keys") {
@@ -475,7 +483,7 @@ test("create and manage an automation, then set it up from its certificate", asy
   await removeDialog.getByRole("button", { name: "Remove automation" }).click();
   await expect(page.getByText("No renewal automations yet.")).toBeVisible();
 
-  await page.goto("/#/certificates/1");
+  await page.goto(`/#/certificates/${uuid(1)}`);
   await page.getByRole("button", { name: "Set up renewal automation" }).click();
   await expect(page.getByText("Renewal automation enabled.").first()).toBeVisible();
   await page.goto("/#/automations");
@@ -490,12 +498,13 @@ test("create and manage an automation, then set it up from its certificate", asy
   ).toContain("POST");
   expect(
     requests
-      .filter((request) => request.path === "/api/automations/1")
+      .filter((request) => request.path === `/api/automations/${uuid(1)}`)
       .map((request) => request.method),
   ).toEqual(["PUT", "PUT", "DELETE"]);
   expect(
     requests.some(
-      (request) => request.path === "/api/certificates/1/automation" && request.method === "POST",
+      (request) =>
+        request.path === `/api/certificates/${uuid(1)}/automation` && request.method === "POST",
     ),
   ).toBe(true);
 });
@@ -520,7 +529,7 @@ test("configure a remote post-renew copy from the Automations page", async ({ pa
   ).toBeVisible();
 
   const request = requests.find(
-    (item) => item.path === "/api/certificates/7/destination" && item.method === "PUT",
+    (item) => item.path === `/api/certificates/${uuid(7)}/destination` && item.method === "PUT",
   );
   expect(JSON.parse(request?.body ?? "{}")).toEqual({
     location: "remote",
@@ -596,8 +605,8 @@ test("issue remote and app-serving certificates with the matching destinations",
 
 test("renew managed certificates and show each result independently", async ({ page }) => {
   const results: RenewResult[] = [
-    { id: 1, status: "renewed", detail: "" },
-    { id: 2, name: "second.example", status: "failed", detail: "DNS verification failed" },
+    { id: uuid(1), status: "renewed", detail: "" },
+    { id: uuid(2), name: "second.example", status: "failed", detail: "DNS verification failed" },
   ];
   const requests = await mockApi(page, {
     certificates: [certificate(1, "first.example"), certificate(2, "second.example")],
@@ -638,7 +647,7 @@ test("renew managed certificates and show each result independently", async ({ p
   );
   await expect(
     requests.find((request) => request.path === "/api/certificates/renew-many")?.body,
-  ).toContain('"certificate_ids":[1,2]');
+  ).toContain(`"certificate_ids":["${uuid(1)}","${uuid(2)}"]`);
   await expect(
     requests.find((request) => request.path === "/api/certificates/renew-many")?.body,
   ).toContain('"provider_id":1');
@@ -656,7 +665,7 @@ test("change a managed certificate's local and remote copy destination", async (
     failFirstDestinationSave: true,
   });
   await signIn(page);
-  await page.goto("/#/certificates/1");
+  await page.goto(`/#/certificates/${uuid(1)}`);
 
   await page.getByRole("button", { name: "Change copy destination" }).click();
   await page.getByRole("button", { name: "Next", exact: true }).click();
@@ -681,7 +690,7 @@ test("change a managed certificate's local and remote copy destination", async (
   await expect(
     page.getByText("Copy destination saved and the certificate copied there."),
   ).toBeVisible();
-  const request = requests.find((item) => item.path === "/api/certificates/1/destination");
+  const request = requests.find((item) => item.path === `/api/certificates/${uuid(1)}/destination`);
   expect(request?.method).toBe("PUT");
   expect(JSON.parse(request?.body ?? "{}")).toEqual({
     location: "remote",
@@ -934,7 +943,7 @@ test("dashboard and details distinguish monitored remote and app-serving certifi
   await expect(page.getByRole("heading", { name: "Get started" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "app-serving.example" })).toBeVisible();
 
-  await page.goto("/#/certificates/3");
+  await page.goto(`/#/certificates/${uuid(3)}`);
   await expect(
     page.getByText("The certificate could not be read, so its dates are unknown."),
   ).toBeVisible();
@@ -946,7 +955,7 @@ test("dashboard and details distinguish monitored remote and app-serving certifi
   await page.getByRole("button", { name: "Check now" }).click();
   await expect(page.getByText("Certificate checked.")).toBeVisible();
 
-  await page.goto("/#/certificates/4");
+  await page.goto(`/#/certificates/${uuid(4)}`);
   await expect(page.getByText("Serving Let's Renew")).toBeVisible();
   await expect(page.getByRole("button", { name: "Renew now" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Change copy destination" })).toHaveCount(0);
@@ -954,7 +963,7 @@ test("dashboard and details distinguish monitored remote and app-serving certifi
   await page.getByRole("alertdialog").getByRole("button", { name: "Stop tracking" }).click();
   await expect(page).toHaveURL(/#\/certificates$/);
   await expect(page.getByText("Certificate removed from tracking.")).toBeVisible();
-  await page.goto("/#/certificates/999");
+  await page.goto(`/#/certificates/${uuid(999)}`);
   await expect(page.getByText("This certificate is not tracked, or it was removed.")).toBeVisible();
 });
 
@@ -1012,7 +1021,7 @@ test("renew one certificate successfully", async ({ page }) => {
   const requests = await mockApi(page, {
     certificates: [certificate(1, "solo.example")],
     providers: [provider],
-    renewResults: [{ id: 1, name: "solo.example", status: "renewed", detail: "" }],
+    renewResults: [{ id: uuid(1), name: "solo.example", status: "renewed", detail: "" }],
   });
   await signIn(page);
   await page.goto("/#/certificates/renew");
@@ -1024,7 +1033,7 @@ test("renew one certificate successfully", async ({ page }) => {
   await expect(page.getByText("1 certificates renewed and deployed.")).toBeVisible();
   expect(
     requests.find((request) => request.path === "/api/certificates/renew-many")?.body,
-  ).toContain('"certificate_ids":[1]');
+  ).toContain(`"certificate_ids":["${uuid(1)}"]`);
 });
 
 test("explain how to proceed when no DNS provider is enabled for renewal", async ({ page }) => {
@@ -1085,7 +1094,7 @@ test("add a symlink hook to a managed certificate, run it and remove it", async 
     remoteConnections: [remoteConnection()],
   });
   await signIn(page);
-  await page.goto("/#/certificates/1");
+  await page.goto(`/#/certificates/${uuid(1)}`);
   await expect(page.getByText("No hooks yet.")).toBeVisible();
 
   await page.getByRole("button", { name: "Add hook" }).click();
@@ -1246,7 +1255,7 @@ test("read what happened to each certificate on the Logs page", async ({ page })
   await expect(page.getByText("Certbot could not renew the certificate")).toBeHidden();
   await expect(page.getByText("Copied the certificate to /deploy/other")).toBeVisible();
 
-  await page.goto("/#/certificates/1");
+  await page.goto(`/#/certificates/${uuid(1)}`);
   await page.getByRole("link", { name: "View logs" }).click();
   await expect(page).toHaveURL(/#\/logs\?certificate=test\.example/);
   await expect(page.getByText("Certbot could not renew the certificate")).toBeVisible();

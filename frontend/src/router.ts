@@ -15,6 +15,9 @@ import LetsEncryptSettings from "@/components/settings/LetsEncryptSettings.vue";
 import RemoteConnectionsSettings from "@/components/settings/RemoteConnectionsSettings.vue";
 import ProfileSettings from "@/components/settings/ProfileSettings.vue";
 
+/** A certificate's id in the address: a random UUID that can't be guessed from another one. */
+const UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+
 /**
  * The app's pages. Hash URLs (`/#/settings`) keep every address working without the web server
  * having to know about them. A history can be passed in for tests.
@@ -32,10 +35,12 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
       { path: "/status", name: "status", component: StatusView },
       { path: "/certificates/renew", name: "certificates-renew", component: RenewCertificatesView },
       {
-        path: String.raw`/certificates/:id(\d+)`,
+        path: `/certificates/:id(${UUID_PATTERN})`,
         name: "certificate",
         component: CertificateDetailView,
       },
+      // Certificates used to be numbered; an old bookmark opens the list instead of the dashboard.
+      { path: String.raw`/certificates/:number(\d+)`, redirect: "/certificates" },
       {
         path: "/settings",
         component: SettingsView,

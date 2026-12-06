@@ -17,6 +17,7 @@ import {
   response,
   renewalAutomation,
   settings,
+  uuid,
 } from "./test-helpers";
 
 vi.mock("vue-sonner", async (importOriginal) => ({
@@ -106,7 +107,14 @@ describe("LetsRenew app", () => {
     installFetch({
       "/api/certificates": [
         certificate,
-        { ...certificate, id: 2, name: "expired", days_left: 0, expired: true, managed: false },
+        {
+          ...certificate,
+          id: uuid(2),
+          name: "expired",
+          days_left: 0,
+          expired: true,
+          managed: false,
+        },
         {
           ...certificate,
           id: 3,
@@ -116,9 +124,9 @@ describe("LetsRenew app", () => {
           expired: null,
           available: false,
         },
-        { ...certificate, id: 4, name: "monitor", managed: false, days_left: 31 },
-        { ...certificate, id: 5, name: "no domains", domains: [], days_left: 30 },
-        { ...certificate, id: 6, name: "app", serves_app: true },
+        { ...certificate, id: uuid(4), name: "monitor", managed: false, days_left: 31 },
+        { ...certificate, id: uuid(5), name: "no domains", domains: [], days_left: 30 },
+        { ...certificate, id: uuid(6), name: "app", serves_app: true },
       ],
       "/api/providers": providers,
     });
@@ -181,6 +189,10 @@ describe("LetsRenew app", () => {
 
     await go(wrapper, "/nowhere/at/all");
     expect(wrapper.router.currentRoute.value.path).toBe("/");
+    await go(wrapper, "/certificates/7");
+    expect(wrapper.router.currentRoute.value.path).toBe("/certificates");
+    await go(wrapper, `/certificates/${uuid(1)}`);
+    expect(wrapper.router.currentRoute.value.path).toBe(`/certificates/${uuid(1)}`);
     await go(wrapper, "/certificates");
     expect(nav.get('[aria-current="page"]').text()).toBe("Certificates");
     await wrapper.get('a[href="/"]').trigger("click");
@@ -192,7 +204,7 @@ describe("LetsRenew app", () => {
     const { fetchMock } = installFetch({
       "/api/certificates": [
         certificate,
-        { ...certificate, id: 2, name: "watch.example", managed: false },
+        { ...certificate, id: uuid(2), name: "watch.example", managed: false },
       ],
       "/api/automations": [renewalAutomation],
       "/api/providers": providers,
@@ -211,7 +223,7 @@ describe("LetsRenew app", () => {
     await buttonWithText(wrapper, "Save and copy")?.trigger("click");
     await flushPromises();
 
-    expect(bodyOf(fetchMock, "/api/certificates/1/destination")).toEqual({
+    expect(bodyOf(fetchMock, `/api/certificates/${uuid(1)}/destination`)).toEqual({
       location: "local",
       deploy_path: "/opt/renewed-certs",
       remote_connection_id: null,
@@ -236,7 +248,7 @@ describe("LetsRenew app", () => {
     await buttonWithText(wrapper, "Save and copy")?.trigger("click");
     await flushPromises();
 
-    expect(bodyOf(fetchMock, "/api/certificates/1/destination")).toEqual({
+    expect(bodyOf(fetchMock, `/api/certificates/${uuid(1)}/destination`)).toEqual({
       location: "remote",
       deploy_path: null,
       remote_connection_id: 7,
@@ -246,14 +258,14 @@ describe("LetsRenew app", () => {
 
   it("pauses and removes an automation without removing its certificate", async () => {
     const { fetchMock } = installFetch({
-      "/api/certificates": [{ ...certificate, automation_id: 10, automation_enabled: true }],
+      "/api/certificates": [{ ...certificate, automation_id: uuid(10), automation_enabled: true }],
       "/api/automations": [renewalAutomation],
     });
     const wrapper = await mountApp("test-token", "/automations");
 
     await wrapper.get('button[aria-label="Pause example.com"]').trigger("click");
     await flushPromises();
-    expect(bodyOf(fetchMock, "/api/automations/10")).toEqual({ enabled: false });
+    expect(bodyOf(fetchMock, `/api/automations/${uuid(10)}`)).toEqual({ enabled: false });
 
     await wrapper.get('button[aria-label="Remove automation for example.com"]').trigger("click");
     await flushPromises();
@@ -261,12 +273,14 @@ describe("LetsRenew app", () => {
     await chooseInDialog("Remove automation");
     expect(
       fetchMock.mock.calls.some(
-        (call) => String(call[0]) === "/api/automations/10" && call[1]?.method === "DELETE",
+        (call) =>
+          String(call[0]) === `/api/automations/${uuid(10)}` && call[1]?.method === "DELETE",
       ),
     ).toBe(true);
     expect(
       fetchMock.mock.calls.some(
-        (call) => String(call[0]) === "/api/certificates/1" && call[1]?.method === "DELETE",
+        (call) =>
+          String(call[0]) === `/api/certificates/${uuid(1)}` && call[1]?.method === "DELETE",
       ),
     ).toBe(false);
   });
@@ -275,7 +289,7 @@ describe("LetsRenew app", () => {
     const { fetchMock } = installFetch({
       "/api/certificates": [{ ...certificate, automation_id: null, automation_enabled: false }],
     });
-    const wrapper = await mountApp("test-token", "/certificates/1");
+    const wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
 
     await buttonWithText(wrapper, "Set up renewal automation")?.trigger("click");
     await flushPromises();
@@ -283,17 +297,18 @@ describe("LetsRenew app", () => {
     expect(
       fetchMock.mock.calls.some(
         (call) =>
-          String(call[0]) === "/api/certificates/1/automation" && call[1]?.method === "POST",
+          String(call[0]) === `/api/certificates/${uuid(1)}/automation` &&
+          call[1]?.method === "POST",
       ),
     ).toBe(true);
   });
 
   it("links an active certificate automation to its management page", async () => {
     installFetch({
-      "/api/certificates": [{ ...certificate, automation_id: 10, automation_enabled: true }],
+      "/api/certificates": [{ ...certificate, automation_id: uuid(10), automation_enabled: true }],
       "/api/automations": [renewalAutomation],
     });
-    const wrapper = await mountApp("test-token", "/certificates/1");
+    const wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
 
     const manageLink = wrapper
       .findAll('a[href="/automations"]')
