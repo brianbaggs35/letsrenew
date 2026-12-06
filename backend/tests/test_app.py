@@ -119,14 +119,17 @@ def test_imported_certificate_is_tracked_with_expiry(client):
     assert 58 <= tracked["days_left"] <= 60
 
 
-def make_certificate(path: Path, expires_in_days: int = 60) -> Path:
+def make_certificate(path: Path, expires_in_days: int = 60, issuer: str | None = None) -> Path:
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test.example")])
+    issuer_name = (
+        x509.Name([x509.NameAttribute(NameOID.ORGANIZATION_NAME, issuer)]) if issuer else subject
+    )
     now = datetime.now(UTC)
     certificate = (
         x509.CertificateBuilder()
         .subject_name(subject)
-        .issuer_name(subject)
+        .issuer_name(issuer_name)
         .public_key(private_key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(

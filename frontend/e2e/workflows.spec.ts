@@ -330,7 +330,11 @@ async function mockApi(page: Page, options: MockOptions = {}) {
       await route.fulfill({ json: { status: "deleted" } });
     } else if (method === "POST" && path === "/api/certificates/discover") {
       await route.fulfill({
-        json: options.discovery ?? { path: "/certificates", certificates: [] },
+        json: options.discovery ?? {
+          path: "/certificates",
+          certificates: [],
+          unchecked_directories: 0,
+        },
       });
     } else if (method === "POST" && path === "/api/certificates/import-many") {
       const input = JSON.parse(body ?? "{}") as { certificates: { name: string }[] };
@@ -1306,7 +1310,9 @@ test("scan a folder for existing certificates and track them together", async ({
         issuer: "Let's Encrypt",
         cert_path: `/certificates/live/${name}/fullchain.pem`,
         key_path: `/certificates/live/${name}/privkey.pem`,
+        letsencrypt: true,
       })),
+      unchecked_directories: 0,
     },
   });
   await signIn(page);

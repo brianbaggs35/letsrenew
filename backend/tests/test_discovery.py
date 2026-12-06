@@ -176,3 +176,176 @@ def test_discover_skips_a_remote_file_that_cannot_be_read(client, remote, monkey
     monkeypatch.setattr(paramiko.SFTPClient, "open", open_unless_locked)
     response = discover(client, location="remote", remote_connection_id=connection_id)
     assert names(response) == ["readable.example"]
+
+
+def lineage_issued_by(base, name, issuer):
+    directory = base / name
+    directory.mkdir(parents=True)
+    make_certificate(directory / "fullchain.pem", issuer=issuer)
+    return directory
+
+
+def test_discover_says_which_certificates_come_from_lets_encrypt(client, certbot_tree):
+    live = certbot_tree / "live"
+    lineage_issued_by(live, "real.example", "Let's Encrypt")
+    lineage_issued_by(live, "staging.example", "(STAGING) Let's Encrypt")
+    lineage_issued_by(live, "other.example", "Some Other CA")
+
+    flags = {item["name"]: item["letsencrypt"] for item in discover(client).json()["certificates"]}
+    assert flags == {
+        "a.example": False,
+        "b.example": False,
+        "other.example": False,
+        "real.example": True,
+        "staging.example": True,
+    }
+
+
+def test_discover_looks_in_the_folders_below_the_chosen_one(client, certbot_tree):
+    nested = certbot_tree / "projects"
+    lineage(nested / "site-a", "www.example")
+    lineage(nested / "site-b" / "tls", "api.example")
+    lineage(nested / "site-b" / "tls" / "old" / "older", "too-deep.example")
+
+    response = discover(client, path=str(nested))
+    assert response.status_code == 200, response.text
+    assert names(response) == ["www.example", "api.example"]
+    assert response.json()["unchecked_directories"] == 0
+
+
+def test_discover_reports_the_directories_it_did_not_get_to(client, certbot_tree, monkeypatch):
+    for number in range(5):
+        lineage(certbot_tree / "live", f"extra-{number}.example")
+    monkeypatch.setattr(application, "MAX_DISCOVERED_DIRECTORIES", 4)
+
+    response = discover(client)
+    # The root and the first three of the nine directories below it were looked at.
+    assert names(response) == ["a.example", "b.example"]
+    assert response.json()["unchecked_directories"] == 6
+
+
+def test_discover_stops_at_its_time_limit_with_what_it_has(client, certbot_tree, monkeypatch):
+    monkeypatch.setattr(application, "SCAN_TIME_LIMIT", -1)
+
+    response = discover(client)
+    assert response.status_code == 200
+    assert response.json()["certificates"] == []
+    assert response.json()["unchecked_directories"] == 1
+
+
+def test_discover_checks_a_remote_tree_with_many_folders(client, remote):
+    connection_id = trusted_connection(client, remote)
+    base = remote.files / "var/etc/acme"
+    for number in range(12):
+        lineage_issued_by(base, f"site-{number:02d}.example", "Let's Encrypt")
+    (base / "site-03.example" / "fullchain.pem").write_text("damaged")
+    (base / "notes").mkdir()
+
+    response = discover(
+        client, location="remote", remote_connection_id=connection_id, path="/var/etc/acme"
+    )
+    assert response.status_code == 200, response.text
+    assert names(response) == [f"site-{number:02d}.example" for number in range(12) if number != 3]
+    assert all(item["letsencrypt"] for item in response.json()["certificates"])
+    assert response.json()["unchecked_directories"] == 0
+
+
+def test_discover_follows_certbot_links_to_the_real_files(client, remote):
+    connection_id = trusted_connection(client, remote)
+    archive = remote.files / "etc/letsencrypt/archive/linked.example"
+    archive.mkdir(parents=True)
+    make_certificate(archive / "fullchain1.pem", issuer="Let's Encrypt")
+    live = remote.files / "etc/letsencrypt/live/linked.example"
+    live.mkdir(parents=True)
+    (live / "fullchain.pem").symlink_to(archive / "fullchain1.pem")
+    (live / "privkey.pem").symlink_to(archive / "fullchain1.pem")
+
+    response = discover(client, location="remote", remote_connection_id=connection_id)
+    assert response.status_code == 200, response.text
+    (found,) = response.json()["certificates"]
+    assert found["name"] == "linked.example"
+    assert found["key_path"].endswith("/privkey.pem")
+
+
+def test_a_remote_request_that_times_out_is_counted_not_fatal(client, remote, monkeypatch):
+    connection_id = trusted_connection(client, remote)
+    lineage(remote.files / "etc/letsencrypt/live", "quick.example")
+    lineage(remote.files / "etc/letsencrypt/live", "slow.example")
+    original = paramiko.SFTPClient.listdir_attr
+
+    def slow_for_one_directory(self, path="."):
+        if path.endswith("slow.example"):
+            raise TimeoutError("timed out")
+        return original(self, path)
+
+    monkeypatch.setattr(paramiko.SFTPClient, "listdir_attr", slow_for_one_directory)
+    response = discover(client, location="remote", remote_connection_id=connection_id)
+    assert response.status_code == 200, response.text
+    assert names(response) == ["quick.example"]
+    assert response.json()["unchecked_directories"] == 1
+
+
+def test_a_certificate_file_that_times_out_is_counted_not_fatal(client, remote, monkeypatch):
+    connection_id = trusted_connection(client, remote)
+    lineage(remote.files / "etc/letsencrypt/live", "quick.example")
+    lineage(remote.files / "etc/letsencrypt/live", "slow.example")
+    original = paramiko.SFTPClient.open
+
+    def slow_for_one_file(self, filename, *args, **kwargs):
+        if "slow.example" in filename:
+            raise TimeoutError("timed out")
+        return original(self, filename, *args, **kwargs)
+
+    monkeypatch.setattr(paramiko.SFTPClient, "open", slow_for_one_file)
+    response = discover(client, location="remote", remote_connection_id=connection_id)
+    assert names(response) == ["quick.example"]
+    assert response.json()["unchecked_directories"] == 1
+
+
+def test_a_remote_timeout_while_browsing_is_reported_as_a_timeout(client, remote, monkeypatch):
+    connection_id = trusted_connection(client, remote)
+    (remote.files / "fullchain.pem").write_text("certificate")
+
+    def slow(self, *args, **kwargs):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(paramiko.SFTPClient, "listdir_attr", slow)
+    browse = client.get(
+        "/api/files/browse",
+        headers=auth(),
+        params={"remote_connection_id": connection_id, "path": "/"},
+    )
+    assert browse.status_code == 502
+    assert "timed out" in browse.json()["detail"]
+
+    monkeypatch.undo()
+    monkeypatch.setattr(paramiko.SFTPClient, "open", slow)
+    inspect = client.post(
+        "/api/certificates/inspect",
+        headers=auth(),
+        json={
+            "location": "remote",
+            "remote_connection_id": connection_id,
+            "cert_path": "/fullchain.pem",
+        },
+    )
+    assert inspect.status_code == 502
+    assert "timed out" in inspect.json()["detail"]
+
+
+def test_a_timeout_in_the_first_place_to_look_is_not_mistaken_for_a_missing_folder(
+    client, remote, monkeypatch
+):
+    connection_id = trusted_connection(client, remote)
+    lineage(remote.files / "etc/letsencrypt/live", "remote.example")
+    original = paramiko.SFTPClient.listdir_attr
+
+    def slow_for_the_saved_folder(self, path="."):
+        if path == "/etc/letsencrypt/live":
+            raise TimeoutError("timed out")
+        return original(self, path)
+
+    monkeypatch.setattr(paramiko.SFTPClient, "listdir_attr", slow_for_the_saved_folder)
+    response = discover(client, location="remote", remote_connection_id=connection_id)
+    assert response.status_code == 502
+    assert "timed out" in response.json()["detail"]

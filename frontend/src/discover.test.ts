@@ -32,10 +32,12 @@ const found = (name: string, key: string | null = `/certificates/live/${name}/pr
   issuer: "Let's Encrypt",
   cert_path: `/certificates/live/${name}/fullchain.pem`,
   key_path: key,
+  letsencrypt: true,
 });
 const scanResult = {
   path: "/certificates/live",
   certificates: [found("a.example"), found("b_c.example", null)],
+  unchecked_directories: 0,
 };
 
 const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]');
@@ -200,7 +202,7 @@ describe("Scanning for existing certificates", () => {
 
   it("explains an empty folder and a refused scan, and drops results when the place changes", async () => {
     const { handlers } = install({
-      "POST /api/certificates/discover": { path: "/x", certificates: [] },
+      "POST /api/certificates/discover": { path: "/x", certificates: [], unchecked_directories: 0 },
     });
     const wrapper = await mountApp("test-token", "/certificates/new");
     await openScanner(wrapper);
@@ -218,6 +220,82 @@ describe("Scanning for existing certificates", () => {
     expect(dialog()?.textContent).toContain("2 found");
     await setControl("Folder", "/somewhere/else");
     expect(dialog()?.textContent).not.toContain("2 found");
+  });
+
+  it("lists Let's Encrypt certificates first and the others only on request", async () => {
+    const other = { ...found("other.example"), letsencrypt: false, issuer: "Some Other CA" };
+    const { fetchMock } = install({
+      "POST /api/certificates/discover": {
+        ...scanResult,
+        certificates: [...scanResult.certificates, other],
+      },
+      "POST /api/certificates/import-many": {
+        results: [
+          { name: "a.example", status: "imported", detail: "" },
+          { name: "b_c.example", status: "imported", detail: "" },
+        ],
+      },
+    });
+    const wrapper = await mountApp("test-token", "/certificates/new");
+    await openScanner(wrapper);
+    await press("Scan");
+    expect(dialog()?.textContent).toContain("2 found");
+    expect(dialog()?.textContent).not.toContain("other.example");
+    expect(dialog()?.textContent).toContain("Also show 1 certificate from other authorities");
+
+    inDialog("", 'button[role="switch"]')?.click();
+    await flushPromises();
+    expect(dialog()?.textContent).toContain("3 found");
+    expect(dialog()?.textContent).toContain("other.example");
+    expect(dialog()?.textContent).toContain("Not Let's Encrypt");
+    expect(inDialog("Track 2 selected")).toBeTruthy();
+
+    inDialog("", 'button[aria-label="Track other.example"]')?.click();
+    await flushPromises();
+    expect(inDialog("Track 3 selected")).toBeTruthy();
+    inDialog("", 'button[role="checkbox"][id]')?.click();
+    await flushPromises();
+    expect(inDialog("Track 0 selected")).toBeTruthy();
+    inDialog("", 'button[role="checkbox"][id]')?.click();
+    await flushPromises();
+    expect(inDialog("Track 3 selected")).toBeTruthy();
+
+    inDialog("", 'button[role="switch"]')?.click();
+    await flushPromises();
+    await press("Track 2 selected");
+    const body = bodyOf(fetchMock, "/api/certificates/import-many");
+    expect(body.certificates.map((item: { name: string }) => item.name)).toEqual([
+      "a.example",
+      "b_c.example",
+    ]);
+  });
+
+  it("says when only other authorities' certificates were found", async () => {
+    const other = { ...found("other.example"), letsencrypt: false };
+    install({
+      "POST /api/certificates/discover": { ...scanResult, certificates: [other] },
+    });
+    const wrapper = await mountApp("test-token", "/certificates/new");
+    await openScanner(wrapper);
+    await press("Scan");
+    expect(dialog()?.textContent).toContain("No Let's Encrypt certificates found there.");
+    expect(inDialog("Track")).toBeUndefined();
+
+    inDialog("", 'button[role="switch"]')?.click();
+    await flushPromises();
+    expect(dialog()?.textContent).toContain("other.example");
+  });
+
+  it("warns when the scan could not look in every folder", async () => {
+    install({ "POST /api/certificates/discover": { ...scanResult, unchecked_directories: 3 } });
+    const wrapper = await mountApp("test-token", "/certificates/new");
+    await openScanner(wrapper);
+    await press("Scan");
+    expect(dialog()?.textContent).toContain("stopped before it checked 3 folders");
+
+    install({ "POST /api/certificates/discover": { ...scanResult, unchecked_directories: 1 } });
+    await press("Scan");
+    expect(dialog()?.textContent).toContain("stopped before it checked 1 folder,");
   });
 
   it("opens the file picker at the default place instead of the root", async () => {

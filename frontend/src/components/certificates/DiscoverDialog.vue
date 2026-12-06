@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
-import { FolderSearch, LoaderCircle } from "@lucide/vue";
+import { FolderSearch, LoaderCircle, TriangleAlert } from "@lucide/vue";
 import FilePicker from "@/components/certificates/FilePicker.vue";
 import EmptyState from "@/components/shared/EmptyState.vue";
 import FormField from "@/components/shared/FormField.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -19,6 +20,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Switch } from "@/components/ui/switch";
 import { formattedDate } from "@/lib/certificate-status";
 import type {
   BrowseResult,
@@ -51,21 +53,36 @@ const scanning = ref(false);
 const tracking = ref(false);
 const result = ref<DiscoveryResult | null>(null);
 const selected = ref<string[]>([]);
+const showOthers = ref(false);
 const selectAllId = useId();
+const showOthersId = useId();
 // Each scan gets a number, so a slow answer can't replace the result of a newer scan.
 let latestScan = 0;
 
 const remote = computed(() => location.value === "remote");
+// Let's Encrypt certificates are what this app renews; those from other authorities are
+// listed only when asked for.
+const letsEncrypt = computed(
+  () => result.value?.certificates.filter((item) => item.letsencrypt) ?? [],
+);
+const otherCount = computed(
+  () => (result.value?.certificates.length ?? 0) - letsEncrypt.value.length,
+);
+const visible = computed(() =>
+  showOthers.value ? (result.value?.certificates ?? []) : letsEncrypt.value,
+);
+const chosen = computed(() =>
+  visible.value.filter((item) => selected.value.includes(item.cert_path)),
+);
 const allSelected = computed(
-  () =>
-    !!result.value?.certificates.length &&
-    selected.value.length === result.value.certificates.length,
+  () => !!visible.value.length && chosen.value.length === visible.value.length,
 );
 
 function forgetResult() {
   latestScan += 1;
   result.value = null;
   selected.value = [];
+  showOthers.value = false;
   scanning.value = false;
 }
 
@@ -81,7 +98,10 @@ async function scan() {
   if (scanNumber !== latestScan) return;
   scanning.value = false;
   result.value = found;
-  selected.value = found ? found.certificates.map((item) => item.cert_path) : [];
+  showOthers.value = false;
+  selected.value = found
+    ? found.certificates.filter((item) => item.letsencrypt).map((item) => item.cert_path)
+    : [];
 }
 
 function toggle(certPath: string, checked: boolean) {
@@ -91,7 +111,9 @@ function toggle(certPath: string, checked: boolean) {
 }
 
 function toggleAll(checked: boolean) {
-  selected.value = checked && result.value ? result.value.certificates.map((i) => i.cert_path) : [];
+  const shown = visible.value.map((item) => item.cert_path);
+  const others = selected.value.filter((item) => !shown.includes(item));
+  selected.value = checked ? [...others, ...shown] : others;
 }
 
 const safeName = (name: string) => name.replace(/[^a-zA-Z0-9.-]/g, "-");
@@ -100,11 +122,8 @@ async function trackSelected() {
   if (!result.value) return;
   tracking.value = true;
   try {
-    const chosen = result.value.certificates.filter((item) =>
-      selected.value.includes(item.cert_path),
-    );
     const outcomes = await props.importMany(
-      chosen.map((item) => ({
+      chosen.value.map((item) => ({
         name: item.name,
         cert_path: item.cert_path,
         key_path: remote.value ? null : item.key_path,
@@ -222,14 +241,36 @@ function adopt(item: DiscoveredCertificate) {
           <LoaderCircle v-if="scanning" class="animate-spin" aria-hidden="true" />
           {{ scanning ? "Scanning…" : "Scan" }}
         </Button>
+        <p v-if="scanning" class="text-muted-foreground -mt-2 text-sm" role="status">
+          Looking through each folder. A large folder can take up to a minute.
+        </p>
       </form>
 
       <section v-if="result" class="grid gap-3" aria-label="Certificates found">
         <p class="text-muted-foreground text-sm">
           Scanned <code class="font-mono">{{ result.path }}</code>
         </p>
-        <EmptyState v-if="!result.certificates.length" :icon="FolderSearch">
-          No certificates found there. Try a different folder.
+        <Alert v-if="result.unchecked_directories">
+          <TriangleAlert aria-hidden="true" />
+          <AlertDescription>
+            The scan stopped before it checked {{ result.unchecked_directories }}
+            {{ result.unchecked_directories === 1 ? "folder" : "folders" }}, so the list may be
+            incomplete. Choose a folder closer to the certificates to scan the rest.
+          </AlertDescription>
+        </Alert>
+        <div v-if="otherCount" class="flex items-center gap-2 text-sm">
+          <Switch :id="showOthersId" v-model="showOthers" />
+          <Label :for="showOthersId" class="font-normal">
+            Also show {{ otherCount }} {{ otherCount === 1 ? "certificate" : "certificates" }} from
+            other authorities
+          </Label>
+        </div>
+        <EmptyState v-if="!visible.length" :icon="FolderSearch">
+          {{
+            otherCount
+              ? "No Let's Encrypt certificates found there. Show the other certificates to see what was found."
+              : "No certificates found there. Try a different folder."
+          }}
         </EmptyState>
         <template v-else>
           <div class="flex items-center gap-2 text-sm font-medium">
@@ -238,11 +279,11 @@ function adopt(item: DiscoveredCertificate) {
               :model-value="allSelected"
               @update:model-value="toggleAll(Boolean($event))"
             />
-            <Label :for="selectAllId"> Select all, {{ result.certificates.length }} found </Label>
+            <Label :for="selectAllId"> Select all, {{ visible.length }} found </Label>
           </div>
           <ul class="grid gap-2">
             <li
-              v-for="item in result.certificates"
+              v-for="item in visible"
               :key="item.cert_path"
               class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border p-3"
             >
@@ -258,6 +299,7 @@ function adopt(item: DiscoveredCertificate) {
                   {{ formattedDate(item.expires_at) }}
                 </p>
               </div>
+              <StatusBadge v-if="!item.letsencrypt" tone="warning">Not Let's Encrypt</StatusBadge>
               <StatusBadge :tone="item.key_path ? 'success' : 'neutral'">
                 {{ item.key_path ? "Key found" : "No key" }}
               </StatusBadge>
@@ -268,10 +310,10 @@ function adopt(item: DiscoveredCertificate) {
           </ul>
         </template>
       </section>
-      <DialogFooter v-if="result?.certificates.length">
-        <Button type="button" :disabled="!selected.length || tracking" @click="trackSelected">
+      <DialogFooter v-if="visible.length">
+        <Button type="button" :disabled="!chosen.length || tracking" @click="trackSelected">
           <LoaderCircle v-if="tracking" class="animate-spin" aria-hidden="true" />
-          Track {{ selected.length }} selected
+          Track {{ chosen.length }} selected
         </Button>
       </DialogFooter>
     </DialogContent>

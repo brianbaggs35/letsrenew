@@ -18,12 +18,15 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePath
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
 import paramiko
@@ -79,7 +82,14 @@ MAX_LOG_PAGE_SIZE = 500
 MAX_ROW_ID = 2**63 - 1
 REMOTE_NOT_FOUND = "Remote connection not found"
 PASSKEY_AUTHENTICATION_FAILED = "Passkey authentication failed"
+# Connecting, the banner and the login each get this long.
 SSH_TIMEOUT = 15
+# One SFTP request or command read; a machine that stops answering fails instead of hanging.
+SSH_OPERATION_TIMEOUT = 30
+# Keeps a quiet connection alive through firewalls and notices a machine that has gone away.
+SSH_KEEPALIVE_SECONDS = 15
+# An open connection nobody has used for this long is closed.
+SSH_IDLE_SECONDS = 90
 CERTIFICATES_DIR = Path(os.environ.get("CERTIFICATES_DIR", "/certificates"))
 DEPLOY_DIR = Path(os.environ.get("DEPLOY_DIR", "/deploy"))
 # The host folder with the SSH keys that remote connections may use, mounted read-only.
@@ -1062,9 +1072,162 @@ def private_key_for(row: DictRow, secrets: dict[str, Any]) -> paramiko.PKey:
     return parse_private_key(resolve_key_file(row["key_path"]).read_text(), passphrase)
 
 
-@contextmanager
-def ssh_session(row: DictRow) -> Iterator[paramiko.SSHClient]:
-    """Opens an SSH connection that only talks to the host whose key was trusted earlier."""
+def ssh_failure(name: str, exc: Exception) -> str:
+    """What the person is told when a connection fails, with a hint when it only ran out of time."""
+    if isinstance(exc, TimeoutError):
+        return (
+            f"SSH connection to {name} timed out. The machine answered too slowly; "
+            "try again, or check the machine and the network between you"
+        )
+    return f"SSH connection to {name} failed: {exc}"
+
+
+def connection_is_alive(client: paramiko.SSHClient) -> bool:
+    transport = client.get_transport()
+    if transport is None or not transport.is_active():
+        return False
+    try:
+        transport.send_ignore()
+    except (paramiko.SSHException, OSError, EOFError):
+        return False
+    return True
+
+
+@dataclass
+class CachedSession:
+    client: paramiko.SSHClient
+    fingerprint: str
+    users: int = 0
+    last_used: float = 0.0
+    # A retired session takes no new users and is closed once the last one is done with it.
+    retired: bool = False
+
+
+class SshConnectionCache:
+    """Keeps one SSH connection per remote machine open for a short while.
+
+    Browsing folders, scanning for certificates and tracking them all talk to the same machine
+    again and again; logging in anew each time is slow and is what ran into the time limits.
+    Several requests share one connection, each on its own channel. A connection that has failed
+    or has gone quiet is closed, and a changed connection (new host, key or password) is never
+    served from an older login.
+    """
+
+    def __init__(self, idle_seconds: float = SSH_IDLE_SECONDS):
+        self.idle_seconds = idle_seconds
+        self._lock = threading.Lock()
+        self._connecting: dict[int, threading.Lock] = {}
+        self._sessions: dict[int, CachedSession] = {}
+
+    def _retire(self, connection_id: int, session: CachedSession) -> bool:
+        """Takes the session out of use. True when nobody is using it, so it can be closed now."""
+        if self._sessions.get(connection_id) is session:
+            del self._sessions[connection_id]
+        session.retired = True
+        return session.users == 0
+
+    def _usable(self, connection_id: int, fingerprint: str, reuse: bool) -> CachedSession | None:
+        """The cached session if it can serve this request; otherwise it is retired."""
+        session = self._sessions.get(connection_id)
+        if session is None:
+            return None
+        if reuse and session.fingerprint == fingerprint and connection_is_alive(session.client):
+            return session
+        if self._retire(connection_id, session):
+            session.client.close()
+        return None
+
+    def _checkout(
+        self,
+        connection_id: int,
+        fingerprint: str,
+        connect: Callable[[], paramiko.SSHClient],
+        reuse: bool,
+    ) -> CachedSession:
+        self.sweep()
+        with self._lock:
+            connecting = self._connecting.setdefault(connection_id, threading.Lock())
+        # One login at a time per machine; everyone else waits for it and shares the result.
+        with connecting:
+            with self._lock:
+                session = self._usable(connection_id, fingerprint, reuse)
+                if session:
+                    session.users += 1
+                    return session
+            session = CachedSession(connect(), fingerprint, users=1, retired=not reuse)
+            if reuse:
+                with self._lock:
+                    self._sessions[connection_id] = session
+            return session
+
+    def _release(self, session: CachedSession) -> None:
+        with self._lock:
+            session.users -= 1
+            session.last_used = time.monotonic()
+            idle = session.users == 0 and session.retired
+        if idle:
+            session.client.close()
+
+    def _discard(self, connection_id: int, session: CachedSession) -> None:
+        with self._lock:
+            self._retire(connection_id, session)
+
+    @contextmanager
+    def lease(
+        self,
+        connection_id: int,
+        fingerprint: str,
+        connect: Callable[[], paramiko.SSHClient],
+        reuse: bool = True,
+    ) -> Iterator[paramiko.SSHClient]:
+        """Lends the machine's connection. One that fails is not lent again."""
+        session = self._checkout(connection_id, fingerprint, connect, reuse)
+        try:
+            yield session.client
+        except (paramiko.SSHException, OSError, EOFError):
+            self._discard(connection_id, session)
+            raise
+        finally:
+            self._release(session)
+
+    def sweep(self) -> None:
+        """Closes the connections that have been idle for too long."""
+        now = time.monotonic()
+        with self._lock:
+            expired = [
+                (connection_id, session)
+                for connection_id, session in self._sessions.items()
+                if session.users == 0 and now - session.last_used > self.idle_seconds
+            ]
+            for connection_id, session in expired:
+                self._retire(connection_id, session)
+        # Only sessions nobody is using expire, so each can be closed here.
+        for _, session in expired:
+            session.client.close()
+
+    def close_all(self) -> None:
+        with self._lock:
+            sessions = list(self._sessions.items())
+            idle = [
+                session
+                for connection_id, session in sessions
+                if self._retire(connection_id, session)
+            ]
+        for session in idle:
+            session.client.close()
+
+
+ssh_connections = SshConnectionCache()
+
+
+def connection_fingerprint(row: DictRow) -> str:
+    """Changes whenever anything a login depends on changes."""
+    fields = ("host", "port", "username", "auth_method", "key_path", "host_key", "secrets")
+    return hashlib.sha256(json.dumps([row[field] for field in fields]).encode()).hexdigest()
+
+
+def open_ssh_client(row: DictRow) -> paramiko.SSHClient:
+    """Logs in to a machine whose host key was trusted earlier, and no other."""
     secrets = decrypt_config(row["secrets"])
     trusted = stored_host_key(row)
     if trusted is None:
@@ -1088,12 +1251,35 @@ def ssh_session(row: DictRow) -> Iterator[paramiko.SSHClient]:
         else:
             options["pkey"] = private_key_for(row, secrets)
         client.connect(**options)
-        try:
+        # A connected client always has its transport.
+        cast(paramiko.Transport, client.get_transport()).set_keepalive(SSH_KEEPALIVE_SECONDS)
+    except BaseException:
+        client.close()
+        raise
+    return client
+
+
+@contextmanager
+def ssh_session(row: DictRow, reuse: bool = True) -> Iterator[paramiko.SSHClient]:
+    """Lends an SSH connection to the machine, reusing an open one when it is still good.
+
+    Every channel opened on it (SFTP, a command) must be closed by the caller. `reuse=False`
+    logs in again and doesn't keep the connection, for testing a connection's settings.
+    """
+    try:
+        with ssh_connections.lease(
+            row["id"], connection_fingerprint(row), lambda: open_ssh_client(row), reuse
+        ) as client:
             yield client
-        finally:
-            client.close()
     except (paramiko.SSHException, OSError, EOFError) as exc:
-        raise HTTPException(502, f"SSH connection to {row['name']} failed: {exc}") from exc
+        raise HTTPException(502, ssh_failure(row["name"], exc)) from exc
+
+
+def open_sftp(client: paramiko.SSHClient, timeout: float = SSH_OPERATION_TIMEOUT):
+    """An SFTP channel whose requests give up after `timeout` seconds instead of hanging."""
+    sftp = client.open_sftp()
+    cast(paramiko.Channel, sftp.get_channel()).settimeout(timeout)
+    return sftp
 
 
 def make_remote_directories(sftp: paramiko.SFTPClient, directory: str) -> None:
@@ -1138,7 +1324,7 @@ def deploy_remote_certificate(
         if not source.is_file():
             raise HTTPException(500, f"Certificate file is missing: {source}")
         files.append((source.read_bytes(), filename, file_mode(filename)))
-    with ssh_session(load_trusted_connection(connection_id)) as client, client.open_sftp() as sftp:
+    with ssh_session(load_trusted_connection(connection_id)) as client, open_sftp(client) as sftp:
         make_remote_directories(sftp, directory)
         for contents, filename, mode in files:
             temporary = f"{directory.rstrip('/')}/.{filename}.{uuid.uuid4().hex}.tmp"
@@ -1156,10 +1342,12 @@ def read_remote_certificate(connection_id: int, remote_path: str) -> dict[str, s
 def load_remote_certificate(connection_id: int, remote_path: str) -> x509.Certificate:
     if not re.fullmatch(REMOTE_PATH_PATTERN, remote_path):
         raise HTTPException(422, "The certificate path on the remote machine must be absolute")
-    with ssh_session(load_trusted_connection(connection_id)) as client, client.open_sftp() as sftp:
+    with ssh_session(load_trusted_connection(connection_id)) as client, open_sftp(client) as sftp:
         try:
             with sftp.open(remote_path, "rb") as handle:
                 contents = handle.read(1_000_000)
+        except TimeoutError:
+            raise
         except OSError as exc:
             raise HTTPException(422, f"Could not read {remote_path} on the remote machine") from exc
     try:
@@ -1252,7 +1440,7 @@ def link_remote_certificate(
     connection_id: int, directory: str, target_directory: str, filenames: list[str]
 ) -> None:
     """Creates the same links on another machine over SFTP, once the files they name exist."""
-    with ssh_session(load_trusted_connection(connection_id)) as client, client.open_sftp() as sftp:
+    with ssh_session(load_trusted_connection(connection_id)) as client, open_sftp(client) as sftp:
         make_remote_directories(sftp, directory)
         for filename in filenames:
             target = f"{target_directory.rstrip('/')}/{filename}"
@@ -1273,8 +1461,15 @@ def run_remote_command(connection_id: int, command: str, timeout: int) -> str:
         # The command is the administrator's own saved hook, run only on a connection they chose
         # and only once they switch remote commands on in the settings.
         _, stdout, stderr = client.exec_command(command, timeout=timeout)  # nosec B601
-        output = (stdout.read() + stderr.read()).decode("utf-8", "replace").strip()
-        status = stdout.channel.recv_exit_status()
+        channel = stdout.channel
+        try:
+            output = (stdout.read() + stderr.read()).decode("utf-8", "replace").strip()
+            if not channel.status_event.wait(timeout):
+                raise TimeoutError("the command did not report how it ended")
+            status = channel.recv_exit_status()
+        finally:
+            # The connection is shared, so a channel left open would pile up on it.
+            channel.close()
     output = output[-HOOK_OUTPUT_LIMIT:]
     if status:
         raise HTTPException(502, f"The command exited with status {status}. {output}".strip())
@@ -1480,14 +1675,23 @@ async def renewal_loop() -> None:
         await asyncio.sleep(6 * 60 * 60)
 
 
+async def ssh_cleanup_loop() -> None:
+    """Closes SSH connections that have gone unused, so none is left open on a quiet system."""
+    while True:
+        await asyncio.sleep(SSH_IDLE_SECONDS / 3)
+        await asyncio.to_thread(ssh_connections.sweep)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    task = asyncio.create_task(renewal_loop())
+    tasks = [asyncio.create_task(renewal_loop()), asyncio.create_task(ssh_cleanup_loop())]
     try:
         yield
     finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.to_thread(ssh_connections.close_all)
 
 
 app = FastAPI(title="LetsRenew", version=APP_VERSION, lifespan=lifespan)
@@ -1936,10 +2140,14 @@ def open_remote_directory(
     for candidate in candidates[:-1]:
         try:
             return list_remote_directory(sftp, candidate)
+        except TimeoutError:
+            raise
         except OSError:
             continue
     try:
         return list_remote_directory(sftp, candidates[-1])
+    except TimeoutError:
+        raise
     except OSError as exc:
         raise HTTPException(
             422, f"Could not browse {candidates[-1]} on the remote machine"
@@ -1974,7 +2182,7 @@ def browse_remote_directory(
         raise HTTPException(422, "The remote directory path must be absolute")
     # Without a path, start where certificates usually are (a setting), else at the root.
     candidates = [path] if path else [load_settings()["remote_certificate_directory"], "/"]
-    with ssh_session(load_trusted_connection(connection_id)) as client, client.open_sftp() as sftp:
+    with ssh_session(load_trusted_connection(connection_id)) as client, open_sftp(client) as sftp:
         normalized, attributes = open_remote_directory(sftp, candidates)
     parent = normalized.rstrip("/").rsplit("/", 1)[0] or "/"
     return {
@@ -2167,6 +2375,14 @@ CERTIFICATE_FILE_CANDIDATES = (
 )
 KEY_FILE_CANDIDATES = ("privkey.pem", "key.pem", "tls.key", "server.key", "private.key")
 MAX_DISCOVERED_DIRECTORIES = 200
+# How far below the chosen directory a scan looks.
+MAX_SCAN_DEPTH = 3
+# A scan answers within this many seconds with what it found, ahead of the proxy's 60 s limit.
+SCAN_TIME_LIMIT = 40
+SCAN_REQUEST_TIMEOUT = 10
+SCAN_WORKERS = 4
+# A certificate file is a few kilobytes, even with its chain.
+CERTIFICATE_READ_LIMIT = 100_000
 
 
 class DiscoverInput(BaseModel):
@@ -2181,58 +2397,111 @@ class ImportManyInput(BaseModel):
     certificates: list[ImportInput] = Field(min_length=1, max_length=MAX_DISCOVERED_DIRECTORIES)
 
 
+def is_letsencrypt_certificate(certificate: x509.Certificate) -> bool:
+    """True when Let's Encrypt (or its staging service, "(STAGING) Let's Encrypt") issued it."""
+    names = certificate.issuer.get_attributes_for_oid(
+        x509.oid.NameOID.ORGANIZATION_NAME
+    ) + certificate.issuer.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)
+    return any("let's encrypt" in str(name.value).lower() for name in names)
+
+
 def find_certificate_files(
     directory: str,
-    names: set[str],
-    read_file: Callable[[str], bytes | None],
+    files: Mapping[str, int | None],
+    read_file: Callable[[str, int | None], bytes | None],
 ) -> dict[str, Any] | None:
-    """Describes the certificate in a directory (and its key), or None when there isn't one."""
-    certificate_name = next((name for name in CERTIFICATE_FILE_CANDIDATES if name in names), None)
+    """Describes the certificate in a directory (and its key), or None when there isn't one.
+
+    `files` maps the names of the files in the directory to their sizes, where known.
+    """
+    certificate_name = next((name for name in CERTIFICATE_FILE_CANDIDATES if name in files), None)
     if certificate_name is None:
         return None
     cert_path = posixpath.join(directory, certificate_name)
-    contents = read_file(cert_path)
+    contents = read_file(cert_path, files[certificate_name])
     if contents is None:
         return None
     try:
         certificate = x509.load_pem_x509_certificate(contents)
     except ValueError:
         return None
-    key_name = next((name for name in KEY_FILE_CANDIDATES if name in names), None)
+    key_name = next((name for name in KEY_FILE_CANDIDATES if name in files), None)
     return {
         **certificate_inspection(certificate),
         "name": posixpath.basename(directory.rstrip("/")) or "certificate",
         "cert_path": cert_path,
         "key_path": posixpath.join(directory, key_name) if key_name else None,
+        "letsencrypt": is_letsencrypt_certificate(certificate),
     }
+
+
+@dataclass
+class DirectoryScan:
+    """What a scan learned about one directory. `entries` is None when it was not looked at."""
+
+    path: str
+    entries: list[tuple[str, bool, int | None]] | None = None
+    certificate: dict[str, Any] | None = None
 
 
 def scan_for_certificates(
     root: str,
-    list_directory: Callable[[str], list[tuple[str, bool]]],
-    read_file: Callable[[str], bytes | None],
+    list_directory: Callable[[str], list[tuple[str, bool, int | None]]],
+    read_file: Callable[[str, int | None], bytes | None],
+    workers: int = 1,
 ) -> dict[str, Any]:
-    """Finds certificates in a directory and in each directory directly inside it.
+    """Finds the certificates in a directory and in the directories below it.
 
     Pointing at a Certbot tree (one with a `live` directory) scans `live`, so its certificates
-    are found by choosing /etc/letsencrypt as well as /etc/letsencrypt/live.
+    are found by choosing /etc/letsencrypt as well as /etc/letsencrypt/live. Directories are
+    visited level by level, a few at a time, and the scan stops at its time or directory limit
+    with what it found so far, saying how many directories it did not get to.
     """
+    deadline = time.monotonic() + SCAN_TIME_LIMIT
     listing = list_directory(root)
-    if ("live", True) in listing:
+    if any(name == "live" and is_directory for name, is_directory, _ in listing):
         root = posixpath.join(root, "live")
-        listing = list_directory(root)
-    directories = [(root, {name for name, is_directory in listing if not is_directory})]
-    for name, is_directory in sorted(listing)[:MAX_DISCOVERED_DIRECTORIES]:
-        if not is_directory:
-            continue
-        child = posixpath.join(root, name)
+
+    def look_at(path: str) -> DirectoryScan:
+        if time.monotonic() > deadline:
+            return DirectoryScan(path)
         try:
-            children = list_directory(child)
+            entries = list_directory(path)
+            files = {name: size for name, is_directory, size in entries if not is_directory}
+            return DirectoryScan(path, entries, find_certificate_files(path, files, read_file))
+        except TimeoutError:
+            return DirectoryScan(path)
         except OSError:
-            continue
-        directories.append((child, {item for item, is_dir in children if not is_dir}))
-    found = [find_certificate_files(path, names, read_file) for path, names in directories]
-    return {"path": root, "certificates": [item for item in found if item]}
+            return DirectoryScan(path, [])
+
+    certificates: list[dict[str, Any]] = []
+    unchecked = 0
+    checked = 0
+    level = [root]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for depth in range(MAX_SCAN_DEPTH + 1):
+            room = MAX_DISCOVERED_DIRECTORIES - checked
+            unchecked += max(len(level) - room, 0)
+            results = list(pool.map(look_at, level[:room]))
+            checked += len(results)
+            level = []
+            for result in results:
+                if result.entries is None:
+                    unchecked += 1
+                    continue
+                if result.certificate:
+                    certificates.append(result.certificate)
+                if depth < MAX_SCAN_DEPTH:
+                    level.extend(
+                        posixpath.join(result.path, name)
+                        for name, is_directory, _ in sorted(result.entries)
+                        if is_directory
+                    )
+    return {
+        "path": root,
+        "certificates": certificates,
+        "unchecked_directories": unchecked,
+    }
 
 
 def discover_local_certificates(path: str) -> dict[str, Any]:
@@ -2245,41 +2514,82 @@ def discover_local_certificates(path: str) -> dict[str, Any]:
             raise OSError("outside the mounted certificate directory")
         return resolved
 
-    def list_directory(directory: str) -> list[tuple[str, bool]]:
+    def list_directory(directory: str) -> list[tuple[str, bool, int | None]]:
         with os.scandir(inside_mount(directory)) as entries:
-            return [(entry.name, entry.is_dir()) for entry in entries]
+            return [(entry.name, entry.is_dir(), None) for entry in entries]
 
-    def read_file(file_path: str) -> bytes | None:
+    def read_file(file_path: str, _size: int | None) -> bytes | None:
         try:
             with open(inside_mount(file_path), "rb") as handle:
-                return handle.read(1_000_000)
+                return handle.read(CERTIFICATE_READ_LIMIT)
         except OSError:
             return None
 
     return scan_for_certificates(start, list_directory, read_file)
 
 
+class RemoteScanner:
+    """Reads a remote machine's directories over several SFTP channels of one connection.
+
+    Each worker thread gets a channel of its own, so the reads overlap. A request here is a
+    round trip to the machine, and a scan makes many of them.
+    """
+
+    def __init__(self, client: paramiko.SSHClient):
+        self.client = client
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._channels: list[paramiko.SFTPClient] = []
+
+    def sftp(self) -> paramiko.SFTPClient:
+        channel = getattr(self._local, "sftp", None)
+        if channel is None:
+            channel = open_sftp(self.client, SCAN_REQUEST_TIMEOUT)
+            self._local.sftp = channel
+            with self._lock:
+                self._channels.append(channel)
+        return channel
+
+    def list_directory(self, directory: str) -> list[tuple[str, bool, int | None]]:
+        return [
+            (
+                attribute.filename,
+                stat.S_ISDIR(attribute.st_mode or 0),
+                # A link's size is the length of its target, not of the file it points to.
+                None if stat.S_ISLNK(attribute.st_mode or 0) else attribute.st_size,
+            )
+            for attribute in self.sftp().listdir_attr(directory)
+        ]
+
+    def read_file(self, file_path: str, size: int | None) -> bytes | None:
+        try:
+            with self.sftp().open(file_path, "rb") as handle:
+                # Asking for exactly the file's size saves the request that would find its end.
+                return handle.read(min(size or CERTIFICATE_READ_LIMIT, CERTIFICATE_READ_LIMIT))
+        except TimeoutError:
+            raise
+        except OSError:
+            return None
+
+    def close(self) -> None:
+        for channel in self._channels:
+            channel.close()
+
+
 def discover_remote_certificates(connection_id: int, path: str) -> dict[str, Any]:
     if path and not re.fullmatch(REMOTE_PATH_PATTERN, path):
         raise HTTPException(422, "The remote directory path must be absolute")
     candidates = [path] if path else [load_settings()["remote_certificate_directory"], "/"]
-    with ssh_session(load_trusted_connection(connection_id)) as client, client.open_sftp() as sftp:
-        start, _ = open_remote_directory(sftp, candidates)
-
-        def list_directory(directory: str) -> list[tuple[str, bool]]:
-            return [
-                (attribute.filename, stat.S_ISDIR(attribute.st_mode or 0))
-                for attribute in sftp.listdir_attr(directory)
-            ]
-
-        def read_file(file_path: str) -> bytes | None:
-            try:
-                with sftp.open(file_path, "rb") as handle:
-                    return handle.read(1_000_000)
-            except OSError:
-                return None
-
-        return scan_for_certificates(start, list_directory, read_file)
+    with ssh_session(load_trusted_connection(connection_id)) as client:
+        with open_sftp(client) as sftp:
+            start, _ = open_remote_directory(sftp, candidates)
+        scanner = RemoteScanner(client)
+        try:
+            return scan_for_certificates(
+                start, scanner.list_directory, scanner.read_file, workers=SCAN_WORKERS
+            )
+        finally:
+            scanner.close()
 
 
 @app.post(
@@ -3343,7 +3653,7 @@ def try_remote_connection(connection_id: int, data: TrustInput):
                 (f"{key.get_name()} {key.get_base64()}", connection_id),
             )
         row = load_remote_connection(connection_id)
-    with ssh_session(row) as client, client.open_sftp() as sftp:
+    with ssh_session(row, reuse=False) as client, open_sftp(client) as sftp:
         sftp.normalize(".")
     return {"status": "ok"}
 
