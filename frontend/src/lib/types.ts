@@ -168,3 +168,18 @@ export type DiscoveredCertificate = CertificateInspection & {
 export type DiscoveryResult = { path: string; certificates: DiscoveredCertificate[] };
 
 export type ImportOutcome = { name: string; status: "imported" | "failed"; detail: string };
+
+export type LogLevel = "info" | "warning" | "error";
+
+/** One line of the Logs page: something that happened to a certificate. */
+export type LogEntry = {
+  id: number;
+  /** The certificate's name; it stays even after the certificate is no longer tracked. */
+  certificate: string;
+  level: LogLevel;
+  message: string;
+  detail: string | null;
+  created_at: string;
+};
+
+export type LogPage = { logs: LogEntry[]; has_more: boolean };

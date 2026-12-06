@@ -1,5 +1,12 @@
 import type { Component } from "vue";
-import { Activity, LayoutDashboard, RefreshCw, Settings, ShieldCheck } from "@lucide/vue";
+import {
+  Activity,
+  LayoutDashboard,
+  RefreshCw,
+  ScrollText,
+  Settings,
+  ShieldCheck,
+} from "@lucide/vue";
 
 export type NavigationItem = { to: string; label: string; icon: Component };
 
@@ -13,6 +20,7 @@ export const navigation: NavigationItem[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
   { to: "/certificates", label: "Certificates", icon: ShieldCheck },
   { to: "/automations", label: "Automations", icon: RefreshCw },
+  { to: "/logs", label: "Logs", icon: ScrollText },
   { to: "/status", label: "Status", icon: Activity },
   { to: "/settings", label: "Settings", icon: Settings },
 ];

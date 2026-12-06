@@ -5,6 +5,7 @@ import type {
   Certificate,
   DeployHook,
   DiscoveryResult,
+  LogEntry,
   Provider,
   RemoteConnection,
   RenewalAutomation,
@@ -97,6 +98,7 @@ type MockOptions = {
   remoteConnections?: RemoteConnection[];
   renewResults?: RenewResult[];
   hooks?: DeployHook[];
+  logs?: LogEntry[];
   discovery?: DiscoveryResult;
   renewDelayMs?: number;
   remoteTestDelayMs?: number;
@@ -236,6 +238,14 @@ async function mockApi(page: Page, options: MockOptions = {}) {
       await route.fulfill({ json: providers });
     } else if (method === "GET" && path === "/api/providers/catalog") {
       await route.fulfill({ json: providerCatalog });
+    } else if (method === "GET" && path === "/api/logs") {
+      const query = new URL(request.url()).searchParams;
+      const shown = (options.logs ?? []).filter(
+        (entry) =>
+          (!query.get("certificate") || entry.certificate === query.get("certificate")) &&
+          (!query.get("level") || entry.level === query.get("level")),
+      );
+      await route.fulfill({ json: { logs: shown, has_more: false } });
     } else if (method === "GET" && path === "/api/settings") {
       await route.fulfill({ json: workspaceSettings });
     } else if (method === "GET" && path === "/api/remote-connections") {
@@ -1189,4 +1199,72 @@ test("a long unbroken pasted key stays inside its form on a phone", async ({ pag
   const save = page.getByRole("button", { name: "Save remote connection" });
   await save.scrollIntoViewIfNeeded();
   await expect(save).toBeInViewport({ ratio: 1 });
+});
+
+const logEntries: LogEntry[] = [
+  {
+    id: 3,
+    certificate: "test.example",
+    level: "error",
+    message: "Certbot could not renew the certificate",
+    detail: `Challenge failed ${"x".repeat(400)}`,
+    created_at: "2026-12-05T10:30:00Z",
+  },
+  {
+    id: 2,
+    certificate: "other.example",
+    level: "info",
+    message: "Copied the certificate to /deploy/other",
+    detail: null,
+    created_at: "2026-12-05T09:00:00Z",
+  },
+];
+
+test("read what happened to each certificate on the Logs page", async ({ page }) => {
+  await mockApi(page, {
+    certificates: [certificate(1, "test.example"), certificate(2, "other.example")],
+    logs: logEntries,
+  });
+  await signIn(page);
+  await page.getByRole("link", { name: "Logs", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Logs", level: 1 })).toBeVisible();
+  await expect(page.getByText("Certbot could not renew the certificate")).toBeVisible();
+  await expect(page.getByText("Copied the certificate to /deploy/other")).toBeVisible();
+
+  await page.getByLabel("Level", { exact: true }).selectOption("error");
+  await expect(page.getByText("Copied the certificate to /deploy/other")).toBeHidden();
+  await expect(page).toHaveURL(/#\/logs\?level=error/);
+  await page.getByLabel("Level", { exact: true }).selectOption("");
+  await page.getByLabel("Certificate", { exact: true }).selectOption("other.example");
+  await expect(page.getByText("Certbot could not renew the certificate")).toBeHidden();
+  await expect(page.getByText("Copied the certificate to /deploy/other")).toBeVisible();
+
+  await page.goto("/#/certificates/1");
+  await page.getByRole("link", { name: "View logs" }).click();
+  await expect(page).toHaveURL(/#\/logs\?certificate=test\.example/);
+  await expect(page.getByText("Certbot could not renew the certificate")).toBeVisible();
+  await expect(page.getByText("Copied the certificate to /deploy/other")).toBeHidden();
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(results.violations).toEqual([]);
+});
+
+test("a long log message stays inside the page on a phone", async ({ page }) => {
+  await mockApi(page, {
+    certificates: [certificate(1, "test.example")],
+    logs: [{ ...logEntries[0], detail: "y".repeat(3000) }],
+  });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await signIn(page);
+  await page.goto("/#/logs");
+  await expect(page.getByText("Certbot could not renew the certificate")).toBeVisible();
+
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+  const card = await page.getByRole("list", { name: "Log events" }).boundingBox();
+  const details = await page.getByLabel("Details for Certbot could not renew").boundingBox();
+  expect((details?.x ?? 0) + (details?.width ?? 0)).toBeLessThanOrEqual(
+    (card?.x ?? 0) + (card?.width ?? 0) + 1,
+  );
 });
