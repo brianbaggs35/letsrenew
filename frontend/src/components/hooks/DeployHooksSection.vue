@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
-import { Pencil, Play, Plus, Trash2, Workflow } from "@lucide/vue";
+import { Pencil, Play, Plus, Trash2, TriangleAlert, Workflow } from "@lucide/vue";
 import HookDialog from "@/components/hooks/HookDialog.vue";
 import ConfirmDialog from "@/components/shared/ConfirmDialog.vue";
 import EmptyState from "@/components/shared/EmptyState.vue";
@@ -9,6 +9,7 @@ import SectionCard from "@/components/shared/SectionCard.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { errorMessage } from "@/composables/useSession";
 import { injectWorkspace } from "@/composables/workspace-context";
 import { formattedDate } from "@/lib/certificate-status";
 import { hookSummary } from "@/lib/hooks";
@@ -19,6 +20,7 @@ const props = defineProps<{ certificateId: number }>();
 const workspace = injectWorkspace();
 const hooks = ref<DeployHook[]>([]);
 const loading = ref(true);
+const loadError = ref("");
 const editing = ref<DeployHook | null>(null);
 const dialogOpen = ref(false);
 const removing = ref<DeployHook | null>(null);
@@ -30,9 +32,16 @@ let latestLoad = 0;
 async function load() {
   const request = ++latestLoad;
   loading.value = true;
-  const found = await workspace.listHooks(props.certificateId);
-  if (request !== latestLoad) return;
-  hooks.value = found ?? [];
+  try {
+    const found = await workspace.listHooks(props.certificateId);
+    if (request !== latestLoad) return;
+    hooks.value = found;
+    loadError.value = "";
+  } catch (reason) {
+    if (request !== latestLoad) return;
+    hooks.value = [];
+    loadError.value = errorMessage(reason);
+  }
   loading.value = false;
 }
 
@@ -138,6 +147,12 @@ async function remove() {
         </ItemRow>
       </li>
     </ul>
+    <EmptyState v-else-if="loadError" :icon="TriangleAlert">
+      The hooks could not be loaded: {{ loadError }}
+      <template #action>
+        <Button size="sm" variant="outline" @click="load">Try again</Button>
+      </template>
+    </EmptyState>
     <EmptyState v-else :icon="Workflow">
       No hooks yet. Add one to copy renewed files somewhere else, link them into place, or reload a
       service after each renewal.

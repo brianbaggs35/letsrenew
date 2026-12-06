@@ -87,8 +87,10 @@ def test_hooks_are_listed_changed_and_removed(client, managed, deploy_dir):
         for item in client.get(f"/api/certificates/{managed}/hooks", headers=auth()).json()
     ] == [hook["id"]]
 
-    assert client.delete(f"/api/hooks/{hook['id']}", headers=auth()).status_code == 200
-    assert client.delete(f"/api/hooks/{hook['id']}", headers=auth()).status_code == 404
+    removed = client.delete(f"/api/hooks/{hook['id']}", headers=auth())
+    removed_again = client.delete(f"/api/hooks/{hook['id']}", headers=auth())
+    assert removed.status_code == 200
+    assert removed_again.status_code == 404
     missing = client.put(
         f"/api/hooks/{hook['id']}",
         headers=auth(),
@@ -327,13 +329,11 @@ def test_a_hook_cannot_use_a_connection_that_is_missing_or_untrusted(client, man
 def test_a_connection_used_by_a_hook_cannot_be_removed(client, managed, remote):
     connection_id = trusted_connection(client, remote)
     hook = add_hook(client, managed, remote_connection_id=connection_id)
-    assert (
-        client.delete(f"/api/remote-connections/{connection_id}", headers=auth()).status_code == 409
-    )
+    in_use = client.delete(f"/api/remote-connections/{connection_id}", headers=auth())
+    assert in_use.status_code == 409
     client.delete(f"/api/hooks/{hook['id']}", headers=auth())
-    assert (
-        client.delete(f"/api/remote-connections/{connection_id}", headers=auth()).status_code == 200
-    )
+    removed = client.delete(f"/api/remote-connections/{connection_id}", headers=auth())
+    assert removed.status_code == 200
 
 
 def command_hook(connection_id, command="systemctl reload nginx"):

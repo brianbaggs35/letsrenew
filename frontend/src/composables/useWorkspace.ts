@@ -221,8 +221,9 @@ export function useWorkspace(session: Session) {
       await load();
       return answer.results;
     },
+    /** Rejects with the API's message, so the page that shows the hooks can say why it can't. */
     listHooks: (certificateId: number) =>
-      attempt(() => session.api<DeployHook[]>(`/api/certificates/${certificateId}/hooks`)),
+      session.api<DeployHook[]>(`/api/certificates/${certificateId}/hooks`),
     /** Creates a hook, or changes it when an id is given. Returns whether it was saved. */
     saveHook: async (certificateId: number, hookId: number | null, body: unknown) => {
       const saved = await attempt(() =>
