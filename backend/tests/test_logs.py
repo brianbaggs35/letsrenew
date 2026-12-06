@@ -359,15 +359,15 @@ def test_importing_and_forgetting_a_certificate_is_logged(client, tmp_path, monk
     )
     assert response.status_code == 200
     [certificate] = client.get("/api/certificates", headers=headers).json()
-    assert (
-        client.delete(f"/api/certificates/{certificate['id']}", headers=headers).status_code == 200
-    )
+    forgotten = client.delete(f"/api/certificates/{certificate['id']}", headers=headers)
+    assert forgotten.status_code == 200
 
     assert messages(client, certificate="site.example") == [
         ("info", "Stopped tracking the certificate"),
         ("info", f"Started tracking the certificate at {tmp_path / 'site.pem'}"),
     ]
-    assert client.delete("/api/certificates/999999", headers=headers).status_code == 404
+    unknown = client.delete("/api/certificates/999999", headers=headers)
+    assert unknown.status_code == 404
 
 
 def test_automation_changes_are_logged(client):
