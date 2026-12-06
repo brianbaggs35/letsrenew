@@ -130,7 +130,9 @@ export function installFetch(overrides: Record<string, unknown> = {}) {
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(requestPath(input), "http://localhost");
     const method = init?.method ?? "GET";
-    const result = handlers[`${method} ${url.pathname}`] ?? handlers[url.pathname];
+    // A certificate page asks for its hooks; most tests don't care, so the answer is "none".
+    const noHooks = /^\/api\/certificates\/\d+\/hooks$/.test(url.pathname) ? [] : undefined;
+    const result = handlers[`${method} ${url.pathname}`] ?? handlers[url.pathname] ?? noHooks;
     if (result instanceof Error) return Promise.reject(result);
     if (typeof result === "function") return Promise.resolve((result as () => unknown)());
     if (
