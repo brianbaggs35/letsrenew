@@ -50,7 +50,7 @@ async function importCertificate() {
     name: form.value.name,
     location: form.value.location,
     cert_path: form.value.cert_path,
-    key_path: remote ? null : form.value.key_path || null,
+    key_path: form.value.key_path || null,
     remote_connection_id: remote ? Number(form.value.remote_connection_id) : null,
   });
 }
@@ -181,9 +181,12 @@ async function setUpRenewal() {
         </div>
       </FormField>
       <FormField
-        v-if="form.location === 'local'"
         v-slot="{ id, label }"
-        label="Private key file path"
+        :label="
+          form.location === 'remote'
+            ? 'Private key path on the remote machine'
+            : 'Private key file path'
+        "
         optional
       >
         <div class="flex gap-2">
@@ -191,10 +194,21 @@ async function setUpRenewal() {
             :id="id"
             v-model="form.key_path"
             :aria-label="label"
-            placeholder="/certificates/live/example.com/privkey.pem"
+            :placeholder="
+              form.location === 'remote'
+                ? '/etc/letsencrypt/live/example.com/privkey.pem'
+                : '/certificates/live/example.com/privkey.pem'
+            "
             class="min-w-0 flex-1"
           />
-          <FilePicker v-model="form.key_path" label="private key" :browse="browseFiles" />
+          <FilePicker
+            v-model="form.key_path"
+            label="private key"
+            :remote-connection-id="
+              form.location === 'remote' ? form.remote_connection_id || undefined : undefined
+            "
+            :browse="browseFiles"
+          />
         </div>
       </FormField>
       <div class="grid gap-2 sm:grid-cols-2">

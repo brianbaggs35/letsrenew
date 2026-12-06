@@ -89,6 +89,12 @@ async function remove() {
     >
       <template #actions>
         <StatusBadge :tone="status.tone">{{ status.label }}</StatusBadge>
+        <Button v-if="!certificate.managed" as-child>
+          <RouterLink :to="{ path: '/certificates/new', query: { adopt: certificate.id } }">
+            <RefreshCw aria-hidden="true" />
+            Set up automatic renewal
+          </RouterLink>
+        </Button>
         <Button
           v-if="certificate.managed"
           variant="outline"

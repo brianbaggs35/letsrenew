@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { useRouter } from "vue-router";
+import { computed, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { Info } from "@lucide/vue";
+import { toast } from "vue-sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import ImportCertificateForm from "@/components/certificates/ImportCertificateForm.vue";
 import CertificateWizard from "@/components/certificates/CertificateWizard.vue";
 import PageBreadcrumb from "@/components/shared/PageBreadcrumb.vue";
@@ -10,7 +13,56 @@ import type { CertificateAdoption } from "@/lib/types";
 
 const workspace = injectWorkspace();
 const router = useRouter();
+const route = useRoute();
 const adoption = ref<CertificateAdoption | null>(null);
+// The tracked certificate whose renewal is being set up, when the page was opened from it.
+const adopted = ref<string | null>(null);
+const NAME_PATTERN = /^[a-zA-Z0-9.-]+$/;
+
+/**
+ * Starts the wizard for a certificate that is only tracked: it reads the certificate again for
+ * its domains and keeps its name, so issuing the new one turns the tracked entry into a managed one.
+ */
+async function adoptTracked(id: string) {
+  const tracked = workspace.certificates.value.find((item) => item.id === id);
+  if (!tracked || adopted.value === id) return;
+  adopted.value = id;
+  const remote = tracked.location === "remote";
+  const inspection = await workspace.inspectCertificate({
+    cert_path: tracked.cert_path,
+    location: tracked.location,
+    remote_connection_id: remote ? tracked.remote_connection_id : null,
+  });
+  if (!inspection) {
+    toast.error(`${tracked.name} could not be read, so renewal can't be set up from it.`);
+    return;
+  }
+  adoption.value = {
+    ...inspection,
+    name: NAME_PATTERN.test(tracked.name) ? tracked.name : inspection.name,
+    location: tracked.location,
+    remote_connection_id: remote ? tracked.remote_connection_id : null,
+  };
+}
+
+// The certificates load after the page opens, so wait for the one it was opened for.
+watch(
+  [() => route.query.adopt, workspace.certificates],
+  ([id]) => {
+    if (typeof id === "string") void adoptTracked(id);
+  },
+  { immediate: true },
+);
+
+const adoptedName = computed(
+  () => workspace.certificates.value.find((item) => item.id === adopted.value)?.name ?? null,
+);
+
+function cancelAdoption() {
+  adoption.value = null;
+  adopted.value = null;
+  if (route.query.adopt) void router.replace("/certificates/new");
+}
 
 /** Runs a form's action and, when it worked, goes back to the list that now holds the result. */
 function thenShowList(action: (body: unknown) => Promise<boolean>) {
@@ -32,6 +84,17 @@ function thenShowList(action: (body: unknown) => Promise<boolean>) {
     description="Issue a certificate, track one you already have, or set up LetsRenew to issue and automatically renew its replacement."
   />
   <div v-if="adoption" class="grid max-w-3xl items-start gap-6">
+    <Alert v-if="adoptedName">
+      <Info aria-hidden="true" />
+      <AlertDescription v-if="adoption.name === adoptedName">
+        {{ adoptedName }} is only being watched now. Once the new certificate is issued, it becomes
+        a certificate that Let's Renew renews, and the existing files are not changed.
+      </AlertDescription>
+      <AlertDescription v-else>
+        {{ adoptedName }} stays as it is. The new certificate is added as {{ adoption.name }}; stop
+        tracking {{ adoptedName }} once the new one works.
+      </AlertDescription>
+    </Alert>
     <CertificateWizard
       :providers="workspace.providers.value"
       :remote-connections="workspace.remoteConnections.value"
@@ -39,7 +102,7 @@ function thenShowList(action: (body: unknown) => Promise<boolean>) {
       :submit="thenShowList(workspace.issue)"
       :browse-files="workspace.browseFiles"
       :adoption="adoption"
-      @cancel="adoption = null"
+      @cancel="cancelAdoption"
     />
   </div>
   <div v-else class="grid items-start gap-6 lg:grid-cols-2">

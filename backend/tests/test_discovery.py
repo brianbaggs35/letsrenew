@@ -349,3 +349,181 @@ def test_a_timeout_in_the_first_place_to_look_is_not_mistaken_for_a_missing_fold
     response = discover(client, location="remote", remote_connection_id=connection_id)
     assert response.status_code == 502
     assert "timed out" in response.json()["detail"]
+
+
+def opnsense_certificate(base, certificate_id, domain, issuer="Let's Encrypt", key=True):
+    """OPNsense's ACME plugin: certs/<id>/ holds the certificate, keys/<id>/ the private key."""
+    directory = base / "certs" / certificate_id
+    directory.mkdir(parents=True)
+    make_certificate(directory / "fullchain.pem", issuer=issuer)
+    make_certificate(directory / "cert.pem", issuer=issuer)
+    if key:
+        (base / "keys" / certificate_id).mkdir(parents=True)
+        (base / "keys" / certificate_id / "private.key").write_text("private key")
+    return directory
+
+
+def test_discover_finds_the_key_in_the_keys_folder_beside_certs(client, remote):
+    connection_id = trusted_connection(client, remote)
+    base = remote.files / "var/etc/acme-client"
+    opnsense_certificate(base, "66b3a1f3d9f2a", "one.example")
+    opnsense_certificate(base, "66b3a1f3d9f2b", "two.example", key=False)
+
+    response = discover(
+        client, location="remote", remote_connection_id=connection_id, path="/var/etc/acme-client"
+    )
+    assert response.status_code == 200, response.text
+    found = {item["cert_path"]: item["key_path"] for item in response.json()["certificates"]}
+    assert found == {
+        "/var/etc/acme-client/certs/66b3a1f3d9f2a/fullchain.pem": (
+            "/var/etc/acme-client/keys/66b3a1f3d9f2a/private.key"
+        ),
+        "/var/etc/acme-client/certs/66b3a1f3d9f2b/fullchain.pem": None,
+    }
+    assert response.json()["unchecked_directories"] == 0
+
+
+def test_discover_finds_the_key_in_the_keys_folder_on_this_machine(client, certbot_tree):
+    base = certbot_tree / "acme-client"
+    opnsense_certificate(base, "abc123", "local.example")
+
+    response = discover(client, path=str(base))
+    (found,) = response.json()["certificates"]
+    assert found["key_path"] == str(base / "keys/abc123/private.key")
+
+
+def test_discover_does_not_look_for_a_key_outside_the_mounted_directory(
+    client, certbot_tree, tmp_path
+):
+    outside = tmp_path / "elsewhere"
+    opnsense_certificate(outside, "abc123", "local.example")
+    base = certbot_tree / "acme-client"
+    base.mkdir()
+    (base / "certs").symlink_to(outside / "certs", target_is_directory=True)
+    (base / "keys").symlink_to(outside / "keys", target_is_directory=True)
+
+    assert discover(client, path=str(base)).json()["certificates"] == []
+
+
+def test_discover_names_a_certificate_after_its_domain_when_the_folder_is_an_id(client, remote):
+    connection_id = trusted_connection(client, remote)
+    base = remote.files / "var/etc/acme-client"
+    opnsense_certificate(base, "66b3a1f3d9f2a", "one.example")
+    opnsense_certificate(base, "66b3a1f3d9f2b", "two.example")
+    lineage(base / "certs", "kept.example")
+
+    response = discover(
+        client, location="remote", remote_connection_id=connection_id, path="/var/etc/acme-client"
+    )
+    # Both ids hold a certificate for test.example, so the second is told apart by its folder.
+    # A folder that is already a domain keeps its name.
+    assert names(response) == ["test.example", "test.example-66b3a1f3d9f2b", "kept.example"]
+
+
+def test_import_tracks_a_remote_certificate_with_its_key(client, remote):
+    connection_id = trusted_connection(client, remote)
+    base = remote.files / "var/etc/acme-client"
+    opnsense_certificate(base, "66b3a1f3d9f2a", "one.example")
+
+    imported = client.post(
+        "/api/certificates/import",
+        headers=auth(),
+        json={
+            "name": "one.example",
+            "location": "remote",
+            "remote_connection_id": connection_id,
+            "cert_path": "/var/etc/acme-client/certs/66b3a1f3d9f2a/fullchain.pem",
+            "key_path": "/var/etc/acme-client/keys/66b3a1f3d9f2a/private.key",
+        },
+    )
+    assert imported.status_code == 200, imported.text
+    (tracked,) = client.get("/api/certificates", headers=auth()).json()
+    assert tracked["key_path"] == "/var/etc/acme-client/keys/66b3a1f3d9f2a/private.key"
+    assert tracked["managed"] is False
+
+    relative = client.post(
+        "/api/certificates/import",
+        headers=auth(),
+        json={
+            "name": "two.example",
+            "location": "remote",
+            "remote_connection_id": connection_id,
+            "cert_path": "/var/etc/acme-client/certs/66b3a1f3d9f2a/fullchain.pem",
+            "key_path": "keys/private.key",
+        },
+    )
+    assert relative.status_code == 422
+
+
+def remote_import_body(connection_id, count):
+    return {
+        "certificates": [
+            {
+                "name": f"site-{number}.example",
+                "location": "remote",
+                "remote_connection_id": connection_id,
+                "cert_path": f"/certs/site-{number}/fullchain.pem",
+                "key_path": f"/keys/site-{number}/private.key",
+            }
+            for number in range(count)
+        ]
+    }
+
+
+def test_import_many_tracks_every_remote_certificate_over_one_login(client, remote):
+    connection_id = trusted_connection(client, remote)
+    for number in range(7):
+        lineage(remote.files / "certs", f"site-{number}")
+    before = len(remote.transports)
+
+    response = client.post(
+        "/api/certificates/import-many",
+        headers=auth(),
+        json=remote_import_body(connection_id, 7),
+    )
+    assert response.status_code == 200, response.text
+    assert [item["status"] for item in response.json()["results"]] == ["imported"] * 7
+    assert len(client.get("/api/certificates", headers=auth()).json()) == 7
+    assert len(remote.transports) - before == 1
+
+
+def test_import_many_does_not_keep_trying_a_machine_that_cannot_be_reached(
+    client, remote, monkeypatch
+):
+    connection_id = trusted_connection(client, remote)
+    attempts = []
+
+    def refuse(self, *args, **kwargs):
+        attempts.append(True)
+        raise ConnectionRefusedError("connection refused")
+
+    monkeypatch.setattr(paramiko.SSHClient, "connect", refuse)
+    response = client.post(
+        "/api/certificates/import-many",
+        headers=auth(),
+        json=remote_import_body(connection_id, 3),
+    )
+    results = response.json()["results"]
+    assert [item["status"] for item in results] == ["failed"] * 3
+    assert len({item["detail"] for item in results}) == 1
+    assert "connection refused" in results[0]["detail"]
+    assert len(attempts) == 1
+
+
+def test_import_many_answers_in_time_and_says_what_it_left_out(client, certbot_tree, monkeypatch):
+    found = discover(client).json()["certificates"]
+    monkeypatch.setattr(application, "IMPORT_TIME_LIMIT", -1)
+
+    response = client.post(
+        "/api/certificates/import-many",
+        headers=auth(),
+        json={
+            "certificates": [
+                {"name": item["name"], "cert_path": item["cert_path"]} for item in found
+            ]
+        },
+    )
+    results = response.json()["results"]
+    assert [item["status"] for item in results] == ["failed", "failed"]
+    assert "took too long" in results[0]["detail"]
+    assert client.get("/api/certificates", headers=auth()).json() == []

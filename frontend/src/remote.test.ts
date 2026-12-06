@@ -99,16 +99,18 @@ describe("Remote certificates", () => {
     await field(wrapper, "Label").setValue("Far away");
     await importForm.findAll("select")[0].setValue("remote");
     expect(wrapper.text()).not.toContain("Private key file path");
+    expect(wrapper.text()).toContain("Private key path on the remote machine");
     expect(wrapper.text()).toContain("The certificate is read over SFTP");
     await field(wrapper, "Remote connection").setValue("7");
     await field(wrapper, "Certificate path on the remote machine").setValue("/etc/ssl/far.pem");
+    await field(wrapper, "Private key path on the remote machine").setValue("/etc/ssl/far.key");
     await importForm.trigger("submit");
     await flushPromises();
     expect(bodyOf(fetchMock, "/api/certificates/import")).toEqual({
       name: "Far away",
       location: "remote",
       cert_path: "/etc/ssl/far.pem",
-      key_path: null,
+      key_path: "/etc/ssl/far.key",
       remote_connection_id: 7,
     });
   });

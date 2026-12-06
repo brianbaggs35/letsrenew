@@ -573,6 +573,77 @@ describe("Certificates index and certificate page", () => {
     ).toBe(true);
   });
 
+  const inspection = {
+    name: "far.example",
+    domains: ["far.example", "www.far.example"],
+    issued_at: "2026-10-01T00:00:00Z",
+    expires_at: "2026-12-20T00:00:00Z",
+    issuer: "Let's Encrypt",
+  };
+
+  it("sets up renewal for a certificate that is only watched", async () => {
+    const trusted = { ...remoteConnection, host_key_fingerprint: "SHA256:trusted" };
+    const { fetchMock } = install({
+      "/api/providers": providers,
+      "/api/remote-connections": [trusted],
+      "POST /api/certificates/inspect": inspection,
+    });
+    const wrapper = await mountApp("test-token", `/certificates/${uuid(2)}`);
+    expect(wrapper.find('a[href*="/certificates/new"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain("Set up automatic renewal");
+    await wrapper.get('a[href*="adopt="]').trigger("click");
+    await flushPromises();
+
+    expect(bodyOf(fetchMock, "/api/certificates/inspect")).toEqual({
+      cert_path: "/cert/example.pem",
+      location: "remote",
+      remote_connection_id: 7,
+    });
+    expect(wrapper.text()).toContain("far.example is only being watched now.");
+    await buttonWithText(wrapper, "Cancel")?.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("is only being watched now");
+    expect(wrapper.router.currentRoute.value.query.adopt).toBeUndefined();
+
+    await go(wrapper, `/certificates/new?adopt=${uuid(2)}`);
+    await flushPromises();
+    await nextStep(wrapper);
+    expect(field(wrapper, "Domains").element).toHaveProperty(
+      "value",
+      "far.example\nwww.far.example",
+    );
+    expect(field(wrapper, "Certificate name").element).toHaveProperty("value", "far.example");
+
+    wrapper.unmount();
+  });
+
+  it("names the new certificate after its domain when the tracked label is not a valid name", async () => {
+    install({
+      "/api/providers": providers,
+      "/api/certificates": [{ ...remote, name: "Web server" }],
+      "POST /api/certificates/inspect": inspection,
+    });
+    const wrapper = await mountApp("test-token", `/certificates/new?adopt=${uuid(2)}`);
+    await flushPromises();
+    expect(wrapper.text()).toContain("Web server stays as it is.");
+    expect(wrapper.text()).toContain("The new certificate is added as far.example");
+    await nextStep(wrapper);
+    expect(field(wrapper, "Certificate name").element).toHaveProperty("value", "far.example");
+    wrapper.unmount();
+  });
+
+  it("says when the certificate to set up renewal for cannot be read", async () => {
+    install({
+      "/api/providers": providers,
+      "POST /api/certificates/inspect": response({ detail: "Unreadable" }, 422),
+    });
+    const wrapper = await mountApp("test-token", `/certificates/new?adopt=${uuid(2)}`);
+    await flushPromises();
+    expect(toast.error).toHaveBeenCalledWith("Unreadable");
+    expect(wrapper.text()).not.toContain("is only being watched now");
+    wrapper.unmount();
+  });
+
   it("shows a certificate that cannot be read and one that serves the app", async () => {
     install({
       "/api/certificates": [unreadable, { ...certificate, id: uuid(5), serves_app: true }],

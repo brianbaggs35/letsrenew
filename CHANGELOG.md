@@ -5,6 +5,9 @@
 - Update the application version to 1.0.8 (LR-54).
 - Browsing, scanning and tracking certificates on a remote machine no longer time out for no reason: one SSH connection to each machine is kept open for a short while and shared, instead of logging in again for every click, with keep-alive messages, a limit on how long any request may wait, and a connection that has failed or gone quiet is closed and replaced. A time-out now says so, with the connection's name (LR-52).
 - Scanning a folder looks through the folders below it (up to three levels) several at a time, finishes within about 40 seconds with what it found, and says how many folders it did not get to. The list shows Let's Encrypt certificates and offers to show certificates from other authorities too (LR-52).
+- Finding certificates on a remote machine now finds the private key when it is kept apart from the certificate, as OPNsense's ACME client does (`certs/<id>/` and `keys/<id>/`), shows a certificate by its first domain when its folder is only an id, and remembers the key when remote certificates are tracked, instead of showing "No key" (LR-53).
+- Tracking many certificates at once no longer fails with a 504 gateway time-out or stops partway: the machine is logged in to once, a machine that can't be reached is tried once, and anything left when time runs out is reported so it can be tracked again (LR-53).
+- A certificate that is only being watched has a **Set up automatic renewal** button on its page. It reads the certificate for its domains and opens the renewal wizard, and issuing the new certificate turns the watched entry into one that Let's Renew renews and copies to the destination you choose (LR-53).
 
 ## 1.0.7
 

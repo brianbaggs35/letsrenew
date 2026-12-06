@@ -2343,20 +2343,24 @@ def import_remote_certificate(data: ImportInput) -> dict[str, str]:
         raise HTTPException(422, "Choose the remote connection that holds the certificate")
     if not re.fullmatch(REMOTE_PATH_PATTERN, data.cert_path):
         raise HTTPException(422, "The certificate path on the remote machine must be absolute")
+    if data.key_path and not re.fullmatch(REMOTE_PATH_PATTERN, data.key_path):
+        raise HTTPException(422, "The private key path on the remote machine must be absolute")
     summary = read_remote_certificate(data.remote_connection_id, data.cert_path)
     with db() as connection:
         connection.execute(
             """INSERT INTO certificates
             (name, domains, cert_path, key_path, deploy_path, managed, created_at, location,
              remote_connection_id, remote_info)
-            VALUES (%s, '[]', %s, NULL, NULL, FALSE, %s, 'remote', %s, %s)
-            ON CONFLICT(name) DO UPDATE SET cert_path=excluded.cert_path, key_path=NULL,
+            VALUES (%s, '[]', %s, %s, NULL, FALSE, %s, 'remote', %s, %s)
+            ON CONFLICT(name) DO UPDATE SET cert_path=excluded.cert_path,
+                key_path=excluded.key_path,
                 deploy_path=NULL, managed=FALSE, location='remote',
                 remote_connection_id=excluded.remote_connection_id,
                 remote_deploy_path=NULL, remote_info=excluded.remote_info""",
             (
                 data.name,
                 data.cert_path,
+                data.key_path,
                 datetime.now(UTC).isoformat(),
                 data.remote_connection_id,
                 json.dumps(summary),
@@ -2381,6 +2385,8 @@ MAX_SCAN_DEPTH = 3
 SCAN_TIME_LIMIT = 40
 SCAN_REQUEST_TIMEOUT = 10
 SCAN_WORKERS = 4
+# Tracking many certificates answers within this many seconds, ahead of the proxy's 60 s limit.
+IMPORT_TIME_LIMIT = 40
 # A certificate file is a few kilobytes, even with its chain.
 CERTIFICATE_READ_LIMIT = 100_000
 
@@ -2409,10 +2415,12 @@ def find_certificate_files(
     directory: str,
     files: Mapping[str, int | None],
     read_file: Callable[[str, int | None], bytes | None],
+    find_key: Callable[[str], str | None] = lambda _directory: None,
 ) -> dict[str, Any] | None:
     """Describes the certificate in a directory (and its key), or None when there isn't one.
 
-    `files` maps the names of the files in the directory to their sizes, where known.
+    `files` maps the names of the files in the directory to their sizes, where known. A key that
+    is not beside the certificate is looked for with `find_key`.
     """
     certificate_name = next((name for name in CERTIFICATE_FILE_CANDIDATES if name in files), None)
     if certificate_name is None:
@@ -2430,9 +2438,47 @@ def find_certificate_files(
         **certificate_inspection(certificate),
         "name": posixpath.basename(directory.rstrip("/")) or "certificate",
         "cert_path": cert_path,
-        "key_path": posixpath.join(directory, key_name) if key_name else None,
+        "key_path": posixpath.join(directory, key_name) if key_name else find_key(directory),
         "letsencrypt": is_letsencrypt_certificate(certificate),
     }
+
+
+def sibling_key_directory(directory: str) -> str | None:
+    """Where a key is kept when certificates and keys sit in parallel folders.
+
+    OPNsense's ACME plugin keeps `certs/<id>/fullchain.pem` and `keys/<id>/private.key`, so a
+    certificate in a folder below `certs` has its key in the same place below `keys`.
+    """
+    parts = directory.split("/")
+    if "certs" not in parts:
+        return None
+    index = len(parts) - 1 - parts[::-1].index("certs")
+    return "/".join([*parts[:index], "keys", *parts[index + 1 :]])
+
+
+def readable_names(entries: list[tuple[str, bool, int | None]]) -> set[str]:
+    return {name for name, is_directory, _ in entries if not is_directory}
+
+
+def opaque_name(name: str) -> bool:
+    """A folder name that says nothing about the site, such as the hex id of a certificate."""
+    return "." not in name
+
+
+def name_certificates(certificates: list[dict[str, Any]]) -> None:
+    """Names a certificate after its folder, or after its first domain when the folder is an id.
+
+    Names must be unique, so a name that is taken gets the folder's name after it.
+    """
+    taken: set[str] = set()
+    for certificate in certificates:
+        folder = certificate["name"]
+        domain = next((item for item in certificate["domains"] if item), None)
+        name = domain.removeprefix("*.") if opaque_name(folder) and domain else folder
+        if name in taken:
+            name = f"{name}-{folder}"
+        taken.add(name)
+        certificate["name"] = name
 
 
 @dataclass
@@ -2448,6 +2494,7 @@ def directory_scanner(
     list_directory: Callable[[str], list[tuple[str, bool, int | None]]],
     read_file: Callable[[str, int | None], bytes | None],
     deadline: float,
+    find_key: Callable[[str], str | None],
 ) -> Callable[[str], DirectoryScan]:
     """Returns a function that looks at one directory, or skips it once the deadline has passed."""
 
@@ -2457,13 +2504,34 @@ def directory_scanner(
         try:
             entries = list_directory(path)
             files = {name: size for name, is_directory, size in entries if not is_directory}
-            return DirectoryScan(path, entries, find_certificate_files(path, files, read_file))
+            return DirectoryScan(
+                path, entries, find_certificate_files(path, files, read_file, find_key)
+            )
         except TimeoutError:
             return DirectoryScan(path)
         except OSError:
             return DirectoryScan(path, [])
 
     return look_at
+
+
+def sibling_key_finder(
+    list_directory: Callable[[str], list[tuple[str, bool, int | None]]],
+) -> Callable[[str], str | None]:
+    """Returns a function that finds the key kept in a `keys` directory beside a certificate's."""
+
+    def find_key(directory: str) -> str | None:
+        keys = sibling_key_directory(directory)
+        if keys is None:
+            return None
+        try:
+            names = readable_names(list_directory(keys))
+        except OSError:
+            return None
+        key_name = next((name for name in KEY_FILE_CANDIDATES if name in names), None)
+        return posixpath.join(keys, key_name) if key_name else None
+
+    return find_key
 
 
 def child_directories(scan: DirectoryScan) -> list[str]:
@@ -2490,7 +2558,9 @@ def scan_for_certificates(
     deadline = time.monotonic() + SCAN_TIME_LIMIT
     if any(name == "live" and is_directory for name, is_directory, _ in list_directory(root)):
         root = posixpath.join(root, "live")
-    look_at = directory_scanner(list_directory, read_file, deadline)
+    look_at = directory_scanner(
+        list_directory, read_file, deadline, sibling_key_finder(list_directory)
+    )
 
     certificates: list[dict[str, Any]] = []
     unchecked = 0
@@ -2510,6 +2580,7 @@ def scan_for_certificates(
                 if depth < MAX_SCAN_DEPTH
                 for child in child_directories(result)
             ]
+    name_certificates(certificates)
     return {
         "path": root,
         "certificates": certificates,
@@ -2623,6 +2694,23 @@ def discover_certificates(data: DiscoverInput):
     return discover_local_certificates(data.path)
 
 
+def try_import(item: ImportInput, unreachable: dict[int, str], deadline: float) -> str:
+    """Tracks one certificate of a batch. Returns why it could not be, or "" when it was."""
+    connection_id = item.remote_connection_id if item.location == "remote" else None
+    if connection_id in unreachable:
+        return unreachable[connection_id]
+    if time.monotonic() > deadline:
+        return "Not tracked: this took too long. Select it and track it again"
+    try:
+        import_certificate(item)
+    except HTTPException as exc:
+        detail = str(exc.detail)
+        if connection_id is not None and exc.status_code == 502:
+            unreachable[connection_id] = detail
+        return detail
+    return ""
+
+
 @app.post(
     "/api/certificates/import-many",
     responses={
@@ -2635,15 +2723,21 @@ def discover_certificates(data: DiscoverInput):
     },
 )
 def import_many_certificates(data: ImportManyInput):
-    """Starts tracking several existing certificates; each one succeeds or fails on its own."""
+    """Starts tracking several existing certificates; each one succeeds or fails on its own.
+
+    It answers within the proxy's time limit: a machine that can't be reached is tried once, and
+    what is left when time runs out is reported so it can be tracked again.
+    """
+    deadline = time.monotonic() + IMPORT_TIME_LIMIT
+    unreachable: dict[int, str] = {}
     results = []
     for item in data.certificates:
-        try:
-            import_certificate(item)
-        except HTTPException as exc:
-            results.append({"name": item.name, "status": "failed", "detail": str(exc.detail)})
-        else:
-            results.append({"name": item.name, "status": "imported", "detail": ""})
+        detail = try_import(item, unreachable, deadline)
+        results.append(
+            {"name": item.name, "status": "failed", "detail": detail}
+            if detail
+            else {"name": item.name, "status": "imported", "detail": ""}
+        )
     return {"results": results}
 
 
