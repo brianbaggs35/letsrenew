@@ -173,6 +173,11 @@ export function useWorkspace(session: Session) {
         return null;
       }
     },
+    updateProvider: (id: number, body: unknown) =>
+      perform(
+        () => send(`/api/providers/${id}`, "PUT", body),
+        "DNS provider updated. Credentials are encrypted in the database.",
+      ),
     setProviderEnabled: (id: number, enabled: boolean) =>
       perform(
         () => send(`/api/providers/${id}/enabled`, "PUT", { enabled }),

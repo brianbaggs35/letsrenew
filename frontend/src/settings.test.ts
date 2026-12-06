@@ -174,7 +174,9 @@ describe("Settings", () => {
     const wrapper = await mountApp("test-token", "/settings/dns-providers");
     expect((field(wrapper, "Configuration name").element as HTMLInputElement).value).toBe("IONOS");
     expect(field(wrapper, "API key secret").attributes("type")).toBe("password");
-    expect(field(wrapper, "API key prefix").attributes("type")).toBe("text");
+    expect(field(wrapper, "API key prefix").attributes("type")).toBe("password");
+    // A setting such as an endpoint is a plain box; every key and token is hidden.
+    expect(field(wrapper, "API endpoint").attributes("type")).toBeUndefined();
     expect(field(wrapper, "API endpoint").attributes("required")).toBeUndefined();
 
     await field(wrapper, "API key prefix").setValue("prefix");
@@ -210,7 +212,7 @@ describe("Settings", () => {
     });
 
     await field(wrapper, "Provider").setValue("google");
-    expect(field(wrapper, "Service account JSON").element.tagName).toBe("TEXTAREA");
+    expect(field(wrapper, "Service account JSON").attributes("type")).toBe("password");
     await field(wrapper, "Service account JSON").setValue('{"project_id":"test-project"}');
     await submit(wrapper);
     expect(bodyOf(fetchMock, "/api/providers").credentials).toEqual({

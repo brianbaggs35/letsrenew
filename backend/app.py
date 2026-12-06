@@ -103,17 +103,18 @@ def _field(key: str, label: str, secret: bool = True, optional: bool = False) ->
 
 
 # The DNS providers that Let's Renew can set up with a form. `fields` are what the settings page
-# asks for. Most Certbot plugins read an INI credentials file; Amazon Route 53 reads the
-# standard AWS environment variables instead ("env"), and Google Cloud DNS reads a service
-# account JSON file ("json"). Anything else can still be added with a custom plugin and raw
-# credentials.
+# asks for. A field is `secret` (hidden as it is typed, and never sent back) unless it is a setting
+# such as an endpoint, region, server or algorithm rather than a key, token or account secret.
+# Most Certbot plugins read an INI credentials file; Amazon Route 53 reads the standard AWS
+# environment variables instead ("env"), and Google Cloud DNS reads a service account JSON file
+# ("json"). Anything else can still be added with a custom plugin and raw credentials.
 PROVIDER_CATALOG: list[dict[str, Any]] = [
     {
         "name": "IONOS",
         "plugin": "ionos",
         "package": "certbot-dns-ionos",
         "fields": [
-            _field("dns_ionos_prefix", "API key prefix", secret=False),
+            _field("dns_ionos_prefix", "API key prefix"),
             _field("dns_ionos_secret", "API key secret"),
             _field("dns_ionos_endpoint", "API endpoint", secret=False, optional=True),
         ],
@@ -129,7 +130,7 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
             "aws_default_region": "AWS_DEFAULT_REGION",
         },
         "fields": [
-            _field("aws_access_key_id", "Access key ID", secret=False),
+            _field("aws_access_key_id", "Access key ID"),
             _field("aws_secret_access_key", "Secret access key"),
             _field("aws_default_region", "Region", secret=False, optional=True),
         ],
@@ -164,7 +165,7 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
         "plugin": "dnsmadeeasy",
         "package": "certbot-dns-dnsmadeeasy",
         "fields": [
-            _field("dns_dnsmadeeasy_api_key", API_KEY, secret=False),
+            _field("dns_dnsmadeeasy_api_key", API_KEY),
             _field("dns_dnsmadeeasy_secret_key", "Secret key"),
         ],
     },
@@ -173,7 +174,7 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
         "plugin": "gehirn",
         "package": "certbot-dns-gehirn",
         "fields": [
-            _field("dns_gehirn_api_token", API_TOKEN, secret=False),
+            _field("dns_gehirn_api_token", API_TOKEN),
             _field("dns_gehirn_api_secret", "API secret"),
         ],
     },
@@ -204,7 +205,7 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
         "package": "certbot-dns-ovh",
         "fields": [
             _field("dns_ovh_endpoint", "Endpoint", secret=False),
-            _field("dns_ovh_application_key", "Application key", secret=False),
+            _field("dns_ovh_application_key", "Application key"),
             _field("dns_ovh_application_secret", "Application secret"),
             _field("dns_ovh_consumer_key", "Consumer key"),
         ],
@@ -226,7 +227,7 @@ PROVIDER_CATALOG: list[dict[str, Any]] = [
         "plugin": "sakuracloud",
         "package": "certbot-dns-sakuracloud",
         "fields": [
-            _field("dns_sakuracloud_api_token", API_TOKEN, secret=False),
+            _field("dns_sakuracloud_api_token", API_TOKEN),
             _field("dns_sakuracloud_api_secret", "API secret"),
         ],
     },
@@ -2365,23 +2366,41 @@ def provider_catalog():
     return PROVIDER_CATALOG
 
 
+def catalog_fields(plugin: str) -> dict[str, dict[str, Any]]:
+    return {field["key"]: field for field in catalog_entry(plugin).get("fields", [])}
+
+
+def provider_summary(provider: DictRow) -> dict[str, Any]:
+    """A provider as the settings page sees it: what is saved, but never a secret value.
+
+    The names of the credentials that are set let the edit form say "saved", and only the fields
+    that are settings (an endpoint, a region) are sent back so the form can show them.
+    """
+    config = decrypt_config(provider["config"])
+    credentials = {key: value for key, value in config.get("credentials", {}).items() if value}
+    settings = {
+        key for key, field in catalog_fields(provider["plugin"]).items() if not field["secret"]
+    }
+    return {
+        "id": provider["id"],
+        "name": provider["name"],
+        "plugin": provider["plugin"],
+        "package": provider["package"],
+        "enabled": provider["enabled"],
+        "has_credentials": bool(credentials),
+        "configured_fields": sorted(credentials),
+        "values": {key: value for key, value in credentials.items() if key in settings},
+        "options": config.get("options", {}),
+    }
+
+
 @app.get("/api/providers")
 def list_providers():
     with db() as connection:
         providers = connection.execute(
             "SELECT id, name, plugin, package, config, enabled FROM providers ORDER BY name"
         ).fetchall()
-    return [
-        {
-            "id": provider["id"],
-            "name": provider["name"],
-            "plugin": provider["plugin"],
-            "package": provider["package"],
-            "enabled": provider["enabled"],
-            "has_credentials": bool(decrypt_config(provider["config"]).get("credentials")),
-        }
-        for provider in providers
-    ]
+    return [provider_summary(provider) for provider in providers]
 
 
 class ProviderEnabledInput(BaseModel):
@@ -2417,6 +2436,77 @@ def save_provider(data: ProviderInput):
             (data.name, data.plugin, data.package, config),
         ).fetchall()
     return {"id": created["id"]}
+
+
+class ProviderUpdateInput(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    # Only what is filled in is replaced; a credential left out or blank keeps its saved value.
+    credentials: dict[str, str] = {}
+    # Replaces the saved options when given, and keeps them when left out.
+    options: dict[str, str] | None = None
+
+
+def changed_credentials(plugin: str, saved: dict[str, str], sent: dict[str, str]) -> dict[str, str]:
+    """The saved credentials with what the form sent.
+
+    A secret is never shown again, so leaving it blank keeps it. A setting such as an endpoint is
+    shown, so clearing it removes it, unless the provider can't work without it.
+    """
+    fields = catalog_fields(plugin)
+    credentials = dict(saved)
+    for key, value in sent.items():
+        field = fields.get(key)
+        if value:
+            credentials[key] = value
+        elif field and not field["secret"]:
+            if not field["optional"]:
+                raise HTTPException(422, f"{field['label']} is required")
+            credentials.pop(key, None)
+    return credentials
+
+
+def credentials_can_be_saved(plugin: str, credentials: dict[str, str]) -> bool:
+    """Whether the names (and, for an INI file, the values) can be written the way Certbot reads."""
+    if any(not re.fullmatch(r"[a-zA-Z0-9_-]+", key) for key in credentials):
+        return False
+    if catalog_entry(plugin).get("mode", "ini") != "ini":
+        return True
+    return not any("\n" in value or "\r" in value for value in credentials.values())
+
+
+@app.put(
+    "/api/providers/{provider_id}",
+    responses={
+        404: {"description": "The DNS provider does not exist"},
+        422: {"description": "A credential name or value cannot be saved, or a setting is missing"},
+        500: {"description": "The saved provider credentials could not be decrypted"},
+    },
+)
+def update_provider(provider_id: int, data: ProviderUpdateInput):
+    """Renames a provider and replaces the credentials and options that were sent."""
+    with db() as connection:
+        provider = connection.execute(
+            "SELECT plugin, config FROM providers WHERE id = %s FOR UPDATE", (provider_id,)
+        ).fetchone()
+        if provider is None:
+            raise HTTPException(404, PROVIDER_NOT_FOUND)
+        config = decrypt_config(provider["config"])
+        credentials = changed_credentials(
+            provider["plugin"], config.get("credentials", {}), data.credentials
+        )
+        if not credentials_can_be_saved(provider["plugin"], credentials):
+            raise HTTPException(422, "Invalid DNS credential field")
+        options = config.get("options", {}) if data.options is None else data.options
+        encrypted = cipher.encrypt(
+            json.dumps(
+                {"credentials": credentials, "options": options}, separators=(",", ":")
+            ).encode()
+        ).decode()
+        connection.execute(
+            "UPDATE providers SET name = %s, config = %s WHERE id = %s",
+            (data.name, encrypted, provider_id),
+        )
+    return {"status": "updated"}
 
 
 @app.delete(

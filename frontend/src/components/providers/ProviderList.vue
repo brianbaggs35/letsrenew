@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { KeyRound, Trash2, TriangleAlert } from "@lucide/vue";
+import { KeyRound, Pencil, Trash2, TriangleAlert } from "@lucide/vue";
 import ConfirmDialog from "@/components/shared/ConfirmDialog.vue";
 import EmptyState from "@/components/shared/EmptyState.vue";
 import ItemRow from "@/components/shared/ItemRow.vue";
@@ -12,7 +12,11 @@ import { Switch } from "@/components/ui/switch";
 import type { Provider } from "@/lib/types";
 
 const props = defineProps<{ providers: Provider[] }>();
-const emit = defineEmits<{ remove: [id: number]; toggle: [id: number, enabled: boolean] }>();
+const emit = defineEmits<{
+  edit: [id: number];
+  remove: [id: number];
+  toggle: [id: number, enabled: boolean];
+}>();
 
 // Provider ids start at 1, so 0 means nothing is waiting to be removed.
 const removing = ref(0);
@@ -61,6 +65,16 @@ function confirmRemove() {
             :aria-label="`Enable ${provider.name}`"
             @update:model-value="(enabled: boolean) => emit('toggle', provider.id, enabled)"
           />
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            :title="`Edit ${provider.name}`"
+            :aria-label="`Edit ${provider.name}`"
+            @click="emit('edit', provider.id)"
+          >
+            <Pencil aria-hidden="true" />
+          </Button>
           <Button
             type="button"
             size="icon-sm"

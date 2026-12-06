@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import FormField from "@/components/shared/FormField.vue";
+import SecretInput from "@/components/shared/SecretInput.vue";
 import SectionCard from "@/components/shared/SectionCard.vue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,7 +33,7 @@ watch(
   { immediate: true },
 );
 const values = ref<Record<string, string>>({});
-const custom = ref({ plugin: "", package: "", credentials: "{}" });
+const custom = ref({ plugin: "", package: "", credentials: "" });
 const options = ref("{}");
 const credentialsError = ref("");
 const optionsError = ref("");
@@ -70,7 +71,7 @@ async function save() {
     };
   } else {
     const parsedCredentials = parseJson(
-      custom.value.credentials,
+      custom.value.credentials.trim() || "{}",
       (message) => (credentialsError.value = message),
     );
     if (!parsedCredentials.valid || !parsedOptions.valid) return;
@@ -119,13 +120,11 @@ async function save() {
           :label="field.label"
           :optional="field.optional"
         >
-          <Textarea
-            v-if="field.key === 'service_account_json'"
+          <SecretInput
+            v-if="field.secret"
             :id="id"
             v-model="values[field.key]"
             :aria-label="label"
-            class="font-mono"
-            rows="5"
             :required="!field.optional"
           />
           <Input
@@ -133,7 +132,6 @@ async function save() {
             :id="id"
             v-model="values[field.key]"
             :aria-label="label"
-            :type="field.secret ? 'password' : 'text'"
             autocomplete="off"
             :required="!field.optional"
           />
@@ -160,15 +158,18 @@ async function save() {
             />
           </FormField>
         </div>
-        <FormField v-slot="{ id, label }" label="Credentials JSON" :error="credentialsError">
-          <Textarea
+        <FormField
+          v-slot="{ id, label }"
+          label="Credentials JSON"
+          description='Hidden as you type, like every credential, for example {"dns_ionos_prefix":"…","dns_ionos_secret":"…"}.'
+          :error="credentialsError"
+        >
+          <SecretInput
             :id="id"
             v-model="custom.credentials"
             :aria-label="label"
             :aria-invalid="credentialsError ? true : undefined"
             class="font-mono"
-            rows="4"
-            placeholder='{"dns_ionos_prefix":"…","dns_ionos_secret":"…"}'
           />
         </FormField>
       </template>
