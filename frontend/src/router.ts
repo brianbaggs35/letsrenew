@@ -9,6 +9,7 @@ import RenewCertificatesView from "@/views/RenewCertificatesView.vue";
 import AutomationsView from "@/views/AutomationsView.vue";
 import SettingsView from "@/views/SettingsView.vue";
 import LogsView from "@/views/LogsView.vue";
+import StatusDetailView from "@/views/StatusDetailView.vue";
 import StatusView from "@/views/StatusView.vue";
 import DnsProvidersSettings from "@/components/settings/DnsProvidersSettings.vue";
 import DeploymentSettings from "@/components/settings/DeploymentSettings.vue";
@@ -39,6 +40,7 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
       },
       { path: "/logs", name: "logs", component: LogsView },
       { path: "/status", name: "status", component: StatusView },
+      { path: "/status/:slug([a-z]+)", name: "status-component", component: StatusDetailView },
       { path: "/certificates/renew", name: "certificates-renew", component: RenewCertificatesView },
       {
         path: `/certificates/:id(${UUID_PATTERN})`,

@@ -1,35 +1,29 @@
+import { flushPromises } from "@vue/test-utils";
 import { beforeEach, describe, expect, it } from "vitest";
-import { installFetch, mountApp } from "./test-helpers";
+import type { StatusDetail, StatusReport } from "@/lib/types";
+import { buttonWithText, installFetch, mountApp, response } from "./test-helpers";
 
-type StatusComponent = {
-  name: string;
-  status: "operational" | "degraded" | "down" | "unavailable";
-  version: string | null;
-  detail: string;
-};
-
-const statusReport: {
-  overall_status: "operational" | "degraded";
-  checked_at: string;
-  components: StatusComponent[];
-} = {
+const statusReport: StatusReport = {
   overall_status: "operational" as const,
   checked_at: "2026-12-04T10:00:00Z",
   components: [
     {
       name: "LetsRenew",
+      slug: "letsrenew",
       status: "operational" as const,
       version: "1.0.7",
       detail: "The application is responding.",
     },
     {
       name: "PostgreSQL",
+      slug: "postgresql",
       status: "operational" as const,
       version: "18.0",
       detail: "Database connection is healthy.",
     },
     {
       name: "nginx",
+      slug: "nginx",
       status: "operational" as const,
       version: "nginx/1.29.0",
       detail: "The web server process is running.",
@@ -84,6 +78,7 @@ describe("Status page", () => {
           )
           .concat({
             name: "Certbot",
+            slug: "certbot",
             status: "unavailable",
             version: null,
             detail: "Certbot is not installed.",
@@ -98,5 +93,128 @@ describe("Status page", () => {
     installFetch({ "/api/status": new Error("Status check failed") });
     const failed = await mountApp("test-token", "/status");
     expect(failed.get('[role="alert"]').text()).toBe("Status check failed");
+  });
+});
+
+const postgresql: StatusDetail = {
+  ...statusReport.components[1],
+  about: "The database that stores certificates, renewal automations and logs.",
+  checked_at: "2026-12-04T10:05:00Z",
+  facts: [
+    { label: "Database", value: "letsrenew" },
+    { label: "Size", value: "9 MB" },
+    { label: "Process ID", value: null },
+  ],
+};
+const nginx: StatusDetail = {
+  ...statusReport.components[2],
+  about: "The web server in front of Let's Renew.",
+  checked_at: "2026-12-04T10:06:00Z",
+  facts: [{ label: "Server name", value: "renew.example.com" }],
+};
+
+describe("Status component page", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    document.body.innerHTML = "";
+  });
+
+  it("puts a space after Version: and opens a component's own page from its card", async () => {
+    const { fetchMock } = installFetch({
+      "/api/status": statusReport,
+      "/api/status/postgresql": postgresql,
+    });
+    const wrapper = await mountApp("test-token", "/status");
+
+    expect(wrapper.text()).toContain("Version: 18.0");
+    expect(wrapper.text()).not.toContain("Version:18.0");
+    expect(wrapper.get('a[aria-label="Details for nginx"]').attributes("href")).toBe(
+      "/status/nginx",
+    );
+    await wrapper.get('a[aria-label="Details for PostgreSQL"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.router.currentRoute.value.path).toBe("/status/postgresql");
+    expect(wrapper.find('a[aria-current="page"]').text()).toContain("Status");
+    expect(wrapper.get("h1").text()).toBe("PostgreSQL");
+    expect(fetchMock).toHaveBeenCalledWith("/api/status/postgresql", expect.anything());
+    wrapper.unmount();
+  });
+
+  it("explains the component, its health and the facts about it", async () => {
+    installFetch({ "/api/status/postgresql": postgresql });
+    const wrapper = await mountApp("test-token", "/status/postgresql");
+
+    const text = wrapper.text();
+    expect(text).toContain("The database that stores certificates");
+    expect(text).toContain("Database connection is healthy.");
+    expect(text).toContain("18.0");
+    expect(text).toContain("letsrenew");
+    expect(text).toContain("9 MB");
+    expect(wrapper.get("nav[aria-label='breadcrumb'] a").attributes("href")).toBe("/status");
+    expect(wrapper.findAll("dt").map((term) => term.text())).toContain("Size");
+    // A fact with no value shows a dash, like every other detail page.
+    expect(wrapper.findAll("dd").at(-1)?.text()).toBe("—");
+    wrapper.unmount();
+  });
+
+  it("checks the component again on request", async () => {
+    const { fetchMock } = installFetch({ "/api/status/postgresql": postgresql });
+    const wrapper = await mountApp("test-token", "/status/postgresql");
+
+    await buttonWithText(wrapper, "Check again")?.trigger("click");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/status/postgresql")).toHaveLength(
+      2,
+    );
+    wrapper.unmount();
+  });
+
+  it("shows the component that was asked for after moving to another one", async () => {
+    let answerFirst: (value: unknown) => void = () => undefined;
+    const slow = new Promise((resolve) => (answerFirst = resolve));
+    installFetch({
+      "/api/status/postgresql": () => slow,
+      "/api/status/nginx": response(nginx),
+    });
+    const wrapper = await mountApp("test-token", "/status/postgresql");
+    await wrapper.router.push("/status/nginx");
+    await flushPromises();
+    expect(wrapper.get("h1").text()).toBe("nginx");
+
+    answerFirst(response(postgresql));
+    await flushPromises();
+    expect(wrapper.get("h1").text()).toBe("nginx");
+    wrapper.unmount();
+  });
+
+  it("says so when there is no such component", async () => {
+    installFetch({
+      "/api/status/redis": response({ detail: "Status component not found" }, 404),
+    });
+    const wrapper = await mountApp("test-token", "/status/redis");
+
+    expect(wrapper.text()).toContain("This component doesn't exist.");
+    await wrapper.get('a[href="/status"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.router.currentRoute.value.path).toBe("/status");
+    wrapper.unmount();
+  });
+
+  it("shows other failures and tries again", async () => {
+    let failing = true;
+    installFetch({
+      "/api/status/postgresql": () =>
+        failing ? response({ detail: "The status is away" }, 500) : response(postgresql),
+    });
+    const wrapper = await mountApp("test-token", "/status/postgresql");
+
+    expect(wrapper.text()).toContain("The status could not be loaded: The status is away");
+    failing = false;
+    await buttonWithText(wrapper, "Try again")?.trigger("click");
+    await flushPromises();
+    expect(wrapper.get("h1").text()).toBe("PostgreSQL");
+    wrapper.unmount();
   });
 });

@@ -6,19 +6,8 @@ import StatusBadge, { type Tone } from "@/components/shared/StatusBadge.vue";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { errorMessage, useSession } from "@/composables/useSession";
-
-type ComponentStatus = {
-  name: string;
-  status: "operational" | "degraded" | "down" | "unavailable";
-  version: string | null;
-  detail: string;
-};
-
-type StatusReport = {
-  overall_status: "operational" | "degraded";
-  checked_at: string;
-  components: ComponentStatus[];
-};
+import { componentTone } from "@/lib/status";
+import type { StatusReport } from "@/lib/types";
 
 const session = useSession();
 const report = ref<StatusReport | null>(null);
@@ -29,21 +18,20 @@ const overallTone = computed<Tone>(() =>
   report.value?.overall_status === "operational" ? "success" : "warning",
 );
 
-function statusTone(status: ComponentStatus["status"]): Tone {
-  if (status === "operational") return "success";
-  if (status === "down") return "danger";
-  return "warning";
-}
+// Each check gets a number, so a slow answer can't replace a newer one.
+let latestCheck = 0;
 
 async function refreshStatus() {
+  const check = ++latestCheck;
   loading.value = true;
   error.value = "";
   try {
-    report.value = await session.api<StatusReport>("/api/status");
+    const answer = await session.api<StatusReport>("/api/status");
+    if (check === latestCheck) report.value = answer;
   } catch (reason) {
-    error.value = errorMessage(reason);
+    if (check === latestCheck) error.value = errorMessage(reason);
   } finally {
-    loading.value = false;
+    if (check === latestCheck) loading.value = false;
   }
 }
 
@@ -57,7 +45,7 @@ onMounted(refreshStatus);
     description="Live health and runtime versions for the services that power LetsRenew."
   >
     <template #actions>
-      <Button variant="outline" :disabled="loading" @click="refreshStatus">
+      <Button variant="outline" :aria-busy="loading" @click="refreshStatus">
         <RefreshCw :class="{ 'animate-spin': loading }" aria-hidden="true" />
         {{ loading ? "Checking…" : "Refresh" }}
       </Button>
@@ -86,16 +74,24 @@ onMounted(refreshStatus);
         <Card v-for="component in report.components" :key="component.name" class="bg-muted/30">
           <CardHeader class="flex flex-row items-start justify-between gap-3">
             <CardTitle as="h3" class="text-base">{{ component.name }}</CardTitle>
-            <StatusBadge :tone="statusTone(component.status)">
+            <StatusBadge :tone="componentTone(component.status)">
               {{ component.status }}
             </StatusBadge>
           </CardHeader>
           <CardContent class="space-y-1">
             <p class="text-muted-foreground text-sm">{{ component.detail }}</p>
             <p class="text-sm">
-              <span class="font-medium">Version:</span>
-              <span class="font-mono">{{ component.version ?? "Unavailable" }}</span>
+              <span class="font-medium">Version:</span>{{ " "
+              }}<span class="font-mono">{{ component.version ?? "Unavailable" }}</span>
             </p>
+            <Button as-child variant="outline" size="sm" class="mt-3">
+              <RouterLink
+                :to="`/status/${component.slug}`"
+                :aria-label="`Details for ${component.name}`"
+              >
+                Details
+              </RouterLink>
+            </Button>
           </CardContent>
         </Card>
       </div>

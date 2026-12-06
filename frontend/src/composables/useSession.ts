@@ -8,6 +8,17 @@ import {
 
 const STORAGE_KEY = "letsrenew-token";
 
+/** A refused request: the message is the server's own words and `status` is the HTTP status. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 export function errorMessage(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason);
 }
@@ -34,7 +45,7 @@ export function useSession() {
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
       if (response.status === 401) signOut();
-      throw new Error(body.detail || `Request failed (${response.status})`);
+      throw new ApiError(body.detail || `Request failed (${response.status})`, response.status);
     }
     return response.json();
   }
