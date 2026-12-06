@@ -38,11 +38,14 @@ def test_password_change_hashes_password_and_revokes_old_sessions(client):
             == 200
         )
         assert (
-            client.post("/api/login", json={"password": "test-admin-password"}).status_code == 401
+            client.post(
+                "/api/login", json={"username": "admin", "password": "test-admin-password"}
+            ).status_code
+            == 401
         )
         login = client.post(
             "/api/login",
-            json={"password": "a-new-password-with-12-chars"},
+            json={"username": "admin", "password": "a-new-password-with-12-chars"},
         )
         assert login.status_code == 200
         with db() as connection:

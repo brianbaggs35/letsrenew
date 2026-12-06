@@ -40,7 +40,7 @@ if [[ "$status" != "401" ]]; then
   exit 1
 fi
 
-login_payload="$(jq -n --arg password "${password}wrong" '{password: $password}')"
+login_payload="$(jq -n --arg password "${password}wrong" '{username: "admin", password: $password}')"
 status="$(curl_tls --header "Content-Type: application/json" --data "$login_payload" \
   -o /dev/null -w '%{http_code}' "$url/api/login")"
 if [[ "$status" != "401" ]]; then
@@ -48,7 +48,7 @@ if [[ "$status" != "401" ]]; then
   exit 1
 fi
 
-login_payload="$(jq -n --arg password "$password" '{password: $password}')"
+login_payload="$(jq -n --arg password "$password" '{username: "admin", password: $password}')"
 login="$(curl_tls --fail --header "Content-Type: application/json" --data "$login_payload" \
   "$url/api/login")"
 token="$(jq --exit-status --raw-output '.token | strings | select(length > 0)' <<<"$login")"

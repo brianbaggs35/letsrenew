@@ -29,10 +29,54 @@ def auth():
     return {"Authorization": f"Bearer {token}"}
 
 
+def test_login_needs_the_right_username_and_password_and_does_not_say_which_is_wrong(client):
+    messages = set()
+    for username, password in (
+        ("admin", "wrong"),
+        ("someone-else", "test-admin-password"),
+        ("someone-else", "wrong"),
+    ):
+        outcome = client.post("/api/login", json={"username": username, "password": password})
+        assert outcome.status_code == 401
+        messages.add(outcome.json()["detail"])
+    assert messages == {"Incorrect username or password"}
+    assert client.post("/api/login", json={"password": "test-admin-password"}).status_code == 422
+    shouting = client.post(
+        "/api/login", json={"username": "ADMIN", "password": "test-admin-password"}
+    )
+    assert shouting.status_code == 200
+
+
+def test_login_without_an_account_is_refused(client):
+    with db() as connection:
+        row = connection.execute("SELECT * FROM admin_account WHERE id = 1").fetchone()
+        connection.execute("DELETE FROM admin_account")
+    try:
+        outcome = client.post(
+            "/api/login", json={"username": "admin", "password": "test-admin-password"}
+        )
+        assert outcome.status_code == 401
+    finally:
+        with db() as connection:
+            connection.execute(
+                "INSERT INTO admin_account (id, password_hash, user_handle, username, "
+                "setup_completed) VALUES (%s, %s, %s, %s, %s)",
+                (
+                    row["id"],
+                    row["password_hash"],
+                    row["user_handle"],
+                    row["username"],
+                    row["setup_completed"],
+                ),
+            )
+
+
 def test_login_rejects_bad_password_and_accepts_good_one(client):
-    outcome = client.post("/api/login", json={"password": "wrong"})
+    outcome = client.post("/api/login", json={"username": "admin", "password": "wrong"})
     assert outcome.status_code == 401
-    response = client.post("/api/login", json={"password": "test-admin-password"})
+    response = client.post(
+        "/api/login", json={"username": "admin", "password": "test-admin-password"}
+    )
     assert response.status_code == 200
     assert response.json()["token"] != "test-admin-password"
     assert (
@@ -460,12 +504,46 @@ def test_issue_certificate_runs_certbot_and_persists_certificate(client, monkeyp
     assert managed[0]["domains"] == ["test.example", "*.test.example"]
 
 
-def test_initialize_validates_configuration_and_cleans_stale_credentials(tmp_path, monkeypatch):
-    monkeypatch.setattr(application, "PASSWORD", "")
-    with pytest.raises(RuntimeError, match="APP_PASSWORD must be set"):
+def test_initialize_without_a_password_leaves_the_account_to_the_setup_wizard(monkeypatch):
+    with db() as connection:
+        saved = connection.execute("SELECT * FROM admin_account WHERE id = 1").fetchone()
+        connection.execute("DELETE FROM admin_account")
+    try:
+        monkeypatch.setattr(application, "PASSWORD", "")
         application.initialize()
+        with db() as connection:
+            assert connection.execute("SELECT * FROM admin_account").fetchall() == []
 
-    monkeypatch.setattr(application, "PASSWORD", "test-password")
+        monkeypatch.setattr(application, "PASSWORD", "script-made-password")
+        application.initialize()
+        with db() as connection:
+            [created] = connection.execute("SELECT * FROM admin_account").fetchall()
+        assert created["username"] == "admin"
+        assert created["setup_completed"] is True
+        assert application.verify_password("script-made-password", created["password_hash"])
+
+        monkeypatch.setattr(application, "PASSWORD", "a-different-password")
+        application.initialize()
+        with db() as connection:
+            [kept] = connection.execute("SELECT * FROM admin_account").fetchall()
+        assert kept["password_hash"] == created["password_hash"]
+    finally:
+        with db() as connection:
+            connection.execute("DELETE FROM admin_account")
+            connection.execute(
+                "INSERT INTO admin_account (id, password_hash, user_handle, username, "
+                "setup_completed) VALUES (%s, %s, %s, %s, %s)",
+                (
+                    saved["id"],
+                    saved["password_hash"],
+                    saved["user_handle"],
+                    saved["username"],
+                    saved["setup_completed"],
+                ),
+            )
+
+
+def test_initialize_validates_configuration_and_cleans_stale_credentials(tmp_path, monkeypatch):
     monkeypatch.setattr(application, "KEY", "invalid-key")
     with pytest.raises(RuntimeError, match="APP_ENCRYPTION_KEY must be a valid Fernet key"):
         application.initialize()

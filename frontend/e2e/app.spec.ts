@@ -6,6 +6,7 @@ const password = process.env.E2E_PASSWORD ?? "e2e-test-password";
 async function signIn(page: Page) {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+  await page.getByLabel("Username").fill("admin");
   await page.getByLabel("Admin password").fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Your certificates at a glance." })).toBeVisible();
@@ -136,7 +137,7 @@ test("the admin can change their password and register a passkey", async ({ page
     });
   });
   await page.route("**/api/profile", (route) =>
-    route.fulfill({ json: { passkeys: registeredPasskeys } }),
+    route.fulfill({ json: { username: "admin", passkeys: registeredPasskeys } }),
   );
   await page.route("**/api/profile/password", (route) =>
     route.fulfill({ json: { token: "updated-session-token" } }),

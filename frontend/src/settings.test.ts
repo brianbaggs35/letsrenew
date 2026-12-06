@@ -36,7 +36,9 @@ describe("Settings", () => {
   });
 
   it("adds Profile settings and changes the admin password", async () => {
-    const { fetchMock, handlers } = installFetch({ "/api/profile": { passkeys: [] } });
+    const { fetchMock, handlers } = installFetch({
+      "/api/profile": { username: "admin", passkeys: [] },
+    });
     handlers["PUT /api/profile/password"] = { token: "rotated-token" };
     const wrapper = await mountApp("test-token", "/settings/profile");
     expect(wrapper.text()).toContain("Change password");
@@ -72,7 +74,7 @@ describe("Settings", () => {
       },
     };
     const { fetchMock, handlers } = installFetch({
-      "/api/profile": { passkeys: [] },
+      "/api/profile": { username: "admin", passkeys: [] },
       "POST /api/profile/passkeys/registration/options": {
         challenge: "AQ",
         rp: { id: "localhost", name: "Let's Renew" },
@@ -98,7 +100,7 @@ describe("Settings", () => {
     try {
       const wrapper = await mountApp("test-token", "/settings/profile");
       await field(wrapper, "Passkey name").setValue("Laptop");
-      await wrapper.findAll("form")[1].trigger("submit");
+      await wrapper.findAll("form")[2].trigger("submit");
       await flushPromises();
 
       expect(fetchMock).toHaveBeenCalledWith(
@@ -114,7 +116,7 @@ describe("Settings", () => {
         },
       });
       expect(toast.success).toHaveBeenCalledWith("Passkey added.");
-      expect(handlers["/api/profile"]).toEqual({ passkeys: [] });
+      expect(handlers["/api/profile"]).toEqual({ username: "admin", passkeys: [] });
     } finally {
       Object.defineProperty(navigator, "credentials", {
         configurable: true,

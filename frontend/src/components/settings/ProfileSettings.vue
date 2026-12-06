@@ -15,6 +15,11 @@ type Passkey = { id: string; name: string; created_at: string };
 
 const workspace = injectWorkspace();
 const passkeys = ref<Passkey[]>([]);
+const username = ref("");
+const newUsername = ref("");
+const usernamePassword = ref("");
+const usernameError = ref("");
+const savingUsername = ref(false);
 const currentPassword = ref("");
 const newPassword = ref("");
 const confirmPassword = ref("");
@@ -29,12 +34,37 @@ const passkeysAvailable = supportsPasskeys();
 
 async function loadProfile() {
   try {
-    const profile = await workspace.session.api<{ passkeys: Passkey[] }>("/api/profile");
+    const profile = await workspace.session.api<{ username: string; passkeys: Passkey[] }>(
+      "/api/profile",
+    );
+    username.value = profile.username;
+    newUsername.value = profile.username;
     passkeys.value = profile.passkeys;
   } catch (reason) {
     toast.error(errorMessage(reason));
   } finally {
     loading.value = false;
+  }
+}
+
+async function saveUsername() {
+  usernameError.value = "";
+  savingUsername.value = true;
+  try {
+    const result = await workspace.session.api<{ username: string }>("/api/profile/username", {
+      method: "PUT",
+      body: JSON.stringify({
+        username: newUsername.value.trim(),
+        current_password: usernamePassword.value,
+      }),
+    });
+    username.value = result.username;
+    usernamePassword.value = "";
+    toast.success("Username changed.");
+  } catch (reason) {
+    usernameError.value = errorMessage(reason);
+  } finally {
+    savingUsername.value = false;
   }
 }
 
@@ -138,6 +168,52 @@ onMounted(loadProfile);
         </Alert>
         <Button type="submit" class="w-fit" :disabled="busy">
           {{ busy ? "Saving…" : "Change password" }}
+        </Button>
+      </form>
+    </SectionCard>
+
+    <SectionCard
+      title="Username"
+      :description="`You sign in as ${username || 'the administrator'}. Changing it needs your password.`"
+    >
+      <form class="grid max-w-xl gap-5" @submit.prevent="saveUsername">
+        <FormField
+          v-slot="{ id, label }"
+          label="Username"
+          description="Letters, numbers, dots, dashes and underscores, 3 to 32 characters."
+        >
+          <Input
+            :id="id"
+            v-model="newUsername"
+            :aria-label="label"
+            autocomplete="username"
+            autocapitalize="off"
+            spellcheck="false"
+            minlength="3"
+            maxlength="32"
+            pattern="[A-Za-z0-9._\-]+"
+            required
+          />
+        </FormField>
+        <FormField v-slot="{ id, label }" label="Password to confirm">
+          <Input
+            :id="id"
+            v-model="usernamePassword"
+            :aria-label="label"
+            type="password"
+            autocomplete="current-password"
+            required
+          />
+        </FormField>
+        <Alert v-if="usernameError" variant="destructive" role="alert">
+          <AlertDescription>{{ usernameError }}</AlertDescription>
+        </Alert>
+        <Button
+          type="submit"
+          class="w-fit"
+          :disabled="savingUsername || newUsername.trim() === username"
+        >
+          {{ savingUsername ? "Saving…" : "Change username" }}
         </Button>
       </form>
     </SectionCard>

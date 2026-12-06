@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -289,6 +290,102 @@ def verify_password(password: str, stored_hash: str) -> bool:
     return hmac.compare_digest(actual, expected)
 
 
+SETUP_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0, O, 1 or I to misread
+SETUP_CODE_GROUPS = 3
+SETUP_CODE_GROUP_SIZE = 4
+SETUP_MAX_WRONG_CODES = 5
+SETUP_TOKEN_SECONDS = 3600
+
+
+class SetupGate:
+    """The one-time code that opens the first-run wizard, and the pass it hands out.
+
+    The code is printed to the container's log, so only someone who can read the log can start
+    the wizard. It lives in memory only: it never reaches the database, a restart makes a new one,
+    and it works once. Entering it right returns a pass for the account step; entering it wrong
+    too often replaces it, so it can't be guessed.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._code: str | None = None
+        self._wrong = 0
+        self._pass_hash: str | None = None
+        self._pass_expires = 0.0
+
+    @staticmethod
+    def _normalize(code: str) -> str:
+        return "".join(character for character in code.upper() if character.isalnum())
+
+    def _open(self) -> str:
+        groups = (
+            "".join(secrets.choice(SETUP_CODE_ALPHABET) for _ in range(SETUP_CODE_GROUP_SIZE))
+            for _ in range(SETUP_CODE_GROUPS)
+        )
+        code = "-".join(groups)
+        self._code = code
+        self._wrong = 0
+        self._pass_hash = None
+        print(
+            "\n"
+            "============================================================\n"
+            "  Let's Renew first-run setup\n"
+            f"  Setup code: {code}\n"
+            "  Open the app in your browser and enter this code to create the\n"
+            "  administrator account. The code works once. A new one is printed\n"
+            "  here whenever the container starts.\n"
+            "============================================================\n",
+            flush=True,
+        )
+        return code
+
+    def ensure_code(self) -> None:
+        """Makes sure a code is waiting, or a pass that was handed out is still good."""
+        with self._lock:
+            if self._code is None and not self._pass_is_good():
+                self._open()
+
+    def _pass_is_good(self) -> bool:
+        return self._pass_hash is not None and time.monotonic() < self._pass_expires
+
+    def verify_code(self, code: str) -> tuple[str | None, bool]:
+        """Checks a code. Returns a pass for the account step (None when the code is wrong) and
+        whether this guess used up the allowed wrong codes and so replaced the code."""
+        with self._lock:
+            if self._code is None:
+                self._open()
+            expected = self._normalize(self._code or "")
+            if not hmac.compare_digest(self._normalize(code).encode(), expected.encode()):
+                self._wrong += 1
+                replaced = self._wrong >= SETUP_MAX_WRONG_CODES
+                if replaced:
+                    self._open()
+                return None, replaced
+            token = secrets.token_urlsafe(32)
+            self._code = None
+            self._wrong = 0
+            self._pass_hash = hashlib.sha256(token.encode()).hexdigest()
+            self._pass_expires = time.monotonic() + SETUP_TOKEN_SECONDS
+            return token, False
+
+    def accepts(self, token: str) -> bool:
+        if not token or len(token) > 128:
+            return False
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        with self._lock:
+            return self._pass_is_good() and hmac.compare_digest(digest, self._pass_hash or "")
+
+    def close(self) -> None:
+        """Forgets the code and the pass, once the account exists."""
+        with self._lock:
+            self._code = None
+            self._pass_hash = None
+            self._wrong = 0
+
+
+setup_gate = SetupGate()
+
+
 def issue_session(connection: psycopg.Connection[DictRow]) -> str:
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
@@ -443,8 +540,6 @@ def migrate_automation_ids(connection: psycopg.Connection[DictRow]) -> None:
 
 
 def initialize() -> Fernet:
-    if not PASSWORD:
-        raise RuntimeError("APP_PASSWORD must be set")
     try:
         cipher = Fernet(KEY.encode())
     except (ValueError, TypeError) as exc:
@@ -567,14 +662,18 @@ def initialize() -> Fernet:
                 expires_at TIMESTAMPTZ NOT NULL
             )"""
         )
-        has_admin_account = connection.execute(
-            "SELECT EXISTS (SELECT 1 FROM admin_account WHERE id = %s) AS found",
-            (ADMIN_ACCOUNT_ID,),
-        ).fetchone()
-        if not has_admin_account or not has_admin_account["found"]:
+        # An account made before the setup wizard has a name, and its setup is already done.
+        connection.execute(
+            "ALTER TABLE admin_account "
+            "ADD COLUMN IF NOT EXISTS username TEXT NOT NULL DEFAULT 'admin', "
+            "ADD COLUMN IF NOT EXISTS setup_completed BOOLEAN NOT NULL DEFAULT TRUE"
+        )
+        # APP_PASSWORD is the older way to create the account, kept for installs that are set
+        # up by a script. Without it, the first person to open the app runs the setup wizard.
+        if PASSWORD:
             connection.execute(
                 """INSERT INTO admin_account (id, password_hash, user_handle)
-                VALUES (%s, %s, %s)""",
+                VALUES (%s, %s, %s) ON CONFLICT (id) DO NOTHING""",
                 (ADMIN_ACCOUNT_ID, hash_password(PASSWORD), secrets.token_bytes(32)),
             )
         # Columns added after the first release, so upgraded databases get them too.
@@ -1684,6 +1783,8 @@ async def ssh_cleanup_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    if await asyncio.to_thread(setup_state) == "needs_account":
+        setup_gate.ensure_code()
     tasks = [asyncio.create_task(renewal_loop()), asyncio.create_task(ssh_cleanup_loop())]
     try:
         yield
@@ -1706,6 +1807,9 @@ async def credentials_unreadable(_request: Request, _exc: CredentialsUnreadable)
 async def authenticate(request: Request, call_next):
     public_auth_paths = {
         "/api/login",
+        "/api/setup/status",
+        "/api/setup/verify",
+        "/api/setup/account",
         "/api/passkeys/authentication/options",
         "/api/passkeys/authentication/verify",
     }
@@ -1724,7 +1828,11 @@ def unauthorized() -> JSONResponse:
     return JSONResponse({"detail": "Authentication required"}, status_code=401)
 
 
+USERNAME_PATTERN = r"^[A-Za-z0-9._-]+$"
+
+
 class LoginInput(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=1024)
 
 
@@ -1807,17 +1915,177 @@ def resolve_certificate_path(path: str) -> Path:
     return Path(resolved_path)
 
 
-@app.post("/api/login", responses={401: {"description": "The password is incorrect"}})
+# A hash to check when the username is unknown, so a wrong name takes as long as a wrong password.
+DECOY_PASSWORD_HASH = hash_password(secrets.token_urlsafe(16))
+LOGIN_FAILED = "Incorrect username or password"
+
+
+def same_username(first: str, second: str) -> bool:
+    return hmac.compare_digest(first.casefold().encode(), second.casefold().encode())
+
+
+@app.post("/api/login", responses={401: {"description": LOGIN_FAILED}})
 def login(data: LoginInput):
     with db() as connection:
         account = connection.execute(
-            "SELECT password_hash FROM admin_account WHERE id = %s",
+            "SELECT username, password_hash FROM admin_account WHERE id = %s",
             (ADMIN_ACCOUNT_ID,),
         ).fetchone()
-        if account is None or not verify_password(data.password, account["password_hash"]):
-            raise HTTPException(401, "Incorrect password")
+        stored_hash = account["password_hash"] if account else DECOY_PASSWORD_HASH
+        password_ok = verify_password(data.password, stored_hash)
+        if (
+            account is None
+            or not password_ok
+            or not same_username(data.username, account["username"])
+        ):
+            raise HTTPException(401, LOGIN_FAILED)
         token = issue_session(connection)
     return {"token": token}
+
+
+SETUP_NOT_AVAILABLE = "Setup is not available"
+SETUP_TOKEN_HEADER = "x-setup-token"
+LETSENCRYPT_DIRECTORIES = {
+    False: "https://acme-v02.api.letsencrypt.org/directory",
+    True: "https://acme-staging-v02.api.letsencrypt.org/directory",
+}
+
+
+def setup_state() -> Literal["needs_account", "in_progress", "complete"]:
+    """Where first-run setup stands: no account yet, an account but unfinished, or done."""
+    with db() as connection:
+        account = connection.execute(
+            "SELECT setup_completed FROM admin_account WHERE id = %s", (ADMIN_ACCOUNT_ID,)
+        ).fetchone()
+    if account is None:
+        return "needs_account"
+    return "complete" if account["setup_completed"] else "in_progress"
+
+
+def require_setup_state(*allowed: str) -> None:
+    """Setup routes are not there once setup has moved past the step they belong to."""
+    if setup_state() not in allowed:
+        raise HTTPException(404, SETUP_NOT_AVAILABLE)
+
+
+@app.get("/api/setup/status")
+def setup_status():
+    """What the sign-in page needs to know: is the first-run wizard still to be done?"""
+    state = setup_state()
+    if state == "needs_account":
+        setup_gate.ensure_code()
+    return {"state": state}
+
+
+class SetupCodeInput(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+
+
+@app.post(
+    "/api/setup/verify",
+    responses={
+        401: {"description": "The setup code is not right"},
+        404: {"description": SETUP_NOT_AVAILABLE},
+    },
+)
+def verify_setup_code(data: SetupCodeInput):
+    """Trades the one-time code from the container's log for a pass to create the account."""
+    require_setup_state("needs_account")
+    token, replaced = setup_gate.verify_code(data.code)
+    if token is None:
+        raise HTTPException(
+            401,
+            "Too many wrong codes. A new code was printed in the container's log"
+            if replaced
+            else "That is not the setup code. Copy it from the container's log",
+        )
+    return {"setup_token": token}
+
+
+class SetupAccountInput(BaseModel):
+    username: str = Field(min_length=3, max_length=32, pattern=USERNAME_PATTERN)
+    password: str = Field(min_length=12, max_length=1024)
+
+
+@app.post(
+    "/api/setup/account",
+    responses={
+        401: {"description": "The setup pass is missing or has expired"},
+        404: {"description": SETUP_NOT_AVAILABLE},
+    },
+)
+def create_setup_account(data: SetupAccountInput, request: Request):
+    """Creates the administrator account, once, and signs in as it."""
+    require_setup_state("needs_account")
+    if not setup_gate.accepts(request.headers.get(SETUP_TOKEN_HEADER, "")):
+        raise HTTPException(401, "Enter the setup code again")
+    with db() as connection:
+        created = connection.execute(
+            """INSERT INTO admin_account (id, password_hash, user_handle, username, setup_completed)
+            VALUES (%s, %s, %s, %s, FALSE) ON CONFLICT (id) DO NOTHING RETURNING id""",
+            (
+                ADMIN_ACCOUNT_ID,
+                hash_password(data.password),
+                secrets.token_bytes(32),
+                data.username,
+            ),
+        ).fetchone()
+        if created is None:
+            raise HTTPException(404, SETUP_NOT_AVAILABLE)
+        token = issue_session(connection)
+    setup_gate.close()
+    return {"token": token}
+
+
+class SetupLetsEncryptInput(BaseModel):
+    email: str = Field(max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    staging: bool = False
+
+
+def fetch_acme_directory(url: str) -> dict[str, Any]:
+    """Reads Let's Encrypt's public directory, which says where its account service is."""
+    if url not in LETSENCRYPT_DIRECTORIES.values():
+        raise ValueError("Unexpected Let's Encrypt address")
+    # The address is one of the two constants above, so it is always an https address.
+    with urllib.request.urlopen(url, timeout=10) as reply:  # nosec B310
+        return json.load(reply)
+
+
+@app.post(
+    "/api/setup/letsencrypt/test",
+    responses={
+        404: {"description": SETUP_NOT_AVAILABLE},
+        502: {"description": "Let's Encrypt could not be reached from the container"},
+    },
+)
+def test_letsencrypt(data: SetupLetsEncryptInput):
+    """Checks that the container can reach Let's Encrypt, and shows the terms to agree to."""
+    require_setup_state("in_progress")
+    url = LETSENCRYPT_DIRECTORIES[data.staging]
+    try:
+        directory = fetch_acme_directory(url)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(
+            502, f"Could not reach Let's Encrypt: {exc}. Check the container's network"
+        ) from exc
+    meta = directory.get("meta") if isinstance(directory, dict) else None
+    terms = meta.get("termsOfService") if isinstance(meta, dict) else None
+    return {
+        "status": "ok",
+        "server": "staging" if data.staging else "production",
+        "terms_of_service": terms if isinstance(terms, str) else None,
+    }
+
+
+@app.post("/api/setup/complete", responses={404: {"description": SETUP_NOT_AVAILABLE}})
+def complete_setup():
+    """Ends setup for good: from here the setup routes answer 404, whoever asks."""
+    require_setup_state("in_progress")
+    with db() as connection:
+        connection.execute(
+            "UPDATE admin_account SET setup_completed = TRUE WHERE id = %s", (ADMIN_ACCOUNT_ID,)
+        )
+    return {"state": "complete"}
 
 
 @app.post(
@@ -1893,10 +2161,14 @@ def verify_passkey_authentication(data: PasskeyAuthenticationInput, request: Req
 @app.get("/api/profile")
 def get_profile():
     with db() as connection:
+        account = connection.execute(
+            "SELECT username FROM admin_account WHERE id = %s", (ADMIN_ACCOUNT_ID,)
+        ).fetchone()
         passkeys = connection.execute(
             "SELECT credential_id, name, created_at FROM passkeys ORDER BY created_at"
         ).fetchall()
     return {
+        "username": account["username"] if account else "",
         "passkeys": [
             {
                 "id": encode_base64url(bytes(passkey["credential_id"])),
@@ -1904,8 +2176,35 @@ def get_profile():
                 "created_at": passkey["created_at"],
             }
             for passkey in passkeys
-        ]
+        ],
     }
+
+
+class UsernameChangeInput(BaseModel):
+    username: str = Field(min_length=3, max_length=32, pattern=USERNAME_PATTERN)
+    current_password: str = Field(min_length=1, max_length=1024)
+
+
+@app.put(
+    "/api/profile/username",
+    responses={
+        403: {"description": "The current password is incorrect"},
+        422: {"description": "The username is not valid"},
+    },
+)
+def change_username(data: UsernameChangeInput):
+    with db() as connection:
+        account = connection.execute(
+            "SELECT password_hash FROM admin_account WHERE id = %s FOR UPDATE",
+            (ADMIN_ACCOUNT_ID,),
+        ).fetchone()
+        if account is None or not verify_password(data.current_password, account["password_hash"]):
+            raise HTTPException(403, "Current password is incorrect")
+        connection.execute(
+            "UPDATE admin_account SET username = %s WHERE id = %s",
+            (data.username, ADMIN_ACCOUNT_ID),
+        )
+    return {"username": data.username}
 
 
 @app.put(

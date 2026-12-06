@@ -11,6 +11,7 @@ import { supportsPasskeys } from "@/lib/passkeys";
 
 const props = defineProps<{ session: Session }>();
 
+const username = ref("");
 const password = ref("");
 const error = ref("");
 const busy = ref(false);
@@ -20,7 +21,7 @@ async function submit() {
   error.value = "";
   busy.value = true;
   try {
-    await props.session.signIn(password.value);
+    await props.session.signIn(username.value.trim(), password.value);
   } catch (reason) {
     error.value = errorMessage(reason);
   } finally {
@@ -52,11 +53,23 @@ async function submitPasskey() {
         </div>
         <h1 class="text-2xl leading-none font-semibold">Welcome back</h1>
         <CardDescription>
-          Sign in with your admin password or a passkey registered under Settings → Profile.
+          Sign in with your username and password, or a passkey registered under Settings → Profile.
         </CardDescription>
       </CardHeader>
       <CardContent>
         <form class="grid gap-4" @submit.prevent="submit">
+          <Field>
+            <FieldLabel for="admin-username">Username</FieldLabel>
+            <Input
+              id="admin-username"
+              v-model="username"
+              aria-label="Username"
+              autocomplete="username"
+              autocapitalize="off"
+              spellcheck="false"
+              required
+            />
+          </Field>
           <Field>
             <FieldLabel for="admin-password">Admin password</FieldLabel>
             <Input
