@@ -311,11 +311,12 @@ describe("LetsRenew app", () => {
     const wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
 
     const manageLink = wrapper
-      .findAll('a[href="/automations"]')
+      .findAll(`a[href="/automations/${uuid(10)}"]`)
       .find((link) => link.text() === "Manage automation");
     await manageLink?.trigger("click");
     await flushPromises();
-    expect(wrapper.router.currentRoute.value.path).toBe("/automations");
+    expect(wrapper.router.currentRoute.value.path).toBe(`/automations/${uuid(10)}`);
+    expect(wrapper.get("h1").text()).toBe("example.com");
   });
 
   it("creates a managed renewal from the Automations wizard", async () => {

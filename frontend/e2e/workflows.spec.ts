@@ -1132,6 +1132,91 @@ test("add a symlink hook to a managed certificate, run it and remove it", async 
   await expect(page.getByText("No hooks yet.")).toBeVisible();
 });
 
+test("manage an automation on its own page: pause, change the copy, read its events and remove it", async ({
+  page,
+}) => {
+  await mockApi(page, {
+    certificates: [certificate(1, "test.example")],
+    logs: [
+      {
+        id: 1,
+        certificate: "test.example",
+        level: "info",
+        message: "Certbot renewed the certificate",
+        detail: null,
+        created_at: "2026-12-05T10:30:00Z",
+      },
+    ],
+  });
+  await signIn(page);
+  await page.goto(`/#/certificates/${uuid(1)}`);
+  await page.getByRole("link", { name: "Manage automation" }).click();
+
+  await expect(page).toHaveURL(new RegExp(`#/automations/${uuid(1)}$`));
+  await expect(page.getByRole("heading", { name: "test.example", level: 1 })).toBeVisible();
+  await expect(page.getByText("Certbot renewed the certificate")).toBeVisible();
+  await expect(page.getByText("14 days or fewer are left")).toBeVisible();
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(results.violations).toEqual([]);
+
+  await page.getByRole("button", { name: "Pause automation" }).click();
+  await expect(page.getByText("Paused: no renewal is scheduled")).toBeVisible();
+  await page.getByRole("button", { name: "Resume automation" }).click();
+  await expect(page.getByText("14 days or fewer are left")).toBeVisible();
+
+  await page.getByRole("button", { name: "Change copy destination" }).click();
+  await expect(page.getByRole("heading", { name: "Change copy destination" })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("heading", { name: "Change copy destination" })).toBeHidden();
+
+  await page.getByRole("button", { name: "Remove automation" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove automation" }).click();
+  await expect(page).toHaveURL(/#\/automations$/);
+  await expect(page.getByText("No renewal automations yet.")).toBeVisible();
+});
+
+test("open an automation from the Manage link on the Automations list", async ({ page }) => {
+  await mockApi(page, { certificates: [certificate(1, "test.example")] });
+  await signIn(page);
+  await page.goto("/#/automations");
+  await page.getByRole("link", { name: "Manage automation for test.example" }).click();
+  await expect(page).toHaveURL(new RegExp(`#/automations/${uuid(1)}$`));
+  await expect(page.getByRole("link", { name: "Automations", exact: true }).first()).toBeVisible();
+  await page.goto(`/#/automations/${uuid(99)}`);
+  await expect(page.getByText("This automation doesn't exist or was removed.")).toBeVisible();
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`an automation with long names fits a phone in the ${scheme} theme`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 320, height: 800 });
+    const name = `${"long-name-".repeat(8)}.example`;
+    await mockApi(page, {
+      certificates: [certificate(1, name, { domains: [name, `www.${name}`] })],
+      logs: [
+        {
+          id: 1,
+          certificate: name,
+          level: "error",
+          message: "z".repeat(300),
+          detail: null,
+          created_at: "2026-12-05T10:30:00Z",
+        },
+      ],
+    });
+    await signIn(page);
+    await page.goto(`/#/automations/${uuid(1)}`);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByText("z".repeat(300))).toBeVisible();
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+    const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+    expect(results.violations).toEqual([]);
+  });
+}
+
 test("switch on remote commands in the deployment settings", async ({ page }) => {
   await mockApi(page);
   await signIn(page);

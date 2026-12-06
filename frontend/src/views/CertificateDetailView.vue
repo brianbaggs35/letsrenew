@@ -115,7 +115,9 @@ async function remove() {
           }}
         </Button>
         <Button v-if="certificate.automation_id" as-child variant="outline">
-          <RouterLink to="/automations">Manage automation</RouterLink>
+          <RouterLink :to="`/automations/${certificate.automation_id}`"
+            >Manage automation</RouterLink
+          >
         </Button>
         <Button
           v-else-if="certificate.location === 'remote'"

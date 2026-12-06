@@ -104,9 +104,14 @@ const summary = computed(() => [
       <p v-if="problem" role="alert" class="text-destructive text-sm">{{ problem }}</p>
 
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <Button type="button" variant="outline" :disabled="current === 0 || busy" @click="back">
-          Back
-        </Button>
+        <div class="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" :disabled="current === 0 || busy" @click="back">
+            Back
+          </Button>
+          <Button type="button" variant="ghost" :disabled="busy" @click="emit('close')">
+            Cancel
+          </Button>
+        </div>
         <Button v-if="!last" type="submit">Next</Button>
         <Button v-else type="submit" :disabled="busy">
           <LoaderCircle v-if="busy" class="animate-spin" aria-hidden="true" />

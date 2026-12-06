@@ -11,6 +11,7 @@
 - Add a Logs page with a menu link that shows what happened to each certificate (issues, renewals, copies, hooks, automatic renewals, imports and failures), with filters by certificate and level, older events on request, and a View logs link on each certificate (LR-49).
 - Remote connections can use key files: a read-only `/ssh-keys` mount (`SSH_KEYS_HOST_PATH`, `./data/ssh-keys` by default) holds the keys, the connection form lists them, and a key file is checked, passphrase included, when it is saved. A path outside the folder is refused. A passphrase on a key file now works, which it didn't before (LR-47).
 - Certificates and renewal automations are addressed by a random UUID instead of a counting number, in the web addresses and the API, so one can't be guessed from another. Existing ones are renumbered once on the first start and keep their automations, hooks and logs. An old numeric bookmark opens the certificates list (LR-46).
+- Manage automation opens the automation's own page instead of the list: its schedule, copy destination (which can be changed there), hooks and latest events, with Renew now, Pause or Resume, and Remove. The Automations list has a Manage link on each row, and changing a copy destination can be cancelled (LR-41).
 - Update the application version to 1.0.7 (LR-45).
 - Add a Profile page for changing the admin password and managing passkeys (LR-42).
 
