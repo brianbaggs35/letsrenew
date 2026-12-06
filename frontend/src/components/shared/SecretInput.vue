@@ -6,10 +6,13 @@ import { Input } from "@/components/ui/input";
  * managers, which would offer to save it as a login.
  */
 const model = defineModel<string>({ default: "" });
+defineProps<{ id?: string; ariaLabel?: string }>();
 </script>
 
 <template>
   <Input
+    :id="id"
+    :aria-label="ariaLabel"
     :model-value="model"
     type="password"
     autocomplete="new-password"
