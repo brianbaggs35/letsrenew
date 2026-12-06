@@ -7,6 +7,7 @@ import NewAutomationView from "@/views/NewAutomationView.vue";
 import RenewCertificatesView from "@/views/RenewCertificatesView.vue";
 import AutomationsView from "@/views/AutomationsView.vue";
 import SettingsView from "@/views/SettingsView.vue";
+import LogsView from "@/views/LogsView.vue";
 import StatusView from "@/views/StatusView.vue";
 import DnsProvidersSettings from "@/components/settings/DnsProvidersSettings.vue";
 import DeploymentSettings from "@/components/settings/DeploymentSettings.vue";
@@ -27,6 +28,7 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
       { path: "/certificates/new", name: "certificate-new", component: NewCertificateView },
       { path: "/automations", name: "automations", component: AutomationsView },
       { path: "/automations/new", name: "automation-new", component: NewAutomationView },
+      { path: "/logs", name: "logs", component: LogsView },
       { path: "/status", name: "status", component: StatusView },
       { path: "/certificates/renew", name: "certificates-renew", component: RenewCertificatesView },
       {

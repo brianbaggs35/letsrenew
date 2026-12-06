@@ -8,6 +8,7 @@
 - A Deployment tab in Settings for the remote certificate directory, switching on remote commands and their time limit; the README explains getting renewed certificates from the container to the host (LR-44).
 - Long unbroken text, such as a pasted private key, no longer stretches forms and buttons past their cards: text areas wrap and cap their height, and field hints and messages break long words (LR-48).
 - Managed certificates now renew when 14 days or fewer remain, instead of 30, unless you have saved another value under Settings (LR-51).
+- Add a Logs page with a menu link that shows what happened to each certificate (issues, renewals, copies, hooks, automatic renewals, imports and failures), with filters by certificate and level, older events on request, and a View logs link on each certificate (LR-49).
 - Update the application version to 1.0.7 (LR-45).
 - Add a Profile page for changing the admin password and managing passkeys (LR-42).
 

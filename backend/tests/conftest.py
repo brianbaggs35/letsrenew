@@ -23,7 +23,8 @@ def client():
     with db() as connection:
         connection.execute(
             "TRUNCATE admin_sessions, passkey_challenges, passkeys, renewal_automations, "
-            "deploy_hooks, certificates, providers, settings, remote_connections RESTART IDENTITY"
+            "deploy_hooks, certificates, providers, settings, remote_connections, certificate_logs "
+            "RESTART IDENTITY"
         )
     with TestClient(app) as test_client:
         yield test_client

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { RefreshCw, ShieldQuestionMark, Trash2 } from "@lucide/vue";
+import { RefreshCw, ScrollText, ShieldQuestionMark, Trash2 } from "@lucide/vue";
 import DeployHooksSection from "@/components/hooks/DeployHooksSection.vue";
 import DestinationWizard from "@/components/certificates/DestinationWizard.vue";
 import ConfirmDialog from "@/components/shared/ConfirmDialog.vue";
@@ -124,6 +124,12 @@ async function remove() {
         >
           <RefreshCw aria-hidden="true" />
           Check now
+        </Button>
+        <Button as-child variant="outline">
+          <RouterLink :to="{ path: '/logs', query: { certificate: certificate.name } }">
+            <ScrollText aria-hidden="true" />
+            View logs
+          </RouterLink>
         </Button>
         <Button variant="outline" @click="confirmOpen = true">
           <Trash2 aria-hidden="true" />
