@@ -3511,14 +3511,9 @@ def certbot_facts() -> list[dict[str, str | None]]:
     try:
         staging = load_settings()["acme_staging"]
     except psycopg.Error:
-        staging = None
-    environment = (
-        UNAVAILABLE
-        if staging is None
-        else "Staging (untrusted test certificates)"
-        if staging
-        else "Production"
-    )
+        environment = UNAVAILABLE
+    else:
+        environment = "Staging (untrusted test certificates)" if staging else "Production"
     return [
         fact("Let's Encrypt", environment),
         fact("State directory", LE_DIR),
