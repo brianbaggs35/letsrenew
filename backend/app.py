@@ -2444,6 +2444,36 @@ class DirectoryScan:
     certificate: dict[str, Any] | None = None
 
 
+def directory_scanner(
+    list_directory: Callable[[str], list[tuple[str, bool, int | None]]],
+    read_file: Callable[[str, int | None], bytes | None],
+    deadline: float,
+) -> Callable[[str], DirectoryScan]:
+    """Returns a function that looks at one directory, or skips it once the deadline has passed."""
+
+    def look_at(path: str) -> DirectoryScan:
+        if time.monotonic() > deadline:
+            return DirectoryScan(path)
+        try:
+            entries = list_directory(path)
+            files = {name: size for name, is_directory, size in entries if not is_directory}
+            return DirectoryScan(path, entries, find_certificate_files(path, files, read_file))
+        except TimeoutError:
+            return DirectoryScan(path)
+        except OSError:
+            return DirectoryScan(path, [])
+
+    return look_at
+
+
+def child_directories(scan: DirectoryScan) -> list[str]:
+    return [
+        posixpath.join(scan.path, name)
+        for name, is_directory, _ in sorted(scan.entries or [])
+        if is_directory
+    ]
+
+
 def scan_for_certificates(
     root: str,
     list_directory: Callable[[str], list[tuple[str, bool, int | None]]],
@@ -2458,21 +2488,9 @@ def scan_for_certificates(
     with what it found so far, saying how many directories it did not get to.
     """
     deadline = time.monotonic() + SCAN_TIME_LIMIT
-    listing = list_directory(root)
-    if any(name == "live" and is_directory for name, is_directory, _ in listing):
+    if any(name == "live" and is_directory for name, is_directory, _ in list_directory(root)):
         root = posixpath.join(root, "live")
-
-    def look_at(path: str) -> DirectoryScan:
-        if time.monotonic() > deadline:
-            return DirectoryScan(path)
-        try:
-            entries = list_directory(path)
-            files = {name: size for name, is_directory, size in entries if not is_directory}
-            return DirectoryScan(path, entries, find_certificate_files(path, files, read_file))
-        except TimeoutError:
-            return DirectoryScan(path)
-        except OSError:
-            return DirectoryScan(path, [])
+    look_at = directory_scanner(list_directory, read_file, deadline)
 
     certificates: list[dict[str, Any]] = []
     unchecked = 0
@@ -2484,19 +2502,14 @@ def scan_for_certificates(
             unchecked += max(len(level) - room, 0)
             results = list(pool.map(look_at, level[:room]))
             checked += len(results)
-            level = []
-            for result in results:
-                if result.entries is None:
-                    unchecked += 1
-                    continue
-                if result.certificate:
-                    certificates.append(result.certificate)
-                if depth < MAX_SCAN_DEPTH:
-                    level.extend(
-                        posixpath.join(result.path, name)
-                        for name, is_directory, _ in sorted(result.entries)
-                        if is_directory
-                    )
+            unchecked += sum(result.entries is None for result in results)
+            certificates.extend(result.certificate for result in results if result.certificate)
+            level = [
+                child
+                for result in results
+                if depth < MAX_SCAN_DEPTH
+                for child in child_directories(result)
+            ]
     return {
         "path": root,
         "certificates": certificates,

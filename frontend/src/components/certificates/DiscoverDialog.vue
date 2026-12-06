@@ -241,9 +241,9 @@ function adopt(item: DiscoveredCertificate) {
           <LoaderCircle v-if="scanning" class="animate-spin" aria-hidden="true" />
           {{ scanning ? "Scanning…" : "Scan" }}
         </Button>
-        <p v-if="scanning" class="text-muted-foreground -mt-2 text-sm" role="status">
+        <output v-if="scanning" class="text-muted-foreground -mt-2 block text-sm">
           Looking through each folder. A large folder can take up to a minute.
-        </p>
+        </output>
       </form>
 
       <section v-if="result" class="grid gap-3" aria-label="Certificates found">

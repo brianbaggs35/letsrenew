@@ -315,11 +315,17 @@ def test_a_failure_does_not_discard_the_connection_that_replaced_it(client, remo
     def connect():
         return application.open_ssh_client(row)
 
-    with pytest.raises(OSError, match="late failure"):
+    leases = []
+
+    def fail_after_being_replaced():
         with cache.lease(row["id"], "old", connect):
             with cache.lease(row["id"], "new", connect) as replacement:
-                pass
+                leases.append(replacement)
             raise OSError("late failure")
+
+    with pytest.raises(OSError, match="late failure"):
+        fail_after_being_replaced()
+    (replacement,) = leases
     assert replacement.get_transport().is_active()
     assert cache._sessions[row["id"]].client is replacement
     cache.close_all()
