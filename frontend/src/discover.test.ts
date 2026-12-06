@@ -194,7 +194,7 @@ describe("Scanning for existing certificates", () => {
 
     await press("Track 2 selected");
     expect(bodyOf(fetchMock, "/api/certificates/import-many").certificates[0]).toMatchObject({
-      key_path: null,
+      key_path: "/certificates/live/a.example/privkey.pem",
       location: "remote",
       remote_connection_id: 7,
     });

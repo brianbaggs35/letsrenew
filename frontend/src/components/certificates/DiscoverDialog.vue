@@ -126,7 +126,7 @@ async function trackSelected() {
       chosen.value.map((item) => ({
         name: item.name,
         cert_path: item.cert_path,
-        key_path: remote.value ? null : item.key_path,
+        key_path: item.key_path,
         location: location.value,
         remote_connection_id: remote.value ? connectionId.value : null,
       })),
