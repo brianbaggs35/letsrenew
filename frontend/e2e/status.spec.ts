@@ -64,7 +64,7 @@ async function signInAndOpenStatus(page: Page, report: StatusReport, viaMenu = t
     } else if (path === "/api/providers/catalog") {
       await route.fulfill({ json: [] });
     } else if (path === "/api/settings") {
-      await route.fulfill({ json: { acme_email: "", acme_staging: false, renew_before_days: 30 } });
+      await route.fulfill({ json: { acme_email: "", acme_staging: false, renew_before_days: 14 } });
     } else {
       await route.fulfill({ status: 404, json: { detail: "Not found" } });
     }

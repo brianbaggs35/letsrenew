@@ -1191,7 +1191,7 @@ def test_settings_have_defaults_and_are_saved(client):
     defaults = {
         "acme_email": "",
         "acme_staging": False,
-        "renew_before_days": application.RENEW_BEFORE_DAYS,
+        "renew_before_days": 14,
         "remote_certificate_directory": "/etc/letsencrypt/live",
         "allow_remote_commands": False,
         "hook_timeout_seconds": 30,

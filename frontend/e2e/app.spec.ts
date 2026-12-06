@@ -87,7 +87,7 @@ test("the admin can change their password and register a passkey", async ({ page
       "/api/automations": [],
       "/api/providers": [],
       "/api/providers/catalog": [],
-      "/api/settings": { acme_email: "", acme_staging: false, renew_before_days: 30 },
+      "/api/settings": { acme_email: "", acme_staging: false, renew_before_days: 14 },
       "/api/remote-connections": [],
     };
     return route.fulfill({ json: responses[path] ?? {} });

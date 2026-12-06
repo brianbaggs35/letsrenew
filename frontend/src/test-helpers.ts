@@ -86,7 +86,7 @@ export const catalog = [
 export const settings = {
   acme_email: "",
   acme_staging: false,
-  renew_before_days: 30,
+  renew_before_days: 14,
   remote_certificate_directory: "/etc/letsencrypt/live",
   allow_remote_commands: false,
   hook_timeout_seconds: 30,
