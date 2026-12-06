@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { RefreshCw, ShieldQuestionMark, Trash2 } from "@lucide/vue";
+import DeployHooksSection from "@/components/hooks/DeployHooksSection.vue";
 import DestinationWizard from "@/components/certificates/DestinationWizard.vue";
 import ConfirmDialog from "@/components/shared/ConfirmDialog.vue";
 import DescriptionList from "@/components/shared/DescriptionList.vue";
@@ -180,6 +181,8 @@ async function remove() {
           </div>
         </div>
       </SectionCard>
+
+      <DeployHooksSection v-if="certificate.managed" :certificate-id="certificate.id" />
 
       <SectionCard title="Domains" description="The names this certificate covers.">
         <ul v-if="certificate.domains.length" class="flex flex-wrap gap-2">

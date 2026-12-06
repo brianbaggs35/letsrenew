@@ -50,7 +50,9 @@ async function loadDirectory(path = "") {
 }
 
 watch(open, (isOpen) => {
-  if (isOpen) void loadDirectory(props.remoteConnectionId ? "/" : "");
+  // An empty path opens where certificates usually are: the mounted live directory, or the
+  // remote certificate directory from the settings.
+  if (isOpen) void loadDirectory("");
 });
 
 function choose(entry?: BrowseResult["entries"][number]) {

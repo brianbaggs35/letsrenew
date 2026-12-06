@@ -8,10 +8,13 @@ import { Button } from "@/components/ui/button";
 import { FieldDescription } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import DiscoverDialog from "@/components/certificates/DiscoverDialog.vue";
 import type {
   CertificateAdoption,
   CertificateInspection,
   CertificateLocation,
+  DiscoveryResult,
+  ImportOutcome,
   RemoteConnection,
 } from "@/lib/types";
 import FilePicker from "@/components/certificates/FilePicker.vue";
@@ -21,6 +24,8 @@ const props = defineProps<{
   remoteConnections: RemoteConnection[];
   submit: (body: unknown) => Promise<boolean>;
   inspectCertificate: (body: unknown) => Promise<CertificateInspection | null>;
+  discoverCertificates: (body: unknown) => Promise<DiscoveryResult | null>;
+  importMany: (certificates: unknown[]) => Promise<ImportOutcome[] | null>;
   browseFiles: (
     path: string,
     remoteConnectionId: number | null,
@@ -28,7 +33,7 @@ const props = defineProps<{
     purpose?: "certificate" | "deployment",
   ) => Promise<import("@/lib/types").BrowseResult>;
 }>();
-const emit = defineEmits<{ adopt: [certificate: CertificateAdoption] }>();
+const emit = defineEmits<{ adopt: [certificate: CertificateAdoption]; tracked: [] }>();
 
 const form = ref({
   name: "",
@@ -89,7 +94,18 @@ async function setUpRenewal() {
     title="Add an existing certificate"
     description="Watch a certificate you already have for expiration."
   >
-    <form class="grid gap-4" @submit.prevent="importCertificate">
+    <div class="grid gap-4">
+      <DiscoverDialog
+        :remote-connections="remoteConnections"
+        :discover="discoverCertificates"
+        :import-many="importMany"
+        :browse-files="browseFiles"
+        @adopt="emit('adopt', $event)"
+        @tracked="emit('tracked')"
+      />
+      <p class="text-muted-foreground text-center text-xs">or enter one certificate yourself</p>
+    </div>
+    <form class="mt-4 grid gap-4" @submit.prevent="importCertificate">
       <FormField v-slot="{ id, label }" label="Label">
         <Input
           :id="id"
