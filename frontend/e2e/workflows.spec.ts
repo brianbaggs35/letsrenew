@@ -1263,7 +1263,7 @@ test("a long log message stays inside the page on a phone", async ({ page }) => 
   );
   expect(overflow).toBeLessThanOrEqual(0);
   const card = await page.getByRole("list", { name: "Log events" }).boundingBox();
-  const details = await page.getByLabel("Details for Certbot could not renew").boundingBox();
+  const details = await page.getByText(/^y{3000}$/).boundingBox();
   expect((details?.x ?? 0) + (details?.width ?? 0)).toBeLessThanOrEqual(
     (card?.x ?? 0) + (card?.width ?? 0) + 1,
   );
