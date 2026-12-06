@@ -124,6 +124,7 @@ export function installFetch(overrides: Record<string, unknown> = {}) {
     "/api/providers/catalog": catalog,
     "/api/settings": settings,
     "/api/remote-connections": [],
+    "/api/ssh-keys": { directory: "/ssh-keys", files: [] },
     "/api/login": { token: "test-token" },
     ...overrides,
   };

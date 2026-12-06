@@ -81,6 +81,10 @@ PASSKEY_AUTHENTICATION_FAILED = "Passkey authentication failed"
 SSH_TIMEOUT = 15
 CERTIFICATES_DIR = Path(os.environ.get("CERTIFICATES_DIR", "/certificates"))
 DEPLOY_DIR = Path(os.environ.get("DEPLOY_DIR", "/deploy"))
+# The host folder with the SSH keys that remote connections may use, mounted read-only.
+SSH_KEYS_DIR = Path(os.environ.get("SSH_KEYS_DIR", "/ssh-keys"))
+MAX_KEY_FILES = 200
+MAX_KEY_FOLDER_DEPTH = 3
 CREDENTIALS_DIR = Path(tempfile.gettempdir()) / "letsrenew-credentials"
 PASSWORD = os.environ.get("APP_PASSWORD", "")
 KEY = os.environ.get("APP_ENCRYPTION_KEY", "")
@@ -924,16 +928,70 @@ def load_trusted_connection(connection_id: int) -> DictRow:
     return row
 
 
-def private_key_for(row: DictRow, secrets: dict[str, Any]) -> paramiko.PKey:
-    passphrase = secrets.get("passphrase") or None
-    if not secrets.get("private_key"):
-        return paramiko.PKey.from_path(row["key_path"], passphrase)
+KEY_FOLDER_HELP = (
+    "Set SSH_KEYS_HOST_PATH in .env to the host folder that holds the key, run make up, "
+    "and choose the file again"
+)
+
+
+def resolve_key_file(path: str) -> Path:
+    """A key file, which must be inside the mounted key folder, whatever links lead there."""
+    root = os.path.realpath(SSH_KEYS_DIR)
+    resolved = os.path.realpath(path)
+    if not resolved.startswith(f"{root}{os.sep}"):
+        raise HTTPException(
+            422,
+            f"A key file must be inside the mounted key folder, {SSH_KEYS_DIR}. {KEY_FOLDER_HELP}",
+        )
+    if not os.path.isfile(resolved):
+        raise HTTPException(
+            422, f"There is no key file at {path}. {KEY_FOLDER_HELP} if it is not mounted yet"
+        )
+    return Path(resolved)
+
+
+def looks_like_private_key(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            first_line = handle.readline(200)
+    except OSError:
+        return False
+    return first_line.startswith(b"-----BEGIN") and b"PRIVATE KEY" in first_line
+
+
+def find_key_files() -> list[str]:
+    """The private keys in the mounted key folder, a few folders deep, for a person to choose."""
+    root = os.path.realpath(SSH_KEYS_DIR)
+    found: list[str] = []
+    for directory, folders, filenames in os.walk(root):
+        depth = directory[len(root) :].count(os.sep)
+        folders[:] = sorted(folders) if depth + 1 < MAX_KEY_FOLDER_DEPTH else []
+        for filename in sorted(filenames):
+            path = Path(directory, filename)
+            # A link to a file outside the folder is not offered, because it would be refused.
+            inside = os.path.realpath(path).startswith(f"{root}{os.sep}")
+            if inside and looks_like_private_key(path):
+                found.append(str(path))
+    return found[:MAX_KEY_FILES]
+
+
+def parse_private_key(text: str, passphrase: str | None) -> paramiko.PKey:
+    """A private key from its text, whichever of the supported types it is."""
     for key_class in (paramiko.Ed25519Key, paramiko.ECDSAKey, paramiko.RSAKey):
         try:
-            return key_class.from_private_key(io.StringIO(secrets["private_key"]), passphrase)
+            return key_class.from_private_key(io.StringIO(text), passphrase)
+        except paramiko.PasswordRequiredException:
+            raise
         except paramiko.SSHException:
             continue
     raise paramiko.SSHException("the private key could not be read; check the key and passphrase")
+
+
+def private_key_for(row: DictRow, secrets: dict[str, Any]) -> paramiko.PKey:
+    passphrase = secrets.get("passphrase") or None
+    if secrets.get("private_key"):
+        return parse_private_key(secrets["private_key"], passphrase)
+    return parse_private_key(resolve_key_file(row["key_path"]).read_text(), passphrase)
 
 
 @contextmanager
@@ -2914,7 +2972,7 @@ class RemoteConnectionInput(BaseModel):
     password: str = ""
     private_key: str = ""
     passphrase: str = ""
-    # A key file on the machine running Let's Renew, as an alternative to pasting the key.
+    # A key file in the mounted key folder, as an alternative to pasting the key.
     key_path: str | None = Field(default=None, max_length=1024, pattern=r"^/[^\x00]*$")
 
 
@@ -2948,11 +3006,33 @@ def remote_secrets(data: RemoteConnectionInput, saved: dict[str, Any]) -> dict[s
     return {name: submitted[name] or saved.get(name, "") for name in wanted}
 
 
+def check_key_file(path: str, passphrase: str) -> None:
+    """Refuses a key file that can't be used now, so the mistake shows up when it is saved."""
+    try:
+        parse_private_key(resolve_key_file(path).read_text(), passphrase or None)
+    except paramiko.PasswordRequiredException as exc:
+        raise HTTPException(422, "This key file is protected by a passphrase. Enter it") from exc
+    except (paramiko.SSHException, OSError, ValueError) as exc:
+        raise HTTPException(
+            422, "The file could not be read as a private key. Check the file and the passphrase"
+        ) from exc
+
+
 def check_remote_connection(data: RemoteConnectionInput, secrets: dict[str, str]) -> None:
     if data.auth_method == "password" and not secrets["password"]:
         raise HTTPException(422, "A password is required for password authentication")
-    if data.auth_method == "key" and not (secrets["private_key"] or data.key_path):
-        raise HTTPException(422, "Paste a private key or give the path of a key file")
+    if data.auth_method != "key":
+        return
+    if not (secrets["private_key"] or data.key_path):
+        raise HTTPException(422, "Paste a private key or choose a key file")
+    if data.key_path and not secrets["private_key"]:
+        check_key_file(data.key_path, secrets["passphrase"])
+
+
+@app.get("/api/ssh-keys")
+def list_key_files():
+    """The private keys in the mounted key folder, to pick from when saving a connection."""
+    return {"directory": str(SSH_KEYS_DIR), "files": find_key_files()}
 
 
 @app.get("/api/remote-connections")
@@ -3075,6 +3155,7 @@ class TrustInput(BaseModel):
     responses={
         404: {"description": "The remote connection does not exist"},
         409: {"description": "The host key is not trusted yet"},
+        422: {"description": "The connection's key file is outside the mounted key folder"},
         502: {"description": "The remote machine could not be reached or refused the login"},
     },
 )

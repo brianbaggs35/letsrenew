@@ -3,6 +3,7 @@ import { toast } from "vue-sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   bodyOf,
+  buttonWithText,
   catalog,
   chooseInDialog,
   field,
@@ -309,7 +310,9 @@ describe("Settings", () => {
   });
 
   it("adds a remote connection that signs in with a key", async () => {
-    const { fetchMock } = installFetch();
+    const { fetchMock } = installFetch({
+      "/api/ssh-keys": { directory: "/ssh-keys", files: ["/ssh-keys/id", "/ssh-keys/other"] },
+    });
     const wrapper = await mountApp("test-token", "/settings/remote-connections");
     expect(wrapper.text()).toContain("No remote connections yet.");
 
@@ -318,7 +321,7 @@ describe("Settings", () => {
     await field(wrapper, "SSH port").setValue("2222");
     await field(wrapper, "Username").setValue("deploy");
     await field(wrapper, "Private key").setValue("-----BEGIN KEY-----");
-    await field(wrapper, "Key file path").setValue("/keys/id");
+    await field(wrapper, "Key file").setValue("/ssh-keys/id");
     await field(wrapper, "Key passphrase").setValue("phrase");
     await submit(wrapper);
     expect(toast.success).toHaveBeenCalledWith(
@@ -333,9 +336,54 @@ describe("Settings", () => {
       password: "",
       private_key: "-----BEGIN KEY-----",
       passphrase: "phrase",
-      key_path: "/keys/id",
+      key_path: "/ssh-keys/id",
     });
     expect((field(wrapper, "Name").element as HTMLInputElement).value).toBe("");
+  });
+
+  it("offers the key files in the mounted folder and explains an empty one", async () => {
+    let files: string[] = [];
+    const { fetchMock } = installFetch({
+      "/api/ssh-keys": () => response({ directory: "/ssh-keys", files }),
+    });
+    const wrapper = await mountApp("test-token", "/settings/remote-connections");
+    expect(wrapper.text()).toContain("No private keys found in /ssh-keys");
+    expect(wrapper.text()).toContain("SSH_KEYS_HOST_PATH");
+    expect(
+      field(wrapper, "Key file")
+        .findAll("option")
+        .map((option) => option.text()),
+    ).toEqual(["No key file"]);
+
+    files = ["/ssh-keys/id_ed25519", "/ssh-keys/team/deploy"];
+    await buttonWithText(wrapper, "Look again")?.trigger("click");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/ssh-keys")).toHaveLength(2);
+    expect(wrapper.text()).toContain("Keys found in /ssh-keys");
+    expect(
+      field(wrapper, "Key file")
+        .findAll("option")
+        .map((option) => option.text()),
+    ).toEqual(["No key file", "/ssh-keys/id_ed25519", "/ssh-keys/team/deploy"]);
+  });
+
+  it("still lets a key be pasted when the key files cannot be listed", async () => {
+    installFetch({ "/api/ssh-keys": new Error("not available") });
+    const wrapper = await mountApp("test-token", "/settings/remote-connections");
+
+    expect(wrapper.text()).toContain("No private keys found");
+    expect(wrapper.text()).toContain("Private key");
+  });
+
+  it("keeps a key file saved earlier selectable even if it is no longer listed", async () => {
+    installFetch({ "/api/remote-connections": [remoteConnection] });
+    const wrapper = await mountApp("test-token", "/settings/remote-connections");
+    await wrapper.get('button[aria-label="Edit Web 1"]').trigger("click");
+
+    expect((field(wrapper, "Key file").element as HTMLSelectElement).value).toBe(
+      "/keys/id_ed25519",
+    );
   });
 
   it("adds a remote connection that signs in with a password", async () => {
