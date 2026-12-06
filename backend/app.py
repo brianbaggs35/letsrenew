@@ -3409,16 +3409,13 @@ def letsrenew_facts() -> list[dict[str, str | None]]:
     ]
     try:
         with db() as connection:
-            counts = connection.execute(
+            [counts] = connection.execute(
                 "SELECT count(*) AS tracked, count(*) FILTER (WHERE managed) AS managed, "
                 "(SELECT count(*) FROM renewal_automations WHERE enabled) AS automations "
                 "FROM certificates"
-            ).fetchone()
+            ).fetchall()
         renew_before = load_settings()["renew_before_days"]
     except psycopg.Error:
-        counts = None
-        renew_before = None
-    if counts is None:
         return [*facts, fact("Certificates", UNAVAILABLE)]
     return [
         *facts,
