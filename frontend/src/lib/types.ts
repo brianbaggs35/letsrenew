@@ -186,3 +186,26 @@ export type LogPage = { logs: LogEntry[]; has_more: boolean };
 
 /** The private keys in the key folder that is mounted into the container. */
 export type KeyFiles = { directory: string; files: string[] };
+
+export type ComponentState = "operational" | "degraded" | "down" | "unavailable";
+
+export type StatusComponent = {
+  name: string;
+  slug: string;
+  status: ComponentState;
+  version: string | null;
+  detail: string;
+};
+
+export type StatusReport = {
+  overall_status: "operational" | "degraded";
+  checked_at: string;
+  components: StatusComponent[];
+};
+
+/** One component of the status page, with what it does and the facts that explain it. */
+export type StatusDetail = StatusComponent & {
+  about: string;
+  checked_at: string;
+  facts: { label: string; value: string | null }[];
+};

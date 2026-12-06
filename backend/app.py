@@ -35,6 +35,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from paramiko.hostkeys import HostKeyEntry
+from psycopg import sql
 from psycopg.rows import DictRow, dict_row
 from pydantic import BaseModel, Field, model_validator
 from webauthn import (
@@ -3328,12 +3329,220 @@ def _certbot_status() -> tuple[str, str | None, str]:
     return "operational", version, "Certificate issuer package."
 
 
-@app.get("/api/status")
-def status():
+STARTED_AT = datetime.now(UTC)
+STATUS_SLUGS = {
+    "LetsRenew": "letsrenew",
+    "API": "api",
+    "PostgreSQL": "postgresql",
+    "nginx": "nginx",
+    "Python": "python",
+    "Certbot": "certbot",
+}
+STATUS_ABOUT = {
+    "letsrenew": (
+        "The Let's Renew application: the web app you are using, the API behind it and the "
+        "scheduler that checks every six hours which certificates are due for renewal."
+    ),
+    "api": (
+        "The authenticated API that the web app talks to. It issues and renews certificates, "
+        "copies them to their destinations and runs the hooks that follow."
+    ),
+    "postgresql": (
+        "The database that stores certificates, renewal automations, hooks, DNS providers "
+        "(with their credentials encrypted), remote connections, settings and logs."
+    ),
+    "nginx": (
+        "The web server in front of Let's Renew. It serves the web app over HTTPS and passes API "
+        "requests on, and it reloads by itself when the certificate it serves is renewed."
+    ),
+    "python": "The runtime that the API and the renewal scheduler run in.",
+    "certbot": (
+        "The ACME client that talks to Let's Encrypt. Let's Renew runs it with the DNS plugin of "
+        "the provider that verifies each certificate."
+    ),
+}
+DATABASE_COUNTS = (
+    ("Certificates", "certificates"),
+    ("Renewal automations", "renewal_automations"),
+    ("Deployment hooks", "deploy_hooks"),
+    ("DNS providers", "providers"),
+    ("Remote connections", "remote_connections"),
+    ("Log events", "certificate_logs"),
+)
+STATUS_NOT_FOUND = "Status component not found"
+UNAVAILABLE = "Unavailable"
+
+
+def fact(label: str, value: object) -> dict[str, str | None]:
+    return {"label": label, "value": None if value is None else str(value)}
+
+
+def duration_text(seconds: float) -> str:
+    """The two largest units of a duration, such as "3 days, 4 hours"."""
+    remaining = int(seconds)
+    parts = []
+    for unit, size in (("day", 86400), ("hour", 3600), ("minute", 60)):
+        count, remaining = divmod(remaining, size)
+        if count:
+            parts.append(f"{count} {unit}{'' if count == 1 else 's'}")
+    return ", ".join(parts[:2]) or "Less than a minute"
+
+
+def package_facts(names: tuple[str, ...]) -> list[dict[str, str | None]]:
+    facts = []
+    for name in names:
+        try:
+            version = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            version = None
+        facts.append(fact(name, version))
+    return facts
+
+
+def letsrenew_facts() -> list[dict[str, str | None]]:
+    now = datetime.now(UTC)
+    facts = [
+        fact("Running since", STARTED_AT.strftime("%Y-%m-%d %H:%M UTC")),
+        fact("Uptime", duration_text((now - STARTED_AT).total_seconds())),
+        fact("Data directory", DATA_DIR),
+        fact("Renewal checks", "Every 6 hours"),
+    ]
+    try:
+        with db() as connection:
+            counts = connection.execute(
+                "SELECT count(*) AS tracked, count(*) FILTER (WHERE managed) AS managed, "
+                "(SELECT count(*) FROM renewal_automations WHERE enabled) AS automations "
+                "FROM certificates"
+            ).fetchone()
+        renew_before = load_settings()["renew_before_days"]
+    except psycopg.Error:
+        counts = None
+        renew_before = None
+    if counts is None:
+        return [*facts, fact("Certificates", UNAVAILABLE)]
+    return [
+        *facts,
+        fact("Tracked certificates", counts["tracked"]),
+        fact("Managed certificates", counts["managed"]),
+        fact("Active renewal automations", counts["automations"]),
+        fact("Renews when", f"{renew_before} days or fewer are left"),
+    ]
+
+
+def api_facts() -> list[dict[str, str | None]]:
+    return [
+        fact("Authentication", "Session token after a password or passkey sign-in"),
+        *package_facts(
+            ("fastapi", "starlette", "uvicorn", "pydantic", "psycopg", "paramiko", "cryptography")
+        ),
+    ]
+
+
+def postgresql_facts() -> list[dict[str, str | None]]:
+    counts: list[DictRow | None] = []
+    try:
+        with db() as connection:
+            row = connection.execute(
+                "SELECT current_database() AS name, "
+                "pg_size_pretty(pg_database_size(current_database())) AS size, "
+                "(SELECT count(*) FROM pg_stat_activity "
+                "WHERE datname = current_database()) AS connections, "
+                "pg_postmaster_start_time() AS started"
+            ).fetchone()
+            counts = [
+                connection.execute(
+                    sql.SQL("SELECT count(*) AS total FROM {}").format(sql.Identifier(table))
+                ).fetchone()
+                for _label, table in DATABASE_COUNTS
+            ]
+    except psycopg.Error:
+        row = None
+    if row is None:
+        return [fact("Database", UNAVAILABLE)]
+    return [
+        fact("Database", row["name"]),
+        fact("Size", row["size"]),
+        fact("Open connections", row["connections"]),
+        fact("Server running since", row["started"].astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")),
+        *[
+            fact(f"{label} stored", count["total"] if count else None)
+            for (label, _table), count in zip(DATABASE_COUNTS, counts, strict=True)
+        ],
+    ]
+
+
+def served_certificate_text() -> str:
+    """What nginx serves for Let's Renew's own address: the issued certificate, or a stand-in."""
+    try:
+        summary = certificate_summary(
+            x509.load_pem_x509_certificate((APP_TLS_DIR / CERTIFICATE_FILENAME).read_bytes())
+        )
+    except (OSError, ValueError):
+        return "A self-signed certificate, until one is issued for this address"
+    return f"Issued by {summary['issuer']}, expires {summary['expires_at'][:10]}"
+
+
+def nginx_facts() -> list[dict[str, str | None]]:
+    try:
+        pid = Path("/run/nginx/nginx.pid").read_text().strip()
+    except OSError:
+        pid = None
+    return [
+        fact("Process ID", pid),
+        fact("Server name", os.environ.get("LETSRENEW_SERVER_NAME")),
+        fact("HTTPS certificate", served_certificate_text()),
+        fact("Certificate directory", APP_TLS_DIR),
+    ]
+
+
+def python_facts() -> list[dict[str, str | None]]:
+    return [
+        fact("Implementation", platform.python_implementation()),
+        fact("Compiler", platform.python_compiler()),
+        fact("System", platform.platform()),
+        fact("Executable", sys.executable),
+        fact("Installed packages", sum(1 for _ in importlib.metadata.distributions())),
+    ]
+
+
+def certbot_facts() -> list[dict[str, str | None]]:
+    plugins = sorted(
+        f"{dist.metadata['Name']} {dist.version}"
+        for dist in importlib.metadata.distributions()
+        if dist.metadata["Name"].lower().startswith("certbot-")
+    )
+    try:
+        staging = load_settings()["acme_staging"]
+    except psycopg.Error:
+        staging = None
+    environment = (
+        UNAVAILABLE
+        if staging is None
+        else "Staging (untrusted test certificates)"
+        if staging
+        else "Production"
+    )
+    return [
+        fact("Let's Encrypt", environment),
+        fact("State directory", LE_DIR),
+        fact("DNS plugins", ", ".join(plugins) or "None installed yet"),
+    ]
+
+
+STATUS_FACTS: dict[str, Callable[[], list[dict[str, str | None]]]] = {
+    "letsrenew": letsrenew_facts,
+    "api": api_facts,
+    "postgresql": postgresql_facts,
+    "nginx": nginx_facts,
+    "python": python_facts,
+    "certbot": certbot_facts,
+}
+
+
+def status_components() -> list[dict[str, Any]]:
     database_status, database_version, database_detail = _database_status()
     nginx_status, nginx_version, nginx_detail = _nginx_status()
     certbot_status, certbot_version, certbot_detail = _certbot_status()
-
     components = [
         {
             "name": "LetsRenew",
@@ -3372,6 +3581,12 @@ def status():
             "detail": certbot_detail,
         },
     ]
+    return [{**component, "slug": STATUS_SLUGS[component["name"]]} for component in components]
+
+
+@app.get("/api/status")
+def status():
+    components = status_components()
     overall_status = (
         "operational"
         if all(component["status"] == "operational" for component in components)
@@ -3381,6 +3596,20 @@ def status():
         "overall_status": overall_status,
         "checked_at": datetime.now(UTC).isoformat(),
         "components": components,
+    }
+
+
+@app.get("/api/status/{slug}", responses={404: {"description": "No such component"}})
+def status_component(slug: str):
+    """One component's health, what it does and the facts that explain it."""
+    if slug not in STATUS_FACTS:
+        raise HTTPException(404, STATUS_NOT_FOUND)
+    component = next(item for item in status_components() if item["slug"] == slug)
+    return {
+        **component,
+        "about": STATUS_ABOUT[slug],
+        "checked_at": datetime.now(UTC).isoformat(),
+        "facts": STATUS_FACTS[slug](),
     }
 
 
