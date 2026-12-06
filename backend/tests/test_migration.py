@@ -118,7 +118,8 @@ def test_the_migration_runs_once_and_keeps_working_afterwards(numbered_database)
             "VALUES ('new.example', '[]', '/n.pem', 'now') RETURNING id"
         ).fetchone()
     assert before == after
-    assert fresh and str(fresh["id"]).count("-") == 4
+    assert fresh is not None
+    assert str(fresh["id"]).count("-") == 4
 
 
 def test_a_certificate_still_takes_its_automation_and_hooks_with_it(numbered_database):
