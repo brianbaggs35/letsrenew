@@ -3,6 +3,9 @@
 ## 1.0.7
 
 - Browse existing local or remote certificates, prefill their domains, and set up LetsRenew-managed renewal with automatic deployment (LR-44).
+- Scan a folder, such as Certbot's `/etc/letsencrypt/live`, on this machine or over SSH to find every existing certificate and track them all at once. Browsing a remote machine starts in a configurable certificate directory (LR-44).
+- Hooks after a renewal: copy the files to another directory, create symlinks to them, or run a command over SSH, such as reloading nginx. Hooks run in order after every issue and renewal, show how they last went and can be run on demand (LR-44).
+- A Deployment tab in Settings for the remote certificate directory, switching on remote commands and their time limit; the README explains getting renewed certificates from the container to the host (LR-44).
 - Update the application version to 1.0.7 (LR-45).
 - Add a Profile page for changing the admin password and managing passkeys (LR-42).
 

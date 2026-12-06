@@ -56,6 +56,11 @@ export type Settings = {
   acme_email: string;
   acme_staging: boolean;
   renew_before_days: number;
+  /** Where browsing a remote machine starts: usually Certbot's live directory. */
+  remote_certificate_directory: string;
+  /** Hooks that run a command over SSH after a renewal are off until this is on. */
+  allow_remote_commands: boolean;
+  hook_timeout_seconds: number;
 };
 
 export type RemoteConnection = {
@@ -117,3 +122,49 @@ export type CertificateAdoption = CertificateInspection & {
   location: CertificateLocation;
   remote_connection_id: number | null;
 };
+
+/** What a step after a renewal does: copy the files, link to them, or run a command over SSH. */
+export type HookKind = "copy" | "symlink" | "command";
+
+export type HookStatus = "ok" | "failed";
+
+export type DeployHook = {
+  id: number;
+  certificate_id: number;
+  name: string;
+  kind: HookKind;
+  remote_connection_id: number | null;
+  remote_connection_name: string | null;
+  directory: string | null;
+  link_target_directory: string | null;
+  command: string | null;
+  all_files: boolean;
+  enabled: boolean;
+  created_at: string;
+  last_run_at: string | null;
+  last_status: HookStatus | null;
+  last_detail: string | null;
+};
+
+/** A hook as the dialog edits it; a connection id of 0 means this machine's deployment mount. */
+export type HookForm = {
+  name: string;
+  kind: HookKind;
+  remote_connection_id: number;
+  directory: string;
+  link_target_directory: string;
+  command: string;
+  all_files: boolean;
+  enabled: boolean;
+};
+
+export type HookResult = { id: number; name: string; status: HookStatus; detail: string };
+
+export type DiscoveredCertificate = CertificateInspection & {
+  cert_path: string;
+  key_path: string | null;
+};
+
+export type DiscoveryResult = { path: string; certificates: DiscoveredCertificate[] };
+
+export type ImportOutcome = { name: string; status: "imported" | "failed"; detail: string };

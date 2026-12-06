@@ -12,6 +12,10 @@ import type {
   Settings,
   BrowseResult,
   CertificateInspection,
+  DeployHook,
+  DiscoveryResult,
+  HookResult,
+  ImportOutcome,
 } from "@/lib/types";
 
 /** The certificates, DNS providers and provider catalog, and the actions that change them. */
@@ -20,7 +24,14 @@ export function useWorkspace(session: Session) {
   const automations = ref<RenewalAutomation[]>([]);
   const providers = ref<Provider[]>([]);
   const catalog = ref<CatalogItem[]>([]);
-  const settings = ref<Settings>({ acme_email: "", acme_staging: false, renew_before_days: 30 });
+  const settings = ref<Settings>({
+    acme_email: "",
+    acme_staging: false,
+    renew_before_days: 30,
+    remote_certificate_directory: "/etc/letsencrypt/live",
+    allow_remote_commands: false,
+    hook_timeout_seconds: 30,
+  });
   const remoteConnections = ref<RemoteConnection[]>([]);
   const loading = ref(false);
 
@@ -77,6 +88,23 @@ export function useWorkspace(session: Session) {
         (remoteConnectionId ? `&remote_connection_id=${remoteConnectionId}` : ""),
     );
 
+  /** Runs a request and reports a refusal in a toast; returns null when it was refused. */
+  async function attempt<T>(call: () => Promise<T>): Promise<T | null> {
+    try {
+      return await call();
+    } catch (reason) {
+      toast.error(errorMessage(reason));
+      return null;
+    }
+  }
+
+  function reportHooks(hooks: HookResult[] | undefined) {
+    const failed = hooks?.filter((hook) => hook.status === "failed") ?? [];
+    if (failed.length) {
+      toast.error(`${failed.length} of ${hooks?.length} hooks failed: ${failed[0].detail}`);
+    }
+  }
+
   return {
     session,
     certificates,
@@ -88,11 +116,15 @@ export function useWorkspace(session: Session) {
     loading,
     load,
     browseFiles,
-    renew: (id: number) =>
-      perform(
-        () => send(`/api/certificates/${id}/renew`, "POST"),
-        "Renewal completed and files deployed.",
-      ),
+    renew: async (id: number) => {
+      const done = await perform(async () => {
+        const answer = (await send(`/api/certificates/${id}/renew`, "POST")) as {
+          hooks?: HookResult[];
+        } | null;
+        reportHooks(answer?.hooks);
+      }, "Renewal completed and files deployed.");
+      return done;
+    },
     remove: (id: number) =>
       perform(
         () => send(`/api/certificates/${id}`, "DELETE"),
@@ -161,16 +193,59 @@ export function useWorkspace(session: Session) {
         () => send("/api/certificates/import", "POST", body),
         "Certificate added for expiration monitoring.",
       ),
-    inspectCertificate: async (body: unknown) => {
-      try {
-        return await session.api<CertificateInspection>("/api/certificates/inspect", {
+    inspectCertificate: (body: unknown) =>
+      attempt(() =>
+        session.api<CertificateInspection>("/api/certificates/inspect", {
           method: "POST",
           body: JSON.stringify(body),
-        });
-      } catch (reason) {
-        toast.error(errorMessage(reason));
-        return null;
-      }
+        }),
+      ),
+    /** Lists the certificates found in a directory, on this machine or a remote one. */
+    discoverCertificates: (body: unknown) =>
+      attempt(() => send("/api/certificates/discover", "POST", body) as Promise<DiscoveryResult>),
+    /** Starts tracking several certificates; each one succeeds or fails on its own. */
+    importMany: async (certificates: unknown[]) => {
+      const answer = await attempt(
+        () =>
+          send("/api/certificates/import-many", "POST", { certificates }) as Promise<{
+            results: ImportOutcome[];
+          }>,
+      );
+      if (!answer) return null;
+      const failed = answer.results.filter((result) => result.status === "failed");
+      if (failed.length) {
+        toast.error(
+          `${failed.length} of ${answer.results.length} could not be added: ${failed[0].detail}`,
+        );
+      } else toast.success(`${answer.results.length} certificates are now tracked.`);
+      await load();
+      return answer.results;
+    },
+    listHooks: (certificateId: number) =>
+      attempt(() => session.api<DeployHook[]>(`/api/certificates/${certificateId}/hooks`)),
+    /** Creates a hook, or changes it when an id is given. Returns whether it was saved. */
+    saveHook: async (certificateId: number, hookId: number | null, body: unknown) => {
+      const saved = await attempt(() =>
+        hookId === null
+          ? send(`/api/certificates/${certificateId}/hooks`, "POST", body)
+          : send(`/api/hooks/${hookId}`, "PUT", body),
+      );
+      if (saved) toast.success("Hook saved.");
+      return saved !== null;
+    },
+    removeHook: async (hookId: number) => {
+      const removed = await attempt(() => send(`/api/hooks/${hookId}`, "DELETE"));
+      if (removed) toast.success("Hook removed.");
+      return removed !== null;
+    },
+    /** Runs one hook now and shows how it went. Returns null when the request was refused. */
+    runHook: async (hookId: number) => {
+      const result = (await attempt(() =>
+        send(`/api/hooks/${hookId}/run`, "POST"),
+      )) as HookResult | null;
+      if (result?.status === "ok") toast.success(result.detail);
+      else if (result) toast.error(result.detail);
+      return result;
     },
     saveSettings: (body: Settings) =>
       perform(() => send("/api/settings", "PUT", body), "Settings saved."),

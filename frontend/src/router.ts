@@ -9,6 +9,7 @@ import AutomationsView from "@/views/AutomationsView.vue";
 import SettingsView from "@/views/SettingsView.vue";
 import StatusView from "@/views/StatusView.vue";
 import DnsProvidersSettings from "@/components/settings/DnsProvidersSettings.vue";
+import DeploymentSettings from "@/components/settings/DeploymentSettings.vue";
 import LetsEncryptSettings from "@/components/settings/LetsEncryptSettings.vue";
 import RemoteConnectionsSettings from "@/components/settings/RemoteConnectionsSettings.vue";
 import ProfileSettings from "@/components/settings/ProfileSettings.vue";
@@ -45,6 +46,7 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
             name: "settings-dns-providers",
             component: DnsProvidersSettings,
           },
+          { path: "deployment", name: "settings-deployment", component: DeploymentSettings },
           {
             path: "remote-connections",
             name: "settings-remote-connections",

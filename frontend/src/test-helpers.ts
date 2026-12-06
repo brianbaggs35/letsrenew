@@ -83,7 +83,14 @@ export const catalog = [
   },
 ];
 
-export const settings = { acme_email: "", acme_staging: false, renew_before_days: 30 };
+export const settings = {
+  acme_email: "",
+  acme_staging: false,
+  renew_before_days: 30,
+  remote_certificate_directory: "/etc/letsencrypt/live",
+  allow_remote_commands: false,
+  hook_timeout_seconds: 30,
+};
 
 export const remoteConnection = {
   id: 7,

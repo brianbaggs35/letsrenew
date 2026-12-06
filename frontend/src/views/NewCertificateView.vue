@@ -54,8 +54,11 @@ function thenShowList(action: (body: unknown) => Promise<boolean>) {
       :remote-connections="workspace.remoteConnections.value"
       :submit="thenShowList(workspace.importCertificate)"
       :inspect-certificate="workspace.inspectCertificate"
+      :discover-certificates="workspace.discoverCertificates"
+      :import-many="workspace.importMany"
       :browse-files="workspace.browseFiles"
       @adopt="adoption = $event"
+      @tracked="router.push('/certificates')"
     />
   </div>
   <p class="text-muted-foreground text-sm">

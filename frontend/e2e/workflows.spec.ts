@@ -1,7 +1,10 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "./fixtures";
 import type {
   CatalogItem,
   Certificate,
+  DeployHook,
+  DiscoveryResult,
   Provider,
   RemoteConnection,
   RenewalAutomation,
@@ -62,6 +65,9 @@ const settings: Settings = {
   acme_email: "admin@example.com",
   acme_staging: false,
   renew_before_days: 30,
+  remote_certificate_directory: "/etc/letsencrypt/live",
+  allow_remote_commands: false,
+  hook_timeout_seconds: 30,
 };
 
 function remoteConnection(overrides: Partial<RemoteConnection> = {}): RemoteConnection {
@@ -90,6 +96,8 @@ type MockOptions = {
   settings?: Settings;
   remoteConnections?: RemoteConnection[];
   renewResults?: RenewResult[];
+  hooks?: DeployHook[];
+  discovery?: DiscoveryResult;
   renewDelayMs?: number;
   remoteTestDelayMs?: number;
   failFirstLogin?: boolean;
@@ -121,6 +129,7 @@ async function mockApi(page: Page, options: MockOptions = {}) {
   const providerCatalog = options.catalog ?? catalog;
   let remoteConnections = options.remoteConnections ?? [];
   let workspaceSettings = options.settings ?? settings;
+  let hooks = options.hooks ?? [];
   const requests: ApiRequest[] = [];
   let loginAttempts = 0;
   let providerSaveAttempts = 0;
@@ -268,6 +277,50 @@ async function mockApi(page: Page, options: MockOptions = {}) {
       }
       workspaceSettings = JSON.parse(body ?? "{}") as Settings;
       await route.fulfill({ json: {} });
+    } else if (method === "GET" && /^\/api\/certificates\/\d+\/hooks$/.test(path)) {
+      await route.fulfill({ json: hooks });
+    } else if (method === "POST" && /^\/api\/certificates\/\d+\/hooks$/.test(path)) {
+      const input = JSON.parse(body ?? "{}") as Partial<DeployHook>;
+      const created = {
+        ...input,
+        id: Math.max(0, ...hooks.map((item) => item.id)) + 1,
+        certificate_id: Number(path.split("/")[3]),
+        remote_connection_name: input.remote_connection_id ? "Web 1" : null,
+        created_at: "2026-12-01T00:00:00Z",
+        last_run_at: null,
+        last_status: null,
+        last_detail: null,
+      } as DeployHook;
+      hooks = [...hooks, created];
+      await route.fulfill({ status: 201, json: created });
+    } else if (method === "POST" && /^\/api\/hooks\/\d+\/run$/.test(path)) {
+      const id = Number(path.split("/")[3]);
+      const detail = "Linked 2 files in /etc/letsencrypt/live/test.example";
+      hooks = hooks.map((item) =>
+        item.id === id
+          ? { ...item, last_status: "ok", last_run_at: "2026-12-02T00:00:00Z", last_detail: detail }
+          : item,
+      );
+      await route.fulfill({ json: { id, name: "hook", status: "ok", detail } });
+    } else if (method === "DELETE" && /^\/api\/hooks\/\d+$/.test(path)) {
+      const id = Number(path.split("/").at(-1));
+      hooks = hooks.filter((item) => item.id !== id);
+      await route.fulfill({ json: { status: "deleted" } });
+    } else if (method === "POST" && path === "/api/certificates/discover") {
+      await route.fulfill({
+        json: options.discovery ?? { path: "/certificates", certificates: [] },
+      });
+    } else if (method === "POST" && path === "/api/certificates/import-many") {
+      const input = JSON.parse(body ?? "{}") as { certificates: { name: string }[] };
+      await route.fulfill({
+        json: {
+          results: input.certificates.map((item) => ({
+            name: item.name,
+            status: "imported",
+            detail: "",
+          })),
+        },
+      });
     } else if (method === "POST" && path === "/api/providers") {
       if (options.failFirstProviderSave && providerSaveAttempts === 0) {
         providerSaveAttempts += 1;
@@ -1007,4 +1060,108 @@ test("save and reload Let's Encrypt settings while showing the pending state", a
   await expect(page.getByLabel("Account email")).toHaveValue("ops@example.com");
   await expect(page.getByLabel("Renew this many days before expiry")).toHaveValue("14");
   await expect(page.getByRole("switch", { name: "Use the staging environment" })).toBeChecked();
+});
+
+test("add a symlink hook to a managed certificate, run it and remove it", async ({ page }) => {
+  const requests = await mockApi(page, {
+    certificates: [certificate(1, "test.example")],
+    remoteConnections: [remoteConnection()],
+  });
+  await signIn(page);
+  await page.goto("/#/certificates/1");
+  await expect(page.getByText("No hooks yet.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Add hook" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Add a hook" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Save hook" }).click();
+  await expect(dialog.getByText("Give the hook a name.")).toBeVisible();
+
+  await dialog.getByLabel("Name").fill("Link into Certbot");
+  await dialog.getByLabel("What it does").selectOption("symlink");
+  await dialog.getByLabel("Where", { exact: true }).selectOption("7");
+  await dialog
+    .getByLabel("Directory that holds the links")
+    .fill("/etc/letsencrypt/live/test.example");
+  await dialog.getByLabel("Directory the links point to").fill("/srv/letsrenew/test.example");
+  const results = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+  expect(results.violations).toEqual([]);
+  await dialog.getByRole("button", { name: "Save hook" }).click();
+
+  const hook = page.locator("article").filter({ hasText: "Link into Certbot" });
+  await expect(hook.getByText("Not run yet")).toBeVisible();
+  const saved = requests.find((item) => item.method === "POST" && item.path.endsWith("/hooks"));
+  expect(JSON.parse(saved?.body ?? "{}")).toMatchObject({
+    kind: "symlink",
+    remote_connection_id: 7,
+    directory: "/etc/letsencrypt/live/test.example",
+    link_target_directory: "/srv/letsrenew/test.example",
+  });
+
+  await hook.getByRole("button", { name: "Run Link into Certbot now" }).click();
+  await expect(hook.getByText("Worked")).toBeVisible();
+
+  await hook.getByRole("button", { name: "Remove Link into Certbot" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove hook" }).click();
+  await expect(page.getByText("No hooks yet.")).toBeVisible();
+});
+
+test("switch on remote commands in the deployment settings", async ({ page }) => {
+  await mockApi(page);
+  await signIn(page);
+  await page.goto("/#/settings/deployment");
+  await expect(page.getByLabel("Certificate directory on remote machines")).toHaveValue(
+    "/etc/letsencrypt/live",
+  );
+  await page
+    .getByRole("switch", { name: "Allow hooks to run commands on remote machines" })
+    .click();
+  await page.getByLabel("Seconds a command may run").fill("60");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Settings saved.")).toBeVisible();
+
+  await page.reload();
+  await expect(
+    page.getByRole("switch", { name: "Allow hooks to run commands on remote machines" }),
+  ).toBeChecked();
+  await expect(page.getByLabel("Seconds a command may run")).toHaveValue("60");
+});
+
+test("scan a folder for existing certificates and track them together", async ({ page }) => {
+  const requests = await mockApi(page, {
+    discovery: {
+      path: "/certificates/live",
+      certificates: ["a.example", "b.example"].map((name) => ({
+        name,
+        domains: [name],
+        issued_at: "2026-09-01T00:00:00Z",
+        expires_at: "2026-12-30T00:00:00Z",
+        issuer: "Let's Encrypt",
+        cert_path: `/certificates/live/${name}/fullchain.pem`,
+        key_path: `/certificates/live/${name}/privkey.pem`,
+      })),
+    },
+  });
+  await signIn(page);
+  await page.goto("/#/certificates/new");
+  await page.getByRole("button", { name: "Scan a folder for certificates" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Scan", exact: true }).click();
+  await expect(dialog.getByText("2 found")).toBeVisible();
+  const results = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+  expect(results.violations).toEqual([]);
+
+  await dialog.getByRole("checkbox", { name: "Track b.example" }).click();
+  await dialog.getByRole("button", { name: "Track 1 selected" }).click();
+  await expect(page).toHaveURL(/#\/certificates$/);
+  const imported = requests.find((item) => item.path === "/api/certificates/import-many");
+  expect(JSON.parse(imported?.body ?? "{}").certificates).toEqual([
+    {
+      name: "a.example",
+      cert_path: "/certificates/live/a.example/fullchain.pem",
+      key_path: "/certificates/live/a.example/privkey.pem",
+      location: "local",
+      remote_connection_id: null,
+    },
+  ]);
 });

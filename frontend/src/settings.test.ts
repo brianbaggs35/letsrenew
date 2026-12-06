@@ -157,6 +157,7 @@ describe("Settings", () => {
     await submit(wrapper);
     expect(toast.success).toHaveBeenCalledWith("Settings saved.");
     expect(bodyOf(fetchMock, "/api/settings")).toEqual({
+      ...settings,
       acme_email: "new@example.com",
       acme_staging: true,
       renew_before_days: 14,
