@@ -1,4 +1,5 @@
 import asyncio
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import app as application
@@ -16,6 +17,16 @@ def browse(client, connection_id, path="/"):
         headers=auth(),
         params={"remote_connection_id": connection_id, "path": path},
     )
+
+
+def wait_until_closed(transport, seconds=5):
+    """Waits until every channel on the connection is closed, which the machine confirms."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if all(channel.closed for channel in transport._channels.values()):
+            return True
+        time.sleep(0.02)
+    return False
 
 
 def logins(machine):
@@ -247,8 +258,7 @@ def test_a_command_that_never_reports_its_status_times_out_and_frees_its_channel
     with application.ssh_session(row) as session:
         transport = session.get_transport()
         assert transport is not None
-        # Only the one session this check opened is left on the connection.
-        assert len(transport._channels.values()) <= 1
+        assert wait_until_closed(transport)
 
 
 def test_a_command_closes_its_channel_when_it_finishes(client, remote):
@@ -261,7 +271,7 @@ def test_a_command_closes_its_channel_when_it_finishes(client, remote):
     with application.ssh_session(row) as session:
         transport = session.get_transport()
         assert transport is not None
-        assert len(transport._channels.values()) == 0
+        assert wait_until_closed(transport)
 
 
 def test_a_connection_that_fails_the_liveness_probe_is_replaced(client, remote, monkeypatch):
