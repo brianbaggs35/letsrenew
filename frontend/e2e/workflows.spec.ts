@@ -1165,3 +1165,28 @@ test("scan a folder for existing certificates and track them together", async ({
     },
   ]);
 });
+
+test("a long unbroken pasted key stays inside its form on a phone", async ({ page }) => {
+  await mockApi(page);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await signIn(page);
+  await page.goto("/#/settings/remote-connections");
+  const key = page.getByLabel("Private key", { exact: true });
+  await key.fill(
+    `-----BEGIN OPENSSH PRIVATE KEY-----\n${"A".repeat(3000)}\n-----END OPENSSH PRIVATE KEY-----`,
+  );
+
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+  const card = await key.locator("xpath=ancestor::form").boundingBox();
+  const field = await key.boundingBox();
+  expect(field?.width).toBeLessThanOrEqual((card?.width ?? 0) + 1);
+  expect((field?.x ?? 0) + (field?.width ?? 0)).toBeLessThanOrEqual(
+    (card?.x ?? 0) + (card?.width ?? 0) + 1,
+  );
+  const save = page.getByRole("button", { name: "Save remote connection" });
+  await save.scrollIntoViewIfNeeded();
+  await expect(save).toBeInViewport({ ratio: 1 });
+});
