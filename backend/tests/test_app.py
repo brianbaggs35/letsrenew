@@ -1016,7 +1016,7 @@ def test_delete_certificate_and_health(client):
         "status": "ok",
         "version": application.APP_VERSION,
     }
-    assert application.APP_VERSION == "1.0.7"
+    assert application.APP_VERSION == "1.0.8"
 
 
 def test_status_reports_runtime_versions_and_component_health(client, monkeypatch):

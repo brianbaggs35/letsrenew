@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.8
+
+- Update the application version to 1.0.8 (LR-54).
+
 ## 1.0.7
 
 - Browse existing local or remote certificates, prefill their domains, and set up LetsRenew-managed renewal with automatic deployment (LR-44).
