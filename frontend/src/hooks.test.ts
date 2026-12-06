@@ -5,6 +5,7 @@ import { emptyHookForm, hookBody, hookFormFrom, hookProblem, hookSummary } from 
 import type { DeployHook } from "./lib/types";
 import {
   bodyOf,
+  buttonWithText,
   certificate,
   chooseInDialog,
   field,
@@ -321,11 +322,19 @@ describe("Hooks on a certificate", () => {
     expect(lastToast("success")).toBe("Hook removed.");
   });
 
-  it("says when the hooks cannot be loaded", async () => {
-    install({ "/api/certificates/1/hooks": response({ detail: "No managed certificate" }, 404) });
+  it("says when the hooks cannot be loaded and tries again", async () => {
+    const { handlers } = install({
+      "/api/certificates/1/hooks": response({ detail: "No managed certificate" }, 404),
+    });
     wrapper = await mountApp("test-token", "/certificates/1");
-    expect(lastToast("error")).toBe("No managed certificate");
-    expect(wrapper.text()).toContain("No hooks yet.");
+    expect(wrapper.text()).toContain("The hooks could not be loaded: No managed certificate");
+    expect(toast.error).not.toHaveBeenCalled();
+
+    handlers["/api/certificates/1/hooks"] = [hook];
+    await buttonWithText(wrapper, "Try again")?.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("could not be loaded");
+    expect(wrapper.text()).toContain("Link into Certbot");
   });
 
   it("warns on renewal when a hook failed", async () => {
