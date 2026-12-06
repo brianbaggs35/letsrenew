@@ -4,9 +4,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import type { DestinationForm, RemoteConnection } from "@/lib/types";
+import type { BrowseResult, DestinationForm, RemoteConnection } from "@/lib/types";
 import FilePicker from "@/components/certificates/FilePicker.vue";
-import type { BrowseResult } from "@/lib/types";
 
 /** Where a certificate is copied: a local directory, or a directory on a remote machine. */
 const destination = defineModel<DestinationForm>({ required: true });

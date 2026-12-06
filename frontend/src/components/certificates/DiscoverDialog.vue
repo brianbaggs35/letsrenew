@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, useId } from "vue";
 import { FolderSearch, LoaderCircle } from "@lucide/vue";
 import FilePicker from "@/components/certificates/FilePicker.vue";
 import EmptyState from "@/components/shared/EmptyState.vue";
@@ -17,6 +17,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { formattedDate } from "@/lib/certificate-status";
 import type {
@@ -50,6 +51,7 @@ const scanning = ref(false);
 const tracking = ref(false);
 const result = ref<DiscoveryResult | null>(null);
 const selected = ref<string[]>([]);
+const selectAllId = useId();
 // Each scan gets a number, so a slow answer can't replace the result of a newer scan.
 let latestScan = 0;
 
@@ -230,14 +232,14 @@ function adopt(item: DiscoveredCertificate) {
           No certificates found there. Try a different folder.
         </EmptyState>
         <template v-else>
-          <label class="flex items-center gap-2 text-sm font-medium">
+          <div class="flex items-center gap-2 text-sm font-medium">
             <Checkbox
+              :id="selectAllId"
               :model-value="allSelected"
-              aria-label="Select all certificates"
               @update:model-value="toggleAll(Boolean($event))"
             />
-            {{ result.certificates.length }} found
-          </label>
+            <Label :for="selectAllId"> Select all, {{ result.certificates.length }} found </Label>
+          </div>
           <ul class="grid gap-2">
             <li
               v-for="item in result.certificates"

@@ -7,8 +7,7 @@ import SectionCard from "@/components/shared/SectionCard.vue";
 import WizardProgress from "@/components/wizard/WizardProgress.vue";
 import { Button } from "@/components/ui/button";
 import { destinationProblem } from "@/lib/destination";
-import type { Certificate, DestinationForm, RemoteConnection } from "@/lib/types";
-import type { BrowseResult } from "@/lib/types";
+import type { BrowseResult, Certificate, DestinationForm, RemoteConnection } from "@/lib/types";
 
 const props = defineProps<{
   certificate: Certificate;

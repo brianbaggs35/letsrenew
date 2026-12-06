@@ -151,10 +151,10 @@ describe("Scanning for existing certificates", () => {
     expect(lastToast("error")).toBe("1 of 1 could not be added: Not readable");
     expect(dialog()).not.toBeNull();
 
-    inDialog("", 'button[aria-label="Select all certificates"]')?.click();
+    inDialog("", 'button[role="checkbox"][id]')?.click();
     await flushPromises();
     expect(inDialog("Track 2 selected")).toBeTruthy();
-    inDialog("", 'button[aria-label="Select all certificates"]')?.click();
+    inDialog("", 'button[role="checkbox"][id]')?.click();
     await flushPromises();
     expect(inDialog("Track 0 selected")?.hasAttribute("disabled")).toBe(true);
   });

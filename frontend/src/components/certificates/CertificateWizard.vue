@@ -12,12 +12,12 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import type {
+  BrowseResult,
   CertificateAdoption,
   CertificateLocation,
   Provider,
   RemoteConnection,
 } from "@/lib/types";
-import type { BrowseResult } from "@/lib/types";
 
 const props = defineProps<{
   providers: Provider[];
@@ -37,20 +37,18 @@ const props = defineProps<{
 const emit = defineEmits<{ cancel: [] }>();
 const adopting = computed(() => Boolean(props.adoption));
 const automationMode = computed(() => props.mode === "automation");
-const sectionTitle = computed(() =>
-  adopting.value
-    ? "Set up automatic renewal"
-    : automationMode.value
-      ? "Create an automatic renewal"
-      : "Issue with Let's Encrypt",
-);
-const sectionDescription = computed(() =>
-  adopting.value
-    ? "LetsRenew will issue a new certificate for these domains and deploy it to your chosen destination. Your existing certificate and renewal setup stay untouched."
-    : automationMode.value
-      ? "Let's Renew issues this certificate, renews it automatically and runs its copy workflow after renewal."
-      : "Validated over DNS, so it works for wildcards and private hosts.",
-);
+const sectionTitle = computed(() => {
+  if (adopting.value) return "Set up automatic renewal";
+  return automationMode.value ? "Create an automatic renewal" : "Issue with Let's Encrypt";
+});
+const sectionDescription = computed(() => {
+  if (adopting.value) {
+    return "LetsRenew will issue a new certificate for these domains and deploy it to your chosen destination. Your existing certificate and renewal setup stay untouched.";
+  }
+  return automationMode.value
+    ? "Let's Renew issues this certificate, renews it automatically and runs its copy workflow after renewal."
+    : "Validated over DNS, so it works for wildcards and private hosts.";
+});
 
 const steps = ["Location", "General", "Verification", "Review"] as const;
 const current = ref(0);
