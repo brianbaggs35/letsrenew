@@ -9,6 +9,7 @@
 - Tracking many certificates at once no longer fails with a 504 gateway time-out or stops partway: the machine is logged in to once, a machine that can't be reached is tried once, and anything left when time runs out is reported so it can be tracked again (LR-53).
 - A certificate that is only being watched has a **Set up automatic renewal** button on its page. It reads the certificate for its domains and opens the renewal wizard, and issuing the new certificate turns the watched entry into one that Let's Renew renews and copies to the destination you choose (LR-53).
 - A new install starts with a setup wizard instead of a generated password. `make up` no longer needs `APP_PASSWORD`: the container prints a one-time setup code in its log (and `make setup-code` shows it), the wizard checks it, creates the admin account with a username and password, tests and saves the Let's Encrypt email, and offers the remote machines step. Sign-in now asks for the username as well as the password, the username can be changed under Settings → Profile, and setting `APP_PASSWORD` still creates an account named `admin` without the wizard (LR-24).
+- Renewing a certificate, or several at once, from the web page no longer fails with a gateway time-out after a minute: nginx now gives renewing by a certificate's UUID address, and renewing many, the same long wait as issuing (LR-55).
 
 ## 1.0.7
 
