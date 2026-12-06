@@ -153,12 +153,12 @@ const time = (entry: LogEntry) => new Date(entry.created_at).toLocaleString();
             </time>
           </div>
           <p class="mt-2 text-sm wrap-anywhere">{{ entry.message }}</p>
-          <pre
+          <p
             v-if="entry.detail"
-            tabindex="0"
-            :aria-label="`Details for ${entry.message}`"
-            class="bg-muted text-muted-foreground focus-visible:ring-ring mt-2 max-h-40 overflow-auto rounded-md p-3 text-xs wrap-anywhere whitespace-pre-wrap focus-visible:ring-2 focus-visible:outline-none"
-            >{{ entry.detail }}</pre>
+            class="bg-muted text-muted-foreground mt-2 rounded-md p-3 font-mono text-xs wrap-anywhere whitespace-pre-wrap"
+          >
+            {{ entry.detail }}
+          </p>
         </li>
       </ol>
       <div v-if="hasMore && !error" class="flex justify-center">

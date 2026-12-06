@@ -56,11 +56,11 @@ describe("Logs page", () => {
     expect(items).toHaveLength(3);
     expect(items[0].text()).toContain("Error");
     expect(items[0].text()).toContain("Certbot could not renew the certificate");
-    expect(items[0].get("pre").text()).toBe("Challenge failed for example.com");
+    expect(items[0].get("p.font-mono").text()).toBe("Challenge failed for example.com");
     expect(items[0].get("a").attributes("href")).toBe("/certificates/1");
     expect(items[1].text()).toContain("Warning");
     expect(items[1].find("a").exists()).toBe(false);
-    expect(items[1].find("pre").exists()).toBe(false);
+    expect(items[1].find("p.font-mono").exists()).toBe(false);
     expect(items[2].text()).toContain("Info");
     expect(items[0].get("time").attributes("datetime")).toBe("2026-12-05T10:30:00Z");
     expect(wrapper.text()).not.toContain("Show older events");
