@@ -130,6 +130,14 @@ async function removeAutomation() {
             </TableCell>
             <TableCell class="text-right">
               <div class="flex flex-wrap justify-end gap-2">
+                <Button as-child variant="outline" size="sm">
+                  <RouterLink
+                    :to="`/automations/${automation.id}`"
+                    :aria-label="`Manage automation for ${automation.certificate.name}`"
+                  >
+                    Manage
+                  </RouterLink>
+                </Button>
                 <Button
                   v-if="!automation.certificate.serves_app"
                   variant="outline"

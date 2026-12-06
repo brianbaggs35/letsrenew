@@ -3,6 +3,7 @@ import DashboardView from "@/views/DashboardView.vue";
 import CertificatesView from "@/views/CertificatesView.vue";
 import CertificateDetailView from "@/views/CertificateDetailView.vue";
 import NewCertificateView from "@/views/NewCertificateView.vue";
+import AutomationDetailView from "@/views/AutomationDetailView.vue";
 import NewAutomationView from "@/views/NewAutomationView.vue";
 import RenewCertificatesView from "@/views/RenewCertificatesView.vue";
 import AutomationsView from "@/views/AutomationsView.vue";
@@ -15,7 +16,7 @@ import LetsEncryptSettings from "@/components/settings/LetsEncryptSettings.vue";
 import RemoteConnectionsSettings from "@/components/settings/RemoteConnectionsSettings.vue";
 import ProfileSettings from "@/components/settings/ProfileSettings.vue";
 
-/** A certificate's id in the address: a random UUID that can't be guessed from another one. */
+/** A certificate's or automation's id in the address: a random UUID that can't be guessed from another one. */
 const UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 
 /**
@@ -31,6 +32,11 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
       { path: "/certificates/new", name: "certificate-new", component: NewCertificateView },
       { path: "/automations", name: "automations", component: AutomationsView },
       { path: "/automations/new", name: "automation-new", component: NewAutomationView },
+      {
+        path: `/automations/:id(${UUID_PATTERN})`,
+        name: "automation",
+        component: AutomationDetailView,
+      },
       { path: "/logs", name: "logs", component: LogsView },
       { path: "/status", name: "status", component: StatusView },
       { path: "/certificates/renew", name: "certificates-renew", component: RenewCertificatesView },
