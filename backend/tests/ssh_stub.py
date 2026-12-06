@@ -7,6 +7,7 @@ one public key, and speaks the same SFTP that OpenSSH does.
 import os
 import socket
 import threading
+import time
 from pathlib import Path
 
 import paramiko
@@ -17,11 +18,27 @@ USERNAME = "deploy"
 
 
 class StubServer(paramiko.ServerInterface):
-    def __init__(self, authorized_key: paramiko.PKey):
+    def __init__(self, authorized_key: paramiko.PKey, commands: list[str]):
         self.authorized_key = authorized_key
+        self.commands = commands
 
     def check_channel_request(self, kind, chanid):
         return paramiko.OPEN_SUCCEEDED
+
+    def check_channel_exec_request(self, channel, command):
+        """Records the command and answers it: output, then an exit status (1 if it says fail)."""
+        text = command.decode()
+        self.commands.append(text)
+
+        def finish():
+            # The client's request is answered when this method returns; reply to it first.
+            time.sleep(0.2)
+            channel.send(b"reloaded\n")
+            channel.send_exit_status(1 if "fail" in text else 0)
+            channel.close()
+
+        threading.Thread(target=finish, daemon=True).start()
+        return True
 
     def get_allowed_auths(self, username):
         return "password,publickey"
@@ -65,7 +82,19 @@ class StubSFTP(SFTPServerInterface):
         except OSError as exc:
             return SFTPServer.convert_errno(exc.errno)
 
-    lstat = stat
+    def lstat(self, path):
+        try:
+            return SFTPAttributes.from_stat(os.lstat(self._real(path)))
+        except OSError as exc:
+            return SFTPServer.convert_errno(exc.errno)
+
+    def symlink(self, target_path, path):
+        """A link to a path on the "remote" machine, which lives under its served directory."""
+        try:
+            os.symlink(self.root + target_path, self._real(path))
+        except OSError as exc:
+            return SFTPServer.convert_errno(exc.errno)
+        return paramiko.SFTP_OK
 
     def open(self, path, flags, attr):
         real = self._real(path)
@@ -121,6 +150,8 @@ class RemoteMachine:
         self.socket.listen(10)
         self.port = self.socket.getsockname()[1]
         self.transports: list[paramiko.Transport] = []
+        # Every command the machine was asked to run, in order.
+        self.commands: list[str] = []
         StubSFTP.root = str(files)
         self.thread = threading.Thread(target=self.serve, daemon=True)
         self.thread.start()
@@ -139,7 +170,7 @@ class RemoteMachine:
         transport.set_subsystem_handler("sftp", SFTPServer, StubSFTP)
         self.transports.append(transport)
         try:
-            transport.start_server(server=StubServer(self.authorized_key))
+            transport.start_server(server=StubServer(self.authorized_key, self.commands))
         except (paramiko.SSHException, OSError, EOFError):
             # A client that only reads the host key hangs up before the login.
             transport.close()

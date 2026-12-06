@@ -1,6 +1,7 @@
 import os
 import tempfile
 
+import paramiko
 import pytest
 from cryptography.fernet import Fernet
 
@@ -22,7 +23,46 @@ def client():
     with db() as connection:
         connection.execute(
             "TRUNCATE admin_sessions, passkey_challenges, passkeys, renewal_automations, "
-            "certificates, providers, settings, remote_connections RESTART IDENTITY"
+            "deploy_hooks, certificates, providers, settings, remote_connections RESTART IDENTITY"
         )
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def remote(tmp_path):
+    """An SSH/SFTP server whose "file system" is a directory of the test machine."""
+    from ssh_stub import RemoteMachine
+
+    files = tmp_path / "remote-files"
+    files.mkdir()
+    machine = RemoteMachine(files, paramiko.ECDSAKey.generate())
+    yield machine
+    machine.close()
+
+
+@pytest.fixture
+def deploy_dir(tmp_path, monkeypatch):
+    """The mounted deployment directory."""
+    import app as application
+
+    directory = tmp_path / "deploy"
+    directory.mkdir()
+    monkeypatch.setattr(application, "DEPLOY_DIR", directory)
+    return directory
+
+
+@pytest.fixture
+def managed(client, tmp_path):
+    """A managed certificate whose Certbot files (all four) exist, as after an issue."""
+    from test_app import insert_certificate, make_certificate
+
+    live = tmp_path / "letsencrypt" / "live" / "managed.example"
+    live.mkdir(parents=True)
+    make_certificate(live / "fullchain.pem")
+    make_certificate(live / "cert.pem")
+    (live / "chain.pem").write_text("chain")
+    (live / "privkey.pem").write_text("private key")
+    return insert_certificate(
+        cert_path=str(live / "fullchain.pem"), key_path=str(live / "privkey.pem")
+    )

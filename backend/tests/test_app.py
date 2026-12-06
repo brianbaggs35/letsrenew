@@ -809,7 +809,7 @@ def test_certificate_import_errors_and_upsert(client, tmp_path, monkeypatch):
 
 def test_local_file_browse_lists_directories_and_certificate_files(client, tmp_path, monkeypatch):
     certificate_dir = tmp_path / "browse"
-    (certificate_dir / "live").mkdir(parents=True)
+    (certificate_dir / "certs").mkdir(parents=True)
     (certificate_dir / "fullchain.pem").write_text("certificate")
     (certificate_dir / "notes.txt").write_text("not a certificate")
     monkeypatch.setattr(application, "CERTIFICATES_DIR", certificate_dir)
@@ -819,7 +819,7 @@ def test_local_file_browse_lists_directories_and_certificate_files(client, tmp_p
     body = response.json()
     assert body["path"] == str(certificate_dir)
     assert body["entries"] == [
-        {"name": "live", "path": str(certificate_dir / "live"), "is_directory": True},
+        {"name": "certs", "path": str(certificate_dir / "certs"), "is_directory": True},
         {
             "name": "fullchain.pem",
             "path": str(certificate_dir / "fullchain.pem"),
@@ -833,7 +833,7 @@ def test_local_file_browse_lists_directories_and_certificate_files(client, tmp_p
         params={"directories_only": "true"},
     )
     assert directories.json()["entries"] == [
-        {"name": "live", "path": str(certificate_dir / "live"), "is_directory": True}
+        {"name": "certs", "path": str(certificate_dir / "certs"), "is_directory": True}
     ]
 
     traversal = client.get(
@@ -866,6 +866,20 @@ def test_local_file_browse_lists_directories_and_certificate_files(client, tmp_p
     assert destinations.json()["entries"] == [
         {"name": "web", "path": str(deployment_dir / "web"), "is_directory": True}
     ]
+
+
+def test_local_file_browse_opens_a_mounted_certbot_tree_at_live(client, tmp_path, monkeypatch):
+    (tmp_path / "live" / "example.com").mkdir(parents=True)
+    (tmp_path / "archive").mkdir()
+    monkeypatch.setattr(application, "CERTIFICATES_DIR", tmp_path)
+
+    response = client.get("/api/files/browse", headers=auth())
+    assert response.status_code == 200
+    assert response.json()["path"] == str(tmp_path / "live")
+    assert [entry["name"] for entry in response.json()["entries"]] == ["example.com"]
+
+    root = client.get("/api/files/browse", headers=auth(), params={"path": str(tmp_path)})
+    assert [entry["name"] for entry in root.json()["entries"]] == ["archive", "live"]
 
 
 def test_inspect_certificate_suggests_dns_names_for_adoption(client, tmp_path, monkeypatch):
@@ -1174,22 +1188,29 @@ def test_initialize_leaves_a_sqlite_database_alone_when_postgres_has_rows(
 
 
 def test_settings_have_defaults_and_are_saved(client):
-    assert client.get("/api/settings", headers=auth()).json() == {
+    defaults = {
         "acme_email": "",
         "acme_staging": False,
         "renew_before_days": application.RENEW_BEFORE_DAYS,
+        "remote_certificate_directory": "/etc/letsencrypt/live",
+        "allow_remote_commands": False,
+        "hook_timeout_seconds": 30,
     }
-    saved = client.put(
-        "/api/settings",
-        headers=auth(),
-        json={"acme_email": "admin@example.test", "acme_staging": True, "renew_before_days": 21},
-    )
+    assert client.get("/api/settings", headers=auth()).json() == defaults
+    changes = {
+        "acme_email": "admin@example.test",
+        "acme_staging": True,
+        "renew_before_days": 21,
+        "remote_certificate_directory": "/srv/certs",
+        "allow_remote_commands": True,
+        "hook_timeout_seconds": 60,
+    }
+    saved = client.put("/api/settings", headers=auth(), json=changes)
     assert saved.status_code == 200
-    expected = {"acme_email": "admin@example.test", "acme_staging": True, "renew_before_days": 21}
-    assert saved.json() == expected
-    assert client.get("/api/settings", headers=auth()).json() == expected
+    assert saved.json() == changes
+    assert client.get("/api/settings", headers=auth()).json() == changes
     client.put("/api/settings", headers=auth(), json={"acme_email": ""})
-    assert client.get("/api/settings", headers=auth()).json()["acme_email"] == ""
+    assert client.get("/api/settings", headers=auth()).json() == {**defaults, "acme_email": ""}
 
 
 @pytest.mark.parametrize(
@@ -1198,6 +1219,9 @@ def test_settings_have_defaults_and_are_saved(client):
         {"acme_email": "not-an-email"},
         {"renew_before_days": 0},
         {"renew_before_days": 90},
+        {"remote_certificate_directory": "relative/path"},
+        {"hook_timeout_seconds": 4},
+        {"hook_timeout_seconds": 301},
     ],
 )
 def test_settings_reject_invalid_values(client, payload):

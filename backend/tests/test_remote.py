@@ -7,17 +7,8 @@ import app as application
 import paramiko
 import pytest
 from app import db
-from ssh_stub import PASSWORD, USERNAME, RemoteMachine
+from ssh_stub import PASSWORD, USERNAME
 from test_app import auth, create_provider, insert_certificate, make_certificate
-
-
-@pytest.fixture
-def remote(tmp_path):
-    files = tmp_path / "remote-files"
-    files.mkdir()
-    machine = RemoteMachine(files, paramiko.ECDSAKey.generate())
-    yield machine
-    machine.close()
 
 
 def save_connection(client, machine, **overrides):
