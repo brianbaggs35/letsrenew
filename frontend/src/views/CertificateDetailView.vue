@@ -26,7 +26,7 @@ const route = useRoute();
 const router = useRouter();
 
 const certificate = computed(() =>
-  workspace.certificates.value.find((item) => item.id === Number(route.params.id)),
+  workspace.certificates.value.find((item) => item.id === route.params.id),
 );
 const status = computed(() => (certificate.value ? certificateStatus(certificate.value) : null));
 const provider = computed(

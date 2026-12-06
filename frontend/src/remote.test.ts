@@ -12,6 +12,7 @@ import {
   providers,
   remoteConnection,
   response,
+  uuid,
 } from "./test-helpers";
 
 vi.mock("vue-sonner", async (importOriginal) => ({
@@ -27,7 +28,7 @@ const trusted = {
 const prompt = { status: "untrusted_host_key", key_type: "ssh-ed25519", fingerprint: "SHA256:abc" };
 const remoteCertificate = {
   ...certificate,
-  id: 2,
+  id: uuid(2),
   name: "far-away",
   domains: [],
   managed: false,
@@ -116,7 +117,7 @@ describe("Remote certificates", () => {
     const { fetchMock } = installFetch({
       "/api/certificates": [certificate, remoteCertificate],
       "/api/remote-connections": [trusted],
-      "POST /api/certificates/2/check": {},
+      [`POST /api/certificates/${uuid(2)}/check`]: {},
     });
     const wrapper = await mountApp("test-token");
     const text = wrapper.text();
@@ -130,7 +131,7 @@ describe("Remote certificates", () => {
     expect(toast.success).toHaveBeenCalledWith("Certificate checked.");
     expect(
       fetchMock.mock.calls.some(
-        ([url, init]) => url === "/api/certificates/2/check" && init?.method,
+        ([url, init]) => url === `/api/certificates/${uuid(2)}/check` && init?.method,
       ),
     ).toBe(true);
   });

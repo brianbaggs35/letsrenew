@@ -116,7 +116,7 @@ export function useWorkspace(session: Session) {
     loading,
     load,
     browseFiles,
-    renew: async (id: number) => {
+    renew: async (id: string) => {
       const done = await perform(async () => {
         const answer = (await send(`/api/certificates/${id}/renew`, "POST")) as {
           hooks?: HookResult[];
@@ -125,29 +125,29 @@ export function useWorkspace(session: Session) {
       }, "Renewal completed and files deployed.");
       return done;
     },
-    remove: (id: number) =>
+    remove: (id: string) =>
       perform(
         () => send(`/api/certificates/${id}`, "DELETE"),
         "Certificate removed from tracking.",
       ),
     removeProvider: (id: number) =>
       perform(() => send(`/api/providers/${id}`, "DELETE"), "Provider removed."),
-    changeDestination: (id: number, body: unknown) =>
+    changeDestination: (id: string, body: unknown) =>
       perform(
         () => send(`/api/certificates/${id}/destination`, "PUT", body),
         "Copy destination saved and the certificate copied there.",
       ),
-    setupAutomation: (certificateId: number) =>
+    setupAutomation: (certificateId: string) =>
       perform(
         () => send(`/api/certificates/${certificateId}/automation`, "POST"),
         "Renewal automation enabled.",
       ),
-    updateAutomation: (id: number, enabled: boolean) =>
+    updateAutomation: (id: string, enabled: boolean) =>
       perform(
         () => send(`/api/automations/${id}`, "PUT", { enabled }),
         enabled ? "Renewal automation resumed." : "Renewal automation paused.",
       ),
-    removeAutomation: (id: number) =>
+    removeAutomation: (id: string) =>
       perform(
         () => send(`/api/automations/${id}`, "DELETE"),
         "Renewal automation removed. The certificate is still tracked.",
@@ -156,7 +156,7 @@ export function useWorkspace(session: Session) {
      * Renews several managed certificates with one DNS provider. Each one succeeds or fails on its
      * own, so the answer lists every outcome. Returns null when the request itself was refused.
      */
-    renewMany: async (certificateIds: number[], providerId: number) => {
+    renewMany: async (certificateIds: string[], providerId: number) => {
       try {
         const { results } = (await send("/api/certificates/renew-many", "POST", {
           certificate_ids: certificateIds,
@@ -222,10 +222,10 @@ export function useWorkspace(session: Session) {
       return answer.results;
     },
     /** Rejects with the API's message, so the page that shows the hooks can say why it can't. */
-    listHooks: (certificateId: number) =>
+    listHooks: (certificateId: string) =>
       session.api<DeployHook[]>(`/api/certificates/${certificateId}/hooks`),
     /** Creates a hook, or changes it when an id is given. Returns whether it was saved. */
-    saveHook: async (certificateId: number, hookId: number | null, body: unknown) => {
+    saveHook: async (certificateId: string, hookId: number | null, body: unknown) => {
       const saved = await attempt(() =>
         hookId === null
           ? send(`/api/certificates/${certificateId}/hooks`, "POST", body)
@@ -282,7 +282,7 @@ export function useWorkspace(session: Session) {
         () => send(`/api/remote-connections/${id}/host-key`, "DELETE"),
         "Host key forgotten. Test the connection to trust it again.",
       ),
-    checkCertificate: (id: number) =>
+    checkCertificate: (id: string) =>
       perform(() => send(`/api/certificates/${id}/check`, "POST"), "Certificate checked."),
     removeRemoteConnection: (id: number) =>
       perform(() => send(`/api/remote-connections/${id}`, "DELETE"), "Remote connection removed."),

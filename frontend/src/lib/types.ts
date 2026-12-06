@@ -1,5 +1,5 @@
 export type Certificate = {
-  id: number;
+  id: string;
   name: string;
   domains: string[];
   cert_path: string;
@@ -13,7 +13,7 @@ export type Certificate = {
   expired: boolean | null;
   available: boolean;
   managed: boolean;
-  automation_id?: number | null;
+  automation_id?: string | null;
   automation_enabled?: boolean;
   deploy_path: string | null;
   serves_app: boolean;
@@ -25,8 +25,8 @@ export type Certificate = {
 };
 
 export type RenewalAutomation = {
-  id: number;
-  certificate_id: number;
+  id: string;
+  certificate_id: string;
   enabled: boolean;
   created_at: string;
   certificate: Certificate;
@@ -92,7 +92,7 @@ export type DestinationForm = {
 
 /** One certificate's outcome from renewing several at once. */
 export type RenewResult = {
-  id: number;
+  id: string;
   name?: string;
   status: "renewed" | "failed";
   detail: string;
@@ -130,7 +130,7 @@ export type HookStatus = "ok" | "failed";
 
 export type DeployHook = {
   id: number;
-  certificate_id: number;
+  certificate_id: string;
   name: string;
   kind: HookKind;
   remote_connection_id: number | null;

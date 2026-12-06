@@ -17,14 +17,14 @@ const props = defineProps<{
   /** The managed certificates that can be renewed. */
   certificates: Certificate[];
   providers: Provider[];
-  submit: (certificateIds: number[], providerId: number) => Promise<RenewResult[] | null>;
+  submit: (certificateIds: string[], providerId: number) => Promise<RenewResult[] | null>;
 }>();
 
 const steps = ["Certificates", "Verification", "Review"] as const;
 const current = ref(0);
 const problem = ref("");
 const busy = ref(false);
-const selected = ref<number[]>([]);
+const selected = ref<string[]>([]);
 const providerId = ref(0);
 /** The outcome of the last run, shown in place of the review once it has finished. */
 const results = ref<RenewResult[] | null>(null);
@@ -56,7 +56,7 @@ const problemAt: Record<number, () => string> = {
     chosenProvider.value ? "" : "Choose an enabled DNS provider to verify the certificates.",
 };
 
-function toggle(id: number, checked: boolean | "indeterminate") {
+function toggle(id: string, checked: boolean | "indeterminate") {
   const others = selected.value.filter((existing) => existing !== id);
   selected.value = checked === true ? [...others, id] : others;
 }

@@ -22,6 +22,7 @@ import {
   remoteConnection,
   response,
   type Wrapper,
+  uuid,
 } from "./test-helpers";
 import { toast } from "vue-sonner";
 
@@ -100,8 +101,8 @@ describe("shared pieces", () => {
     const wrapper = mount(ExpiryList, {
       props: {
         certificates: [
-          { ...certificate, id: 1, name: "later.example", days_left: 30 },
-          { ...certificate, id: 2, name: "unknown.example", days_left: null },
+          { ...certificate, id: uuid(1), name: "later.example", days_left: 30 },
+          { ...certificate, id: uuid(2), name: "unknown.example", days_left: null },
         ] as Certificate[],
       },
       global: {
@@ -141,7 +142,7 @@ describe("remaining branches in the pages", () => {
         certificate,
         {
           ...certificate,
-          id: 2,
+          id: uuid(2),
           name: "far.example",
           domains: ["far.example"],
           managed: false,
@@ -187,15 +188,17 @@ describe("remaining branches in the pages", () => {
       "/api/certificates": [{ ...certificate, managed: true, serves_app: false }],
       "/api/providers": providers,
       "/api/remote-connections": [],
-      "POST /api/certificates/1/destination": response({ status: "copied" }),
-      "PUT /api/certificates/1/destination": response({ status: "copied" }),
+      [`POST /api/certificates/${uuid(1)}/destination`]: response({ status: "copied" }),
+      [`PUT /api/certificates/${uuid(1)}/destination`]: response({ status: "copied" }),
     });
-    const wrapper = await mountApp("test-token", "/certificates/1");
+    const wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     await buttonWithText(wrapper, "Change copy destination")?.trigger("click");
     await field(wrapper, "Copy to directory").setValue("/copies/new");
     await nextStep(wrapper);
     await nextStep(wrapper);
-    expect(bodyOf(fetchMock, "/api/certificates/1/destination").deploy_path).toBe("/copies/new");
+    expect(bodyOf(fetchMock, `/api/certificates/${uuid(1)}/destination`).deploy_path).toBe(
+      "/copies/new",
+    );
     wrapper.unmount();
   });
 
@@ -216,7 +219,7 @@ describe("remaining branches in the pages", () => {
   it("asks for at most fifty certificates in one renewal", async () => {
     const many = Array.from({ length: 51 }, (_, index) => ({
       ...certificate,
-      id: index + 1,
+      id: uuid(index + 1),
       name: `c${index + 1}.example`,
       domains: [`c${index + 1}.example`],
     }));
@@ -234,13 +237,13 @@ describe("remaining branches in the pages", () => {
       "/api/providers": providers,
       "POST /api/certificates/renew-many": response({
         results: [
-          { id: 1, status: "failed", detail: "Not a managed certificate" },
-          { id: 99, status: "failed", detail: "Not a managed certificate" },
+          { id: uuid(1), status: "failed", detail: "Not a managed certificate" },
+          { id: uuid(99), status: "failed", detail: "Not a managed certificate" },
         ],
       }),
     });
     const wrapper = await mountApp("test-token", "/certificates/renew");
-    await tick(wrapper, 1);
+    await tick(wrapper, uuid(1));
     await nextStep(wrapper);
     await field(wrapper, "DNS provider").setValue("1");
     await nextStep(wrapper);
@@ -253,7 +256,7 @@ describe("remaining branches in the pages", () => {
   });
 });
 
-async function tick(wrapper: Wrapper, id: number) {
+async function tick(wrapper: Wrapper, id: string) {
   await wrapper.get(`#renew-${id}`).trigger("click");
   await flushPromises();
 }

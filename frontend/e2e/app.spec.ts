@@ -263,9 +263,12 @@ test("the certificate wizard walks through its steps and checks each one", async
   await expectNoViolations(page, "form");
 });
 
+const certificateId = (number: number) =>
+  `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
+
 const sampleCertificates = [
   {
-    id: 1,
+    id: certificateId(1),
     name: "example.com",
     domains: ["example.com", "www.example.com"],
     cert_path: "/certificates/live/example.com/fullchain.pem",
@@ -287,7 +290,7 @@ const sampleCertificates = [
     remote_deploy_path: null,
   },
   {
-    id: 2,
+    id: certificateId(2),
     name: "far-away.example",
     domains: [],
     cert_path: "/etc/ssl/far-away.pem",
@@ -328,7 +331,11 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(page.getByRole("link", { name: "example.com", exact: true })).toBeHidden();
     await page.getByRole("button", { name: "Clear filters" }).first().click();
     await expect(page.getByRole("link", { name: "example.com", exact: true })).toBeVisible();
-    for (const path of ["/#/certificates", "/#/certificates/1", "/#/certificates/2"]) {
+    for (const path of [
+      "/#/certificates",
+      `/#/certificates/${certificateId(1)}`,
+      `/#/certificates/${certificateId(2)}`,
+    ]) {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       const overflow = await page.evaluate(

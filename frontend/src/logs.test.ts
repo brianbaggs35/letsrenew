@@ -1,7 +1,7 @@
 import { flushPromises } from "@vue/test-utils";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { LogEntry } from "@/lib/types";
-import { certificate, installFetch, mountApp, response, type Wrapper } from "./test-helpers";
+import { certificate, installFetch, mountApp, response, type Wrapper, uuid } from "./test-helpers";
 
 const entries: LogEntry[] = [
   {
@@ -57,7 +57,7 @@ describe("Logs page", () => {
     expect(items[0].text()).toContain("Error");
     expect(items[0].text()).toContain("Certbot could not renew the certificate");
     expect(items[0].get("p.font-mono").text()).toBe("Challenge failed for example.com");
-    expect(items[0].get("a").attributes("href")).toBe("/certificates/1");
+    expect(items[0].get("a").attributes("href")).toBe(`/certificates/${uuid(1)}`);
     expect(items[1].text()).toContain("Warning");
     expect(items[1].find("a").exists()).toBe(false);
     expect(items[1].find("p.font-mono").exists()).toBe(false);
@@ -210,7 +210,7 @@ describe("Logs page", () => {
 
   it("is linked from a certificate page, filtered to that certificate", async () => {
     installFetch({ "/api/certificates": [certificate] });
-    const wrapper = await mountApp("test-token", "/certificates/1");
+    const wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
 
     const link = wrapper.findAll("a").find((item) => item.text() === "View logs");
     expect(link?.attributes("href")).toBe("/logs?certificate=example.com");

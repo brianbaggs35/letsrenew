@@ -4,7 +4,7 @@ import app as application
 import pytest
 from app import db
 from fastapi import HTTPException
-from test_app import auth, create_provider, insert_certificate, make_certificate
+from test_app import MISSING_ID, auth, create_provider, insert_certificate, make_certificate
 from test_deployment import add_hook
 from test_remote import trusted_connection
 
@@ -366,7 +366,7 @@ def test_importing_and_forgetting_a_certificate_is_logged(client, tmp_path, monk
         ("info", "Stopped tracking the certificate"),
         ("info", f"Started tracking the certificate at {tmp_path / 'site.pem'}"),
     ]
-    unknown = client.delete("/api/certificates/999999", headers=headers)
+    unknown = client.delete(f"/api/certificates/{MISSING_ID}", headers=headers)
     assert unknown.status_code == 404
 
 

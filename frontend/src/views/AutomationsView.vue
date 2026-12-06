@@ -15,8 +15,8 @@ import { injectWorkspace } from "@/composables/workspace-context";
 
 const workspace = injectWorkspace();
 const automations = computed(() => workspace.automations.value);
-const editingId = ref<number | null>(null);
-const deletingId = ref<number | null>(null);
+const editingId = ref<string | null>(null);
+const deletingId = ref<string | null>(null);
 const deleteOpen = ref(false);
 const editing = computed(
   () => automations.value.find((item) => item.id === editingId.value)?.certificate,

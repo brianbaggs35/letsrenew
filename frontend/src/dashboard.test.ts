@@ -2,7 +2,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { toast } from "vue-sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import MeterBar from "./components/shared/MeterBar.vue";
-import { certificate, installFetch, mountApp, providers, settings } from "./test-helpers";
+import { certificate, installFetch, mountApp, providers, settings, uuid } from "./test-helpers";
 
 vi.mock("vue-sonner", async (importOriginal) => ({
   ...(await importOriginal<typeof import("vue-sonner")>()),
@@ -10,11 +10,11 @@ vi.mock("vue-sonner", async (importOriginal) => ({
 }));
 
 const certificates = [
-  { ...certificate, id: 1, name: "soon.example", days_left: 5 },
-  { ...certificate, id: 2, name: "later.example", days_left: 80, managed: false },
-  { ...certificate, id: 3, name: "middle.example", days_left: 40 },
-  { ...certificate, id: 4, name: "gone.example", days_left: 0, expired: true },
-  { ...certificate, id: 5, name: "missing.example", days_left: null, expires_at: null },
+  { ...certificate, id: uuid(1), name: "soon.example", days_left: 5 },
+  { ...certificate, id: uuid(2), name: "later.example", days_left: 80, managed: false },
+  { ...certificate, id: uuid(3), name: "middle.example", days_left: 40 },
+  { ...certificate, id: uuid(4), name: "gone.example", days_left: 0, expired: true },
+  { ...certificate, id: uuid(5), name: "missing.example", days_left: null, expires_at: null },
 ];
 
 describe("Dashboard", () => {

@@ -26,14 +26,14 @@ const shown = computed(() =>
   sortCertificates(filterCertificates(workspace.certificates.value, filter.value), sort.value),
 );
 
-const removing = ref<number | null>(null);
+const removing = ref<string | null>(null);
 const removingName = computed(
   () => workspace.certificates.value.find((item) => item.id === removing.value)?.name ?? "",
 );
 // The dialog closes itself before `confirm` fires, so the id stays set after it closes.
 const confirmOpen = ref(false);
 
-function askToRemove(id: number) {
+function askToRemove(id: string) {
   removing.value = id;
   confirmOpen.value = true;
 }

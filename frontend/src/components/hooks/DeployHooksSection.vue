@@ -15,7 +15,7 @@ import { formattedDate } from "@/lib/certificate-status";
 import { hookSummary } from "@/lib/hooks";
 import type { DeployHook } from "@/lib/types";
 
-const props = defineProps<{ certificateId: number }>();
+const props = defineProps<{ certificateId: string }>();
 
 const workspace = injectWorkspace();
 const hooks = ref<DeployHook[]>([]);
