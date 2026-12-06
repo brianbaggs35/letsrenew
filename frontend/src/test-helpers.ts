@@ -3,12 +3,13 @@ import { createMemoryHistory } from "vue-router";
 import { vi } from "vitest";
 import App from "./App.vue";
 import { createAppRouter } from "./router";
+import type { Provider } from "@/lib/types";
 
 /** A certificate or automation id: a UUID made from a small number, so tests can name them. */
 export const uuid = (number: number) =>
   `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`;
 
-export const providers = [
+export const providers: Provider[] = [
   {
     id: 1,
     name: "IONOS",
@@ -16,6 +17,9 @@ export const providers = [
     package: "certbot-dns-ionos",
     enabled: true,
     has_credentials: true,
+    configured_fields: ["dns_ionos_prefix", "dns_ionos_secret", "dns_ionos_endpoint"],
+    values: { dns_ionos_endpoint: "https://api.example.test" },
+    options: { "propagation-seconds": "60" },
   },
   {
     id: 2,
@@ -24,6 +28,9 @@ export const providers = [
     package: "certbot-dns-test",
     enabled: true,
     has_credentials: false,
+    configured_fields: [],
+    values: {},
+    options: {},
   },
 ];
 
@@ -64,7 +71,7 @@ export const catalog = [
     plugin: "ionos",
     package: "certbot-dns-ionos",
     fields: [
-      { key: "dns_ionos_prefix", label: "API key prefix", secret: false, optional: false },
+      { key: "dns_ionos_prefix", label: "API key prefix", secret: true, optional: false },
       { key: "dns_ionos_secret", label: "API key secret", secret: true, optional: false },
       { key: "dns_ionos_endpoint", label: "API endpoint", secret: false, optional: true },
     ],
@@ -214,4 +221,32 @@ export function bodyOf(fetchMock: ReturnType<typeof installFetch>["fetchMock"], 
     }
   }
   throw new Error(`No request body found for ${path}`);
+}
+
+/** The open dialog, and what is in it. A dialog is drawn outside the page, so it is found in the document. */
+export const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]');
+export const dialogButton = (text: string) =>
+  [...(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+    (button) => button.textContent?.trim() === text,
+  );
+export const dialogField = (label: string) => {
+  const match = [...(dialog()?.querySelectorAll("label") ?? [])].find((item) =>
+    item.textContent?.trim().startsWith(label),
+  );
+  return dialog()?.querySelector<HTMLInputElement>(`[id="${match?.getAttribute("for")}"]`);
+};
+
+export async function fillDialogField(label: string, value: string) {
+  const control = dialogField(label);
+  if (!control) throw new Error(`No field ${label}`);
+  control.value = value;
+  control.dispatchEvent(
+    new Event(control.tagName === "SELECT" ? "change" : "input", { bubbles: true }),
+  );
+  await flushPromises();
+}
+
+export async function pressDialogButton(text: string) {
+  dialogButton(text)?.click();
+  await flushPromises();
 }

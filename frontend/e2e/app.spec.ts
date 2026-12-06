@@ -53,9 +53,28 @@ test("admin signs in and can add and delete an encrypted DNS provider", async ({
   await provider.getByRole("switch", { name: "Enable IONOS" }).click();
   await expect(page.getByText("DNS provider enabled.").first()).toBeVisible();
 
+  await provider.getByRole("button", { name: "Edit IONOS" }).click();
+  const editor = page.getByRole("dialog");
+  await expect(editor.getByLabel("API key secret")).toHaveValue("");
+  await editor.getByLabel("Configuration name").fill("IONOS (renewed key)");
+  await editor.getByLabel("API key secret").fill("new-secret");
+  await editor.getByRole("button", { name: "Save changes" }).click();
+  await expect(
+    page.getByText("DNS provider updated. Credentials are encrypted in the database.").first(),
+  ).toBeVisible();
+  await expect(editor).toBeHidden();
+  await expect(page.locator("article").filter({ hasText: "IONOS (renewed key)" })).toBeVisible();
+  const listed = await page.evaluate(async () => {
+    const token = sessionStorage.getItem("letsrenew-token") ?? "";
+    const reply = await fetch("/api/providers", { headers: { Authorization: `Bearer ${token}` } });
+    return reply.text();
+  });
+  expect(listed).not.toContain("new-secret");
+  expect(listed).not.toContain('"secret"');
+
   await provider.getByRole("button", { name: "Delete provider" }).click();
   const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText("Delete IONOS?");
+  await expect(dialog).toContainText("Delete IONOS (renewed key)?");
   await expectNoViolations(page, '[role="alertdialog"]');
   await dialog.getByRole("button", { name: "Delete provider" }).click();
   await expect(page.getByText("Provider removed.").first()).toBeVisible();

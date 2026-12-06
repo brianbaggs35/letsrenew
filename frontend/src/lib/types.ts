@@ -41,6 +41,11 @@ export type Provider = {
   package: string;
   enabled: boolean;
   has_credentials: boolean;
+  /** The names of the credentials that are saved. Their values are never sent. */
+  configured_fields: string[];
+  /** The saved settings that are not secret, such as an endpoint, so a form can show them. */
+  values: Record<string, string>;
+  options: Record<string, string>;
 };
 
 export type CatalogField = { key: string; label: string; secret: boolean; optional: boolean };

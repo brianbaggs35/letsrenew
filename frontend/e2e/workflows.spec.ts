@@ -55,6 +55,9 @@ const provider: Provider = {
   package: "certbot-dns-ionos",
   enabled: true,
   has_credentials: true,
+  configured_fields: ["dns_ionos_prefix", "dns_ionos_secret"],
+  values: {},
+  options: {},
 };
 
 const catalog: CatalogItem[] = [
@@ -63,7 +66,7 @@ const catalog: CatalogItem[] = [
     plugin: "ionos",
     package: "certbot-dns-ionos",
     fields: [
-      { key: "dns_ionos_prefix", label: "API key prefix", secret: false, optional: false },
+      { key: "dns_ionos_prefix", label: "API key prefix", secret: true, optional: false },
       { key: "dns_ionos_secret", label: "API key secret", secret: true, optional: false },
     ],
   },
@@ -340,6 +343,8 @@ async function mockApi(page: Page, options: MockOptions = {}) {
           })),
         },
       });
+    } else if (method === "PUT" && /^\/api\/providers\/\d+$/.test(path)) {
+      await route.fulfill({ json: { status: "updated" } });
     } else if (method === "POST" && path === "/api/providers") {
       if (options.failFirstProviderSave && providerSaveAttempts === 0) {
         providerSaveAttempts += 1;
@@ -876,6 +881,57 @@ test("validate custom DNS provider JSON and retry after a save failure", async (
     options: { "propagation-seconds": "30" },
   });
 });
+
+test("edit a DNS provider's credentials without ever seeing the saved ones", async ({ page }) => {
+  const requests = await mockApi(page, { providers: [provider] });
+  await signIn(page);
+  await page.goto("/#/settings/dns-providers");
+  await expect(page.getByLabel("API key prefix")).toHaveAttribute("type", "password");
+  await expect(page.getByLabel("API key secret")).toHaveAttribute("type", "password");
+
+  await page.getByRole("button", { name: "Edit IONOS" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Edit IONOS" })).toBeVisible();
+  await expect(dialog.getByLabel("API key prefix")).toHaveAttribute("type", "password");
+  await expect(dialog.getByLabel("API key prefix")).toHaveValue("");
+  await expect(dialog.getByLabel("API key secret")).toHaveValue("");
+  await expect(dialog.getByText("Saved. Leave empty to keep it.")).toHaveCount(2);
+  const results = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+  expect(results.violations).toEqual([]);
+
+  await dialog.getByLabel("API key secret").fill("replacement-secret");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(
+    page.getByText("DNS provider updated. Credentials are encrypted in the database."),
+  ).toBeVisible();
+  await expect(dialog).toBeHidden();
+  const saved = requests.find((item) => item.method === "PUT" && item.path === "/api/providers/1");
+  expect(JSON.parse(saved?.body ?? "{}")).toEqual({
+    name: "IONOS",
+    credentials: { dns_ionos_secret: "replacement-secret" },
+    options: {},
+  });
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`the DNS provider editor fits a phone in the ${scheme} theme`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 320, height: 640 });
+    await mockApi(page, { providers: [provider] });
+    await signIn(page);
+    await page.goto("/#/settings/dns-providers");
+    await page.getByRole("button", { name: "Edit IONOS" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    const box = await dialog.boundingBox();
+    expect(box?.x).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(320);
+    await dialog.getByRole("button", { name: "Save changes" }).scrollIntoViewIfNeeded();
+    await expect(dialog.getByRole("button", { name: "Save changes" })).toBeInViewport();
+    const results = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(results.violations).toEqual([]);
+  });
+}
 
 test("sign-in errors recover and signing out clears the session", async ({ page }) => {
   await mockApi(page, { failFirstLogin: true });

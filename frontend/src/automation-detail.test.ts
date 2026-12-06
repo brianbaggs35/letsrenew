@@ -8,6 +8,7 @@ import {
   chooseInDialog,
   installFetch,
   mountApp,
+  providers,
   remoteConnection,
   renewalAutomation,
   response,
@@ -56,7 +57,7 @@ describe("Automation page", () => {
     const { fetchMock } = installFetch({
       "/api/certificates": [certificate],
       "/api/automations": [renewalAutomation],
-      "/api/providers": [{ id: 1, name: "IONOS", enabled: true, has_credentials: true }],
+      "/api/providers": [{ ...providers[0], name: "IONOS" }],
       "/api/logs": { logs: entries, has_more: false },
     });
     const wrapper = await mountApp("test-token", page);

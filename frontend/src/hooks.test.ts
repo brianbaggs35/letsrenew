@@ -8,9 +8,13 @@ import {
   buttonWithText,
   certificate,
   chooseInDialog,
+  dialog,
+  dialogField,
   field,
+  fillDialogField,
   installFetch,
   mountApp,
+  pressDialogButton,
   remoteConnection,
   response,
   settings,
@@ -71,33 +75,6 @@ const copy: DeployHook = {
   last_status: "ok",
   last_detail: "Copied 4 files to /deploy/example.com",
 };
-
-const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]');
-const dialogButton = (text: string) =>
-  [...(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
-    (button) => button.textContent?.trim() === text,
-  );
-const dialogField = (label: string) => {
-  const match = [...(dialog()?.querySelectorAll("label") ?? [])].find((item) =>
-    item.textContent?.trim().startsWith(label),
-  );
-  return dialog()?.querySelector<HTMLInputElement>(`[id="${match?.getAttribute("for")}"]`);
-};
-
-async function fill(label: string, value: string) {
-  const control = dialogField(label);
-  if (!control) throw new Error(`No field ${label}`);
-  control.value = value;
-  control.dispatchEvent(
-    new Event(control.tagName === "SELECT" ? "change" : "input", { bubbles: true }),
-  );
-  await flushPromises();
-}
-
-async function press(text: string) {
-  dialogButton(text)?.click();
-  await flushPromises();
-}
 
 const lastToast = (kind: "success" | "error") => vi.mocked(toast[kind]).mock.calls.at(-1)?.[0];
 
@@ -221,14 +198,14 @@ describe("Hooks on a certificate", () => {
     await flushPromises();
     expect(dialog()?.textContent).toContain("Add a hook");
 
-    await press("Save hook");
+    await pressDialogButton("Save hook");
     expect(dialog()?.textContent).toContain("Give the hook a name.");
-    await fill("Name", "Link into Certbot");
-    await fill("What it does", "symlink");
-    await fill("Where", "7");
-    await fill("Directory that holds the links", "/etc/letsencrypt/live/example.com");
-    await fill("Directory the links point to", "/srv/letsrenew/example.com");
-    await press("Save hook");
+    await fillDialogField("Name", "Link into Certbot");
+    await fillDialogField("What it does", "symlink");
+    await fillDialogField("Where", "7");
+    await fillDialogField("Directory that holds the links", "/etc/letsencrypt/live/example.com");
+    await fillDialogField("Directory the links point to", "/srv/letsrenew/example.com");
+    await pressDialogButton("Save hook");
 
     expect(bodyOf(fetchMock, `/api/certificates/${uuid(1)}/hooks`)).toEqual({
       name: "Link into Certbot",
@@ -254,13 +231,13 @@ describe("Hooks on a certificate", () => {
     expect(dialogField("Command")?.value).toBe("systemctl reload nginx");
     expect(dialog()?.textContent).toContain("Remote commands are switched off.");
 
-    await fill("Command", "systemctl restart nginx");
-    await press("Save hook");
+    await fillDialogField("Command", "systemctl restart nginx");
+    await pressDialogButton("Save hook");
     expect(lastToast("error")).toBe("Remote commands are switched off.");
     expect(dialog()).not.toBeNull();
 
     handlers["PUT /api/hooks/6"] = { ...reload };
-    await press("Save hook");
+    await pressDialogButton("Save hook");
     expect(bodyOf(fetchMock, "/api/hooks/6")).toMatchObject({
       kind: "command",
       command: "systemctl restart nginx",
@@ -277,11 +254,11 @@ describe("Hooks on a certificate", () => {
     const add = wrapper.findAll("button").find((button) => button.text() === "Add hook");
     await add?.trigger("click");
     await flushPromises();
-    await fill("Name", "Stage");
-    await fill("Directory that receives the files", "/deploy/stage");
+    await fillDialogField("Name", "Stage");
+    await fillDialogField("Directory that receives the files", "/deploy/stage");
     dialog()?.querySelector<HTMLElement>("#hook-all-files")?.click();
     await flushPromises();
-    await press("Save hook");
+    await pressDialogButton("Save hook");
     expect(bodyOf(fetchMock, `/api/certificates/${uuid(1)}/hooks`)).toMatchObject({
       kind: "copy",
       remote_connection_id: null,
