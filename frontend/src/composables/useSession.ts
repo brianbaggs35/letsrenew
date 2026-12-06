@@ -7,6 +7,10 @@ import {
 } from "@/lib/passkeys";
 
 const STORAGE_KEY = "letsrenew-token";
+const SETUP_PASS_KEY = "letsrenew-setup-pass";
+
+/** Where first-run setup stands. "loading" lasts until the server has answered. */
+export type SetupState = "loading" | "needs_account" | "in_progress" | "complete";
 
 /** A refused request: the message is the server's own words and `status` is the HTTP status. */
 export class ApiError extends Error {
@@ -27,6 +31,9 @@ export function errorMessage(reason: unknown) {
 export function useSession() {
   const token = ref(sessionStorage.getItem(STORAGE_KEY) || "");
   const authenticated = computed(() => Boolean(token.value));
+  const setupState = ref<SetupState>("loading");
+  // What the setup code was traded for; it opens the account step and lasts a few minutes.
+  const setupPass = ref(sessionStorage.getItem(SETUP_PASS_KEY) || "");
 
   function signOut() {
     token.value = "";
@@ -50,12 +57,69 @@ export function useSession() {
     return response.json();
   }
 
-  async function signIn(password: string) {
+  async function signIn(username: string, password: string) {
     const result = await api<{ token: string }>("/api/login", {
       method: "POST",
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({ username, password }),
     });
     setToken(result.token);
+  }
+
+  /** Asks whether the first-run wizard is still to be done. If the server can't say, it isn't. */
+  async function loadSetupState() {
+    try {
+      const result = await api<{ state: SetupState }>("/api/setup/status");
+      setupState.value = result?.state ?? "complete";
+    } catch {
+      setupState.value = "complete";
+    }
+  }
+
+  /** Trades the setup code from the container's log for a pass to create the account. */
+  async function verifySetupCode(code: string) {
+    const result = await api<{ setup_token: string }>("/api/setup/verify", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+    setupPass.value = result.setup_token;
+    sessionStorage.setItem(SETUP_PASS_KEY, result.setup_token);
+  }
+
+  /** Creates the administrator account and signs in as it. */
+  async function createAdminAccount(username: string, password: string) {
+    let result: { token: string };
+    try {
+      result = await api<{ token: string }>("/api/setup/account", {
+        method: "POST",
+        headers: { "X-Setup-Token": setupPass.value },
+        body: JSON.stringify({ username, password }),
+      });
+    } catch (reason) {
+      // A pass that was refused has run out; the code has to be entered again.
+      if (reason instanceof ApiError && reason.status === 401) forgetSetupPass();
+      throw reason;
+    }
+    forgetSetupPass();
+    setToken(result.token);
+    setupState.value = "in_progress";
+  }
+
+  function forgetSetupPass() {
+    setupPass.value = "";
+    sessionStorage.removeItem(SETUP_PASS_KEY);
+  }
+
+  async function testLetsEncrypt(email: string, staging: boolean) {
+    return api<{ status: string; server: string; terms_of_service: string | null }>(
+      "/api/setup/letsencrypt/test",
+      { method: "POST", body: JSON.stringify({ email, staging }) },
+    );
+  }
+
+  /** Ends setup: the wizard's routes are closed for good on the server. */
+  async function completeSetup() {
+    await api("/api/setup/complete", { method: "POST" });
+    setupState.value = "complete";
   }
 
   async function signInWithPasskey() {
@@ -100,8 +164,15 @@ export function useSession() {
 
   return {
     authenticated,
+    setupState,
+    setupPass,
     api,
     signIn,
+    loadSetupState,
+    verifySetupCode,
+    createAdminAccount,
+    testLetsEncrypt,
+    completeSetup,
     signInWithPasskey,
     registerPasskey,
     changePassword,

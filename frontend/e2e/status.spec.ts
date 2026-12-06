@@ -102,6 +102,7 @@ async function signInAndOpenStatus(page: Page, report: StatusReport, viaMenu = t
   });
 
   await page.goto("/");
+  await page.getByLabel("Username").fill("admin");
   await page.getByLabel("Admin password").fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Your certificates at a glance." })).toBeVisible();

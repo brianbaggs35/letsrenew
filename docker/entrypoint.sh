@@ -26,7 +26,6 @@ as_user() {
     setpriv --reuid="$user" --regid="$user" --init-groups "$@"
 }
 
-[ -n "${APP_PASSWORD:-}" ] || fail "APP_PASSWORD must be set (the admin password)."
 [ -n "${APP_ENCRYPTION_KEY:-}" ] || fail "APP_ENCRYPTION_KEY must be set (a Fernet key that encrypts saved DNS credentials)."
 case "$LETSRENEW_UID:$LETSRENEW_GID" in
     *[!0-9:]* | 0:* | *:0) fail "LETSRENEW_UID and LETSRENEW_GID must be numbers other than 0." ;;

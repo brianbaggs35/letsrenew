@@ -37,7 +37,7 @@ describe("LetsRenew app", () => {
     handlers["/api/login"] = response({ detail: "Incorrect password" }, 401);
     const wrapper = await mountApp();
     expect(wrapper.text()).toContain("Welcome back");
-    expect(wrapper.text()).toContain("admin password");
+    expect(wrapper.text()).toContain("username and password");
     await login(wrapper);
     expect(wrapper.get('[role="alert"]').text()).toContain("Incorrect password");
 

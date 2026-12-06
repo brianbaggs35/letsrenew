@@ -138,6 +138,7 @@ export function installFetch(overrides: Record<string, unknown> = {}) {
     "/api/ssh-keys": { directory: "/ssh-keys", files: [] },
     "/api/logs": { logs: [], has_more: false },
     "/api/login": { token: "test-token" },
+    "/api/setup/status": { state: "complete" },
     ...overrides,
   };
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -176,6 +177,7 @@ export async function mountApp(token?: string, path = "/certificates") {
 export type Wrapper = Awaited<ReturnType<typeof mountApp>>;
 
 export async function login(wrapper: Wrapper) {
+  await wrapper.get('input[autocomplete="username"]').setValue("admin");
   await wrapper.get('input[type="password"]').setValue("correct");
   await wrapper.get("form").trigger("submit");
   await flushPromises();

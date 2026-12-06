@@ -198,7 +198,7 @@ jobs:
             cat /tmp/letsrenew-api.log
             exit 1
           fi
-          login_payload="$(jq -n --arg password "$APP_PASSWORD" '{password: $password}')"
+          login_payload="$(jq -n --arg password "$APP_PASSWORD" '{username: "admin", password: $password}')"
           token="$(curl --fail --silent --show-error \
             --header "Content-Type: application/json" \
             --data "$login_payload" http://127.0.0.1:8000/api/login |
@@ -392,6 +392,17 @@ jobs:
           docker compose down
           APP_UID="$(id -u)" APP_GID="$(id -g)" docker compose up --detach --no-build --wait --wait-timeout 180
           SMOKE_EXPECT_PERSISTED=true ./.github/scripts/smoke-test.sh
+
+      # A fresh install has no APP_PASSWORD: the account is made from the code in the log.
+      - name: First-run setup from the one-time code
+        env:
+          LETSRENEW_CERTIFICATE_CHECK_SECONDS: "2"
+        run: |
+          docker compose down --volumes
+          printf 'APP_ENCRYPTION_KEY=%s\n' \
+            "$(python3 -c 'import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())')" > .env
+          APP_UID="$(id -u)" APP_GID="$(id -g)" docker compose up --detach --no-build --wait --wait-timeout 180
+          ./.github/scripts/first-run-test.sh
 
       - name: Container logs
         if: ${{ failure() }}
