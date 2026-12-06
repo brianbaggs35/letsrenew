@@ -112,7 +112,9 @@ def test_a_new_host_key_must_be_confirmed_before_anything_is_sent(client, remote
     assert again == {"status": "ok"}
 
 
-def test_key_authentication_with_a_pasted_key_a_passphrase_and_a_key_file(client, remote, tmp_path):
+def test_key_authentication_with_a_pasted_key_a_passphrase_and_a_key_file(
+    client, remote, key_folder
+):
     client_key = remote.authorized_key
     trusted_connection(
         client, remote, name="pasted", auth_method="key", private_key=private_key_text(client_key)
@@ -125,7 +127,7 @@ def test_key_authentication_with_a_pasted_key_a_passphrase_and_a_key_file(client
         private_key=private_key_text(client_key, "open sesame"),
         passphrase="open sesame",
     )
-    key_file = tmp_path / "id_ecdsa"
+    key_file = key_folder / "id_ecdsa"
     key_file.write_text(private_key_text(client_key))
     trusted_connection(client, remote, name="file", auth_method="key", key_path=str(key_file))
 

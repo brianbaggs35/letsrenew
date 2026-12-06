@@ -9,7 +9,7 @@ export APP_UID APP_GID
 env_value = $(shell sed -n 's/^$(1)=//p' .env 2>/dev/null | tail -n 1)
 
 init:
-	mkdir -p data/certificates data/deploy
+	mkdir -p data/certificates data/deploy data/ssh-keys
 	@if [ ! -f .env ]; then \
 		umask 077; \
 		printf 'APP_PASSWORD=%s\nAPP_ENCRYPTION_KEY=%s\n' \

@@ -67,3 +67,14 @@ def managed(client, tmp_path):
     return insert_certificate(
         cert_path=str(live / "fullchain.pem"), key_path=str(live / "privkey.pem")
     )
+
+
+@pytest.fixture
+def key_folder(tmp_path, monkeypatch):
+    """The mounted folder of SSH keys."""
+    import app as application
+
+    directory = tmp_path / "ssh-keys"
+    directory.mkdir()
+    monkeypatch.setattr(application, "SSH_KEYS_DIR", directory)
+    return directory

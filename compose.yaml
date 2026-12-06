@@ -22,6 +22,8 @@ services:
       - letsrenew-db:/data/postgres
       - ${CERTIFICATES_HOST_PATH:-./data/certificates}:/certificates:rw
       - ${DEPLOY_HOST_PATH:-./data/deploy}:/deploy
+      # SSH private keys for remote connections: read-only, and the only place key files are read.
+      - ${SSH_KEYS_HOST_PATH:-./data/ssh-keys}:/ssh-keys:ro
     cap_drop:
       - ALL
     cap_add:

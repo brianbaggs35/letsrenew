@@ -99,6 +99,7 @@ type MockOptions = {
   renewResults?: RenewResult[];
   hooks?: DeployHook[];
   logs?: LogEntry[];
+  keyFiles?: string[];
   discovery?: DiscoveryResult;
   renewDelayMs?: number;
   remoteTestDelayMs?: number;
@@ -346,6 +347,12 @@ async function mockApi(page: Page, options: MockOptions = {}) {
       const id = Number(path.split("/").at(-1));
       certificates = certificates.filter((item) => item.id !== id);
       await route.fulfill({ json: {} });
+    } else if (method === "GET" && path === "/api/ssh-keys") {
+      await route.fulfill({ json: { directory: "/ssh-keys", files: options.keyFiles ?? [] } });
+    } else if (method === "POST" && path === "/api/remote-connections") {
+      const created = JSON.parse(body ?? "{}") as RemoteConnection;
+      remoteConnections = [...remoteConnections, remoteConnection({ ...created, id: 21 })];
+      await route.fulfill({ json: { id: 21 } });
     } else if (method === "PUT" && /^\/api\/remote-connections\/\d+$/.test(path)) {
       const id = Number(path.split("/").at(-1));
       const update = JSON.parse(body ?? "{}") as Pick<
@@ -1267,4 +1274,45 @@ test("a long log message stays inside the page on a phone", async ({ page }) => 
   expect((details?.x ?? 0) + (details?.width ?? 0)).toBeLessThanOrEqual(
     (card?.x ?? 0) + (card?.width ?? 0) + 1,
   );
+});
+
+test("choose a private key file from the mounted key folder", async ({ page }) => {
+  const requests = await mockApi(page, {
+    keyFiles: ["/ssh-keys/id_ed25519", "/ssh-keys/web/id_rsa"],
+  });
+  await page.setViewportSize({ width: 390, height: 900 });
+  await signIn(page);
+  await page.goto("/#/settings/remote-connections");
+  await expect(page.getByText("Keys found in /ssh-keys")).toBeVisible();
+
+  await page.getByLabel("Name", { exact: true }).fill("Host key file");
+  await page.getByLabel("Host", { exact: true }).fill("host.example.com");
+  await page.getByLabel("Username").fill("deploy");
+  await page.getByLabel("Key file").selectOption("/ssh-keys/web/id_rsa");
+  const results = await new AxeBuilder({ page }).include("form").analyze();
+  expect(results.violations).toEqual([]);
+  await page.getByRole("button", { name: "Save remote connection" }).click();
+  await expect(
+    page.getByText("Remote connection saved. Its secrets are encrypted in the database."),
+  ).toBeVisible();
+
+  const saved = requests.find(
+    (request) => request.method === "POST" && request.path === "/api/remote-connections",
+  );
+  expect(JSON.parse(saved?.body ?? "{}")).toMatchObject({
+    auth_method: "key",
+    key_path: "/ssh-keys/web/id_rsa",
+  });
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test("explain how to mount SSH keys when none are found", async ({ page }) => {
+  await mockApi(page);
+  await signIn(page);
+  await page.goto("/#/settings/remote-connections");
+  await expect(page.getByText("No private keys found in /ssh-keys")).toBeVisible();
+  await expect(page.getByText(/SSH_KEYS_HOST_PATH/)).toBeVisible();
 });

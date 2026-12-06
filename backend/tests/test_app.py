@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import os
 import sqlite3
@@ -10,6 +11,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import app as application
+import paramiko
 import pytest
 from app import db
 from cryptography import x509
@@ -1442,12 +1444,16 @@ def test_remote_connection_update_keeps_secrets_unless_replaced(client):
     assert summary["has_passphrase"] is False
 
 
-def test_remote_connection_can_use_a_key_file(client):
-    body = {**REMOTE, "private_key": "", "passphrase": "", "key_path": "/keys/id_ed25519"}
+def test_remote_connection_can_use_a_key_file(client, key_folder):
+    key_file = key_folder / "id_ed25519"
+    key_text = io.StringIO()
+    paramiko.ECDSAKey.generate().write_private_key(key_text)
+    key_file.write_text(key_text.getvalue())
+    body = {**REMOTE, "private_key": "", "passphrase": "", "key_path": str(key_file)}
     response = client.post("/api/remote-connections", headers=auth(), json=body)
     assert response.status_code == 200
     summary = client.get("/api/remote-connections", headers=auth()).json()[0]
-    assert summary["key_path"] == "/keys/id_ed25519"
+    assert summary["key_path"] == str(key_file)
     assert summary["has_private_key"] is False
 
 

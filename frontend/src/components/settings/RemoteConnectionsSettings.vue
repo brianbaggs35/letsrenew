@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { Pencil, PlugZap, Server, ShieldOff, Trash2 } from "@lucide/vue";
 import ConfirmDialog from "@/components/shared/ConfirmDialog.vue";
 import EmptyState from "@/components/shared/EmptyState.vue";
@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { injectWorkspace } from "@/composables/workspace-context";
-import type { HostKeyPrompt, RemoteConnection } from "@/lib/types";
+import type { HostKeyPrompt, KeyFiles, RemoteConnection } from "@/lib/types";
 
 const workspace = injectWorkspace();
 
@@ -35,6 +35,32 @@ const confirmOpen = ref(false);
 const trusting = ref<{ connection: RemoteConnection; prompt: HostKeyPrompt } | null>(null);
 const trustOpen = ref(false);
 const testing = ref<number | null>(null);
+// The private keys that the container can see; a key file has to be one of them.
+const keyFiles = ref<KeyFiles>({ directory: "/ssh-keys", files: [] });
+
+async function findKeyFiles() {
+  try {
+    keyFiles.value = await workspace.session.api<KeyFiles>("/api/ssh-keys");
+  } catch {
+    // The list only helps choosing; without it a key can still be pasted.
+    keyFiles.value = { ...keyFiles.value, files: [] };
+  }
+}
+
+onMounted(findKeyFiles);
+
+// A path saved earlier stays selectable, so editing a connection never drops it silently.
+const keyFileChoices = computed(() => {
+  const current = form.value.key_path;
+  return current && !keyFiles.value.files.includes(current)
+    ? [...keyFiles.value.files, current]
+    : keyFiles.value.files;
+});
+const keyFileHint = computed(() =>
+  keyFiles.value.files.length
+    ? `Keys found in ${keyFiles.value.directory}, a folder mounted read-only into the container.`
+    : `No private keys found in ${keyFiles.value.directory}. Put one in the host folder set by SSH_KEYS_HOST_PATH in .env (./data/ssh-keys by default), make it readable by the user that runs make up, then look again.`,
+);
 
 const savedHint = computed(() => (editing.value ? "Saved. Leave empty to keep it." : undefined));
 
@@ -188,18 +214,21 @@ function summary(connection: RemoteConnection) {
               autocomplete="off"
             />
           </FormField>
-          <FormField
-            v-slot="{ id, label }"
-            label="Key file path"
-            optional
-            description="A key file on the machine running Let's Renew, such as a mounted volume."
-          >
-            <Input
-              :id="id"
-              v-model="form.key_path"
-              :aria-label="label"
-              placeholder="/keys/id_ed25519"
-            />
+          <FormField v-slot="{ id, label }" label="Key file" optional :description="keyFileHint">
+            <div class="flex flex-wrap gap-2">
+              <NativeSelect
+                :id="id"
+                v-model="form.key_path"
+                :aria-label="label"
+                class="min-w-0 flex-1 basis-48"
+              >
+                <NativeSelectOption value="">No key file</NativeSelectOption>
+                <NativeSelectOption v-for="file in keyFileChoices" :key="file" :value="file">
+                  {{ file }}
+                </NativeSelectOption>
+              </NativeSelect>
+              <Button type="button" variant="outline" @click="findKeyFiles">Look again</Button>
+            </div>
           </FormField>
           <FormField
             v-slot="{ id, label }"

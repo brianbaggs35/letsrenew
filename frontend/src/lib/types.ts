@@ -183,3 +183,6 @@ export type LogEntry = {
 };
 
 export type LogPage = { logs: LogEntry[]; has_more: boolean };
+
+/** The private keys in the key folder that is mounted into the container. */
+export type KeyFiles = { directory: string; files: string[] };
