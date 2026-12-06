@@ -41,7 +41,13 @@ DROP_TABLES = "DROP TABLE IF EXISTS deploy_hooks, renewal_automations, certifica
 
 
 @pytest.fixture
-def numbered_database(client):
+def no_renewal_check(monkeypatch):
+    """Keeps the renewal check, which reads these tables at start-up, from racing the drops."""
+    monkeypatch.setattr(application, "renew_due_certificates", lambda: None)
+
+
+@pytest.fixture
+def numbered_database(no_renewal_check, client):
     """A database as the previous version left it: numbers for certificate and automation ids."""
     with db() as connection:
         connection.execute(DROP_TABLES)
