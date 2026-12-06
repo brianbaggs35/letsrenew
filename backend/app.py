@@ -79,7 +79,7 @@ DEPLOY_DIR = Path(os.environ.get("DEPLOY_DIR", "/deploy"))
 CREDENTIALS_DIR = Path(tempfile.gettempdir()) / "letsrenew-credentials"
 PASSWORD = os.environ.get("APP_PASSWORD", "")
 KEY = os.environ.get("APP_ENCRYPTION_KEY", "")
-RENEW_BEFORE_DAYS = int(os.environ.get("RENEW_BEFORE_DAYS", "30"))
+RENEW_BEFORE_DAYS = int(os.environ.get("RENEW_BEFORE_DAYS", "14"))
 ADMIN_ACCOUNT_ID = 1
 
 

@@ -33,7 +33,7 @@ describe("Dashboard", () => {
     expect(stats).toMatch(/1\s*Expired/);
     expect(stats).toMatch(/4\s*Auto-renewing/);
     expect(wrapper.get('[role="status"]').text()).toContain("3 certificates need attention");
-    expect(wrapper.text()).toContain("Renews at30 days left");
+    expect(wrapper.text()).toContain("Renews at14 days left");
     expect(wrapper.text()).toContain("Production");
   });
 
