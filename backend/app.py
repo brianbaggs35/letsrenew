@@ -1635,32 +1635,32 @@ def certificate_inspection(certificate: x509.Certificate) -> dict[str, Any]:
     return {"name": name, "domains": domains, **certificate_summary(certificate)}
 
 
-def browse_local_directory(
-    path: str, directories_only: bool, deployment: bool = False
-) -> dict[str, Any]:
-    directory_root = DEPLOY_DIR if deployment else CERTIFICATES_DIR
+BROWSABLE_SUFFIXES = {".pem", ".crt", ".cer", ".key"}
+
+
+def mounted_root(deployment: bool) -> str:
+    """The real path of the mounted certificate or deployment directory."""
     try:
-        root = os.path.realpath(directory_root, strict=True)
+        return os.path.realpath(DEPLOY_DIR if deployment else CERTIFICATES_DIR, strict=True)
     except (OSError, RuntimeError) as exc:
-        message = (
-            "The mounted deployment directory is unavailable"
-            if deployment
-            else "The mounted certificate directory is unavailable"
-        )
-        raise HTTPException(422, message) from exc
-    if not path and not deployment and os.path.isdir(os.path.join(root, "live")):
-        # A mounted Certbot tree opens at its certificates.
-        path = os.path.join(root, "live")
-    if path:
-        try:
-            relative = PurePath(path).relative_to(PurePath(root))
-        except ValueError as exc:
-            raise HTTPException(422, "A path is outside the mounted directory") from exc
-        if ".." in relative.parts:
-            raise HTTPException(422, "A path is outside the mounted directory")
-        requested = str(Path(root, *relative.parts))
-    else:
-        requested = root
+        kind = "deployment" if deployment else "certificate"
+        raise HTTPException(422, f"The mounted {kind} directory is unavailable") from exc
+
+
+def requested_directory(root: str, path: str) -> str:
+    """The directory to open: the root, or `path` once it is known to stay inside the root."""
+    if not path:
+        return root
+    try:
+        relative = PurePath(path).relative_to(PurePath(root))
+    except ValueError as exc:
+        raise HTTPException(422, "A path is outside the mounted directory") from exc
+    if ".." in relative.parts:
+        raise HTTPException(422, "A path is outside the mounted directory")
+    return str(Path(root, *relative.parts))
+
+
+def existing_directory(root: str, requested: str) -> str:
     try:
         resolved = os.path.realpath(requested, strict=True)
         if os.path.commonpath((root, resolved)) != root:
@@ -1669,30 +1669,39 @@ def browse_local_directory(
             raise HTTPException(422, "The selected path is not a directory")
     except (OSError, RuntimeError) as exc:
         raise HTTPException(422, "The selected directory is not readable") from exc
+    return resolved
 
+
+def local_entries(directory: str, directories_only: bool) -> list[dict[str, Any]]:
+    """Folders, and certificate or key files unless only folders were asked for, folders first."""
     entries = []
     try:
-        for item in Path(resolved).iterdir():
+        for item in Path(directory).iterdir():
             is_directory = item.is_dir()
-            if directories_only and not is_directory:
-                continue
-            if not directories_only and not is_directory:
-                if item.suffix.lower() not in {".pem", ".crt", ".cer", ".key"}:
-                    continue
-            entries.append(
-                {
-                    "name": item.name,
-                    "path": str(item),
-                    "is_directory": is_directory,
-                }
-            )
+            if is_directory or (not directories_only and item.suffix.lower() in BROWSABLE_SUFFIXES):
+                entries.append({"name": item.name, "path": str(item), "is_directory": is_directory})
     except OSError as exc:
         raise HTTPException(422, "The selected directory is not readable") from exc
     entries.sort(key=lambda entry: (not entry["is_directory"], entry["name"].lower()))
+    return entries
+
+
+def browse_local_directory(
+    path: str, directories_only: bool, deployment: bool = False
+) -> dict[str, Any]:
+    root = mounted_root(deployment)
+    if not path and not deployment and os.path.isdir(os.path.join(root, "live")):
+        # A mounted Certbot tree opens at its certificates.
+        path = os.path.join(root, "live")
+    resolved = existing_directory(root, requested_directory(root, path))
     parent = str(Path(resolved).parent)
     if os.path.commonpath((root, parent)) != root:
         parent = root
-    return {"path": resolved, "parent": parent, "entries": entries}
+    return {
+        "path": resolved,
+        "parent": parent,
+        "entries": local_entries(resolved, directories_only),
+    }
 
 
 def list_remote_directory(
@@ -1719,6 +1728,27 @@ def open_remote_directory(
         ) from exc
 
 
+def remote_suffix(filename: str) -> str:
+    return "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+
+
+def remote_entries(
+    normalized: str, attributes: list[paramiko.SFTPAttributes], directories_only: bool
+) -> list[dict[str, Any]]:
+    entries = []
+    for attribute in attributes:
+        is_directory = stat.S_ISDIR(attribute.st_mode or 0)
+        if is_directory or (
+            not directories_only and remote_suffix(attribute.filename) in BROWSABLE_SUFFIXES
+        ):
+            child = f"{normalized.rstrip('/')}/{attribute.filename}"
+            entries.append(
+                {"name": attribute.filename, "path": child, "is_directory": is_directory}
+            )
+    entries.sort(key=lambda entry: (not entry["is_directory"], entry["name"].lower()))
+    return entries
+
+
 def browse_remote_directory(
     connection_id: int, path: str, directories_only: bool
 ) -> dict[str, Any]:
@@ -1728,25 +1758,12 @@ def browse_remote_directory(
     candidates = [path] if path else [load_settings()["remote_certificate_directory"], "/"]
     with ssh_session(load_trusted_connection(connection_id)) as client, client.open_sftp() as sftp:
         normalized, attributes = open_remote_directory(sftp, candidates)
-
-    entries = []
-    for attribute in attributes:
-        is_directory = stat.S_ISDIR(attribute.st_mode or 0)
-        if directories_only and not is_directory:
-            continue
-        if not directories_only and not is_directory:
-            suffix = (
-                "." + attribute.filename.rsplit(".", 1)[-1].lower()
-                if "." in attribute.filename
-                else ""
-            )
-            if suffix not in {".pem", ".crt", ".cer", ".key"}:
-                continue
-        child = f"{normalized.rstrip('/')}/{attribute.filename}"
-        entries.append({"name": attribute.filename, "path": child, "is_directory": is_directory})
-    entries.sort(key=lambda entry: (not entry["is_directory"], entry["name"].lower()))
     parent = normalized.rstrip("/").rsplit("/", 1)[0] or "/"
-    return {"path": normalized, "parent": parent, "entries": entries}
+    return {
+        "path": normalized,
+        "parent": parent,
+        "entries": remote_entries(normalized, attributes, directories_only),
+    }
 
 
 @app.get(
@@ -2064,7 +2081,12 @@ def discover_certificates(data: DiscoverInput):
 @app.post(
     "/api/certificates/import-many",
     responses={
+        404: {"description": "A remote connection does not exist; reported for that certificate"},
+        409: {"description": "A host key is not trusted yet; reported for that certificate"},
         422: {"description": "The request is not a list of certificates to track"},
+        502: {
+            "description": "A remote machine could not be reached; reported for that certificate"
+        },
     },
 )
 def import_many_certificates(data: ImportManyInput):
@@ -2362,6 +2384,9 @@ def delete_automation(automation_id: int):
     responses={
         404: {"description": "No managed certificate has this id"},
         409: {"description": "The certificate's DNS provider was removed"},
+        422: {
+            "description": "A saved provider option is invalid, or a hook directory is outside it"
+        },
         500: {"description": "Saved credentials or certificate files are unreadable"},
         502: {"description": "The DNS plugin or Certbot failed"},
     },
@@ -2397,6 +2422,8 @@ class DestinationInput(BaseModel):
             "connection's host key is not trusted yet"
         },
         422: {"description": "A remote copy needs a connection and a directory on that machine"},
+        500: {"description": "A certificate file to copy is missing"},
+        502: {"description": "The remote machine could not be reached or refused the login"},
     },
 )
 async def change_destination(certificate_id: int, data: DestinationInput):
@@ -2494,13 +2521,6 @@ def check_hook_target(data: HookInput) -> None:
         raise HTTPException(409, COMMANDS_OFF)
 
 
-HOOK_ERRORS: dict[int | str, dict[str, Any]] = {
-    404: {"description": "The certificate, hook or remote connection does not exist"},
-    409: {"description": "The host key is not trusted yet, or remote commands are switched off"},
-    422: {"description": "A local directory is outside the mounted deployment directory"},
-}
-
-
 @app.get(
     "/api/certificates/{certificate_id}/hooks",
     responses={404: {"description": MANAGED_CERTIFICATE_NOT_FOUND}},
@@ -2519,7 +2539,14 @@ def list_hooks(certificate_id: int):
 @app.post(
     "/api/certificates/{certificate_id}/hooks",
     status_code=201,
-    responses={**HOOK_ERRORS, 409: {"description": "Too many hooks, or a hook can't run yet"}},
+    responses={
+        404: {"description": "The certificate or remote connection does not exist"},
+        409: {
+            "description": "Too many hooks, the host key is not trusted yet, "
+            "or remote commands are switched off"
+        },
+        422: {"description": "The hook is incomplete, or its directory is outside the mount"},
+    },
 )
 def create_hook(certificate_id: int, data: HookInput):
     """Adds a step that runs after every issue and renewal of a managed certificate."""
@@ -2556,7 +2583,16 @@ def create_hook(certificate_id: int, data: HookInput):
     return get_hook(row["id"])
 
 
-@app.put("/api/hooks/{hook_id}", responses=HOOK_ERRORS)
+@app.put(
+    "/api/hooks/{hook_id}",
+    responses={
+        404: {"description": "The hook or remote connection does not exist"},
+        409: {
+            "description": "The host key is not trusted yet, or remote commands are switched off"
+        },
+        422: {"description": "The hook is incomplete, or its directory is outside the mount"},
+    },
+)
 def update_hook(hook_id: int, data: HookInput):
     check_hook_target(data)
     with db() as connection:
@@ -2593,7 +2629,18 @@ def delete_hook(hook_id: int):
     return {"status": "deleted"}
 
 
-@app.post("/api/hooks/{hook_id}/run", responses={404: {"description": HOOK_NOT_FOUND}})
+@app.post(
+    "/api/hooks/{hook_id}/run",
+    responses={
+        404: {"description": HOOK_NOT_FOUND},
+        409: {
+            "description": "The host key is not trusted yet, or remote commands are switched off"
+        },
+        422: {"description": "A directory is outside the mounted deployment directory"},
+        500: {"description": "A certificate file is missing"},
+        502: {"description": "The remote machine could not be reached, or its command failed"},
+    },
+)
 def run_hook(hook_id: int):
     """Runs one hook now, whether or not it is enabled, and says how it went."""
     hook = get_hook(hook_id)
@@ -2614,6 +2661,10 @@ class RenewManyInput(BaseModel):
         404: {"description": "The DNS provider does not exist"},
         409: {"description": "The DNS provider is disabled"},
         422: {"description": "No account email is saved in the settings"},
+        500: {
+            "description": "A certificate file to copy is missing; reported for that certificate"
+        },
+        502: {"description": "Certbot or a remote machine failed; reported for that certificate"},
     },
 )
 async def renew_many(data: RenewManyInput):

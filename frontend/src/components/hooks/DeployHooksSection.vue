@@ -48,16 +48,16 @@ async function load() {
 onMounted(load);
 watch(() => props.certificateId, load);
 
-const statusTone = (hook: DeployHook) =>
-  hook.last_status === "ok" ? "success" : hook.last_status === "failed" ? "danger" : "neutral";
-const statusLabel = (hook: DeployHook) =>
-  !hook.enabled
-    ? "Paused"
-    : hook.last_status === "ok"
-      ? "Worked"
-      : hook.last_status === "failed"
-        ? "Failed"
-        : "Not run yet";
+function statusTone(hook: DeployHook) {
+  if (hook.last_status === "ok") return "success";
+  return hook.last_status === "failed" ? "danger" : "neutral";
+}
+
+function statusLabel(hook: DeployHook) {
+  if (!hook.enabled) return "Paused";
+  if (hook.last_status === "ok") return "Worked";
+  return hook.last_status === "failed" ? "Failed" : "Not run yet";
+}
 const lastRun = (hook: DeployHook) =>
   hook.last_run_at
     ? `Last run ${formattedDate(hook.last_run_at)}: ${hook.last_detail ?? ""}`

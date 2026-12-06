@@ -81,3 +81,30 @@ def test_hooks_stop_when_the_certificate_is_no_longer_managed(
     assert client.get(f"/api/certificates/{managed}/hooks", headers=auth()).status_code == 404
     with db() as connection:
         assert connection.execute("SELECT COUNT(*) AS n FROM deploy_hooks").fetchone()["n"] == 1
+
+
+def test_a_directory_that_cannot_be_listed_is_reported(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(application, "CERTIFICATES_DIR", tmp_path)
+
+    def refuse(self):
+        raise PermissionError("no access")
+
+    monkeypatch.setattr(application.Path, "iterdir", refuse)
+    response = browse(client, path=str(tmp_path))
+    assert response.status_code == 422
+    assert response.json()["detail"] == "The selected directory is not readable"
+
+
+def test_only_certificate_and_key_files_are_listed_with_the_folders(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(application, "CERTIFICATES_DIR", tmp_path)
+    (tmp_path / "site").mkdir()
+    for name in ("a.pem", "b.CRT", "c.cer", "d.key", "notes.txt", "e"):
+        (tmp_path / name).write_text("x")
+    response = browse(client, path=str(tmp_path))
+    assert [entry["name"] for entry in response.json()["entries"]] == [
+        "site",
+        "a.pem",
+        "b.CRT",
+        "c.cer",
+        "d.key",
+    ]

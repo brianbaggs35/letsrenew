@@ -18,6 +18,23 @@ import type {
   ImportOutcome,
 } from "@/lib/types";
 
+/** Runs a request and reports a refusal in a toast; returns null when it was refused. */
+async function attempt<T>(call: () => Promise<T>): Promise<T | null> {
+  try {
+    return await call();
+  } catch (reason) {
+    toast.error(errorMessage(reason));
+    return null;
+  }
+}
+
+function reportHooks(hooks: HookResult[] | undefined) {
+  const failed = hooks?.filter((hook) => hook.status === "failed") ?? [];
+  if (failed.length) {
+    toast.error(`${failed.length} of ${hooks?.length} hooks failed: ${failed[0].detail}`);
+  }
+}
+
 /** The certificates, DNS providers and provider catalog, and the actions that change them. */
 export function useWorkspace(session: Session) {
   const certificates = ref<Certificate[]>([]);
@@ -87,23 +104,6 @@ export function useWorkspace(session: Session) {
         `&purpose=${purpose}` +
         (remoteConnectionId ? `&remote_connection_id=${remoteConnectionId}` : ""),
     );
-
-  /** Runs a request and reports a refusal in a toast; returns null when it was refused. */
-  async function attempt<T>(call: () => Promise<T>): Promise<T | null> {
-    try {
-      return await call();
-    } catch (reason) {
-      toast.error(errorMessage(reason));
-      return null;
-    }
-  }
-
-  function reportHooks(hooks: HookResult[] | undefined) {
-    const failed = hooks?.filter((hook) => hook.status === "failed") ?? [];
-    if (failed.length) {
-      toast.error(`${failed.length} of ${hooks?.length} hooks failed: ${failed[0].detail}`);
-    }
-  }
 
   return {
     session,
