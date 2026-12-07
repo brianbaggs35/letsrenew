@@ -3,6 +3,7 @@
 ## 1.0.9
 
 - Update the application version to 1.0.9 (LR-57).
+- Browsing and scanning a remote machine, such as OPNsense, no longer ends in "SSH connection timed out" when the machine is just slow to log in to or has no working SFTP. Logging in is given up to a minute (it was 15 seconds) and these requests now wait up to four minutes through nginx. A machine whose SFTP does not start, such as one whose login shell is a menu, is browsed, read and written with ordinary commands instead, so tracking its certificates and copying renewed ones to it still work. **Test connection** says whether SFTP or commands are used and how long the login took, a failed folder listing stays on screen with a **Try again** button, and each kind of failure (slow, refused, wrong login, name not found) says what to check (LR-58).
 
 ## 1.0.8
 

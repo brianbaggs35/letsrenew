@@ -269,12 +269,16 @@ export function useWorkspace(session: Session) {
      */
     testRemoteConnection: async (id: number, trustFingerprint?: string) => {
       try {
-        const result = await session.api<{ status: "ok" } | HostKeyPrompt>(
-          `/api/remote-connections/${id}/test`,
-          { method: "POST", body: JSON.stringify({ trust_fingerprint: trustFingerprint ?? null }) },
-        );
+        const result = await session.api<
+          { status: "ok"; message?: string; file_access?: "sftp" | "commands" } | HostKeyPrompt
+        >(`/api/remote-connections/${id}/test`, {
+          method: "POST",
+          body: JSON.stringify({ trust_fingerprint: trustFingerprint ?? null }),
+        });
         if (result.status !== "ok") return result;
-        toast.success("Connected: the login and SFTP both work, and the host key is trusted.");
+        toast.success(
+          result.message ?? "Connected: the login and SFTP both work, and the host key is trusted.",
+        );
         await load();
         return true;
       } catch (reason) {

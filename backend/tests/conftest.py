@@ -43,6 +43,18 @@ def remote(tmp_path):
 
 
 @pytest.fixture
+def shell_only_remote(tmp_path):
+    """A machine with no SFTP that runs commands with a real shell; its paths are real paths."""
+    from ssh_stub import RemoteMachine
+
+    files = tmp_path / "shell-files"
+    files.mkdir()
+    machine = RemoteMachine(files, paramiko.ECDSAKey.generate(), sftp=False, real_shell=True)
+    yield machine
+    machine.close()
+
+
+@pytest.fixture
 def deploy_dir(tmp_path, monkeypatch):
     """The mounted deployment directory."""
     import app as application

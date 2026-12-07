@@ -414,6 +414,42 @@ describe("Certificates index and certificate page", () => {
     wrapper.unmount();
   });
 
+  it("keeps a failed browse on screen and tries it again", async () => {
+    let attempts = 0;
+    const { handlers } = install({ "/api/providers": providers });
+    handlers["GET /api/files/browse"] = () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return response({ detail: "SSH connection to OPNsense timed out." }, 502);
+      }
+      return response({
+        path: "/var/etc/acme-client",
+        parent: "/var/etc",
+        entries: [{ name: "certs", path: "/var/etc/acme-client/certs", is_directory: true }],
+      });
+    };
+    const wrapper = await mountApp("test-token", "/certificates/new");
+    await wrapper
+      .findAll("form")[1]
+      .findAll("button")
+      .find((button) => button.text() === "Browse")
+      ?.trigger("click");
+    await flushPromises();
+
+    const alert = document.body.querySelector('[role="dialog"] [role="alert"]');
+    expect(alert?.textContent).toContain("SSH connection to OPNsense timed out.");
+    const retry = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent?.trim() === "Try again",
+    );
+    retry?.click();
+    await flushPromises();
+
+    expect(document.body.querySelector('[role="alert"]')).toBeNull();
+    expect(document.body.textContent).toContain("certs");
+    expect(attempts).toBe(2);
+    wrapper.unmount();
+  });
+
   it("inspects and cancels adoption from a trusted remote certificate", async () => {
     const trusted = { ...remoteConnection, host_key_fingerprint: "SHA256:trusted" };
     const { fetchMock } = install({

@@ -33,7 +33,7 @@ def trust(client, connection_id):
         headers=auth(),
         json={"trust_fingerprint": first.json()["fingerprint"]},
     )
-    assert second.json() == {"status": "ok"}
+    assert second.json()["status"] == "ok"
     return first.json()
 
 
@@ -104,12 +104,13 @@ def test_a_new_host_key_must_be_confirmed_before_anything_is_sent(client, remote
     assert wrong["status"] == "untrusted_host_key"
 
     confirmed = client.post(url, headers=auth(), json={"trust_fingerprint": first["fingerprint"]})
-    assert confirmed.json() == {"status": "ok"}
+    assert confirmed.json()["status"] == "ok"
+    assert confirmed.json()["file_access"] == "sftp"
     summary = client.get("/api/remote-connections", headers=auth()).json()[0]
     assert summary["host_key_fingerprint"] == first["fingerprint"]
     assert summary["host_key_type"] == "ecdsa-sha2-nistp256"
     again = client.post(url, headers=auth(), json={}).json()
-    assert again == {"status": "ok"}
+    assert again["status"] == "ok"
 
 
 def test_key_authentication_with_a_pasted_key_a_passphrase_and_a_key_file(
@@ -175,7 +176,7 @@ def test_a_wrong_login_an_unreachable_host_and_a_changed_host_key_are_refused(cl
         json={"trust_fingerprint": fingerprint},
     )
     assert refused.status_code == 502
-    assert "SSH connection to wrong failed" in refused.json()["detail"]
+    assert "wrong refused the login" in refused.json()["detail"]
 
     connection_id = trusted_connection(client, remote)
     other = paramiko.ECDSAKey.generate()
