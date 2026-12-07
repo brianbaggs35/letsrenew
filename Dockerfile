@@ -11,7 +11,7 @@
 ARG WOLFI_BASE=cgr.dev/chainguard/wolfi-base@sha256:37b0731176b66bf79b928f00b7f0c650d18c633a862ac6b131eef58d2072e709
 ARG PYTHON_VERSION=3.14
 ARG POSTGRES_VERSION=18
-ARG UV_VERSION=0.13.12
+ARG UV_VERSION=0.13.13
 ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:93392e072927d7aa481d63dea2c8cafb33363806b5f4eee119d589483250b1f6
 
 # Every apk call goes through docker/apk-retry.sh: a package download that stalls on a CI

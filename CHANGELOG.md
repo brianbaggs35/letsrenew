@@ -5,6 +5,7 @@
 - Update the application version to 1.0.9 (LR-57).
 - Browsing and scanning a remote machine, such as OPNsense, no longer ends in "SSH connection timed out" when the machine is just slow to log in to or has no working SFTP. Logging in is given up to a minute (it was 15 seconds) and these requests now wait up to four minutes through nginx. A machine whose SFTP does not start, such as one whose login shell is a menu, is browsed, read and written with ordinary commands instead, so tracking its certificates and copying renewed ones to it still work. **Test connection** says whether SFTP or commands are used and how long the login took, a failed folder listing stays on screen with a **Try again** button, and each kind of failure (slow, refused, wrong login, name not found) says what to check (LR-58).
 - Toast notifications follow the light and dark theme: in the dark theme they were drawn with a light background, because the toaster was never told the theme. It now follows the theme switch and the system preference (LR-56).
+- Update dependencies, except TypeScript, which stays on version 6: `@lucide/vue` 1.88, Prettier 3.10.2 and vue-tsc 3.4 with the other frontend packages that had patch releases, cryptography 51.0.1, FastAPI 0.165.2, httpx2 2.18 and the rest of the locked Python packages (idna, filelock, opentelemetry-api), and uv 0.13.13 in the Dockerfile (LR-59).
 
 ## 1.0.8
 
