@@ -8,10 +8,13 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "@lucide/vue";
+import { useTheme } from "@/composables/useTheme";
 import { cn } from "@/lib/utils";
 import { Toaster as Sonner } from "vue-sonner";
 
 const props = defineProps<ToasterProps>();
+// vue-sonner draws light toasts unless it is told the theme, so follow the app's own switch.
+const { theme } = useTheme();
 </script>
 
 <template>
@@ -24,6 +27,7 @@ const props = defineProps<ToasterProps>();
       '--border-radius': 'var(--radius)',
     }"
     v-bind="props"
+    :theme="props.theme ?? theme"
   >
     <template #success-icon>
       <CircleCheckIcon class="size-4" />

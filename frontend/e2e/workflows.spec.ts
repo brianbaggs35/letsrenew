@@ -971,6 +971,35 @@ test("theme follows the system preference until a choice is saved", async ({ pag
   await expect(page.getByRole("button", { name: "Switch to the dark theme" })).toBeVisible();
 });
 
+for (const scheme of ["light", "dark"] as const) {
+  test(`toasts are ${scheme} in the ${scheme} theme`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page, { remoteConnections: [remoteConnection()] });
+    await signIn(page);
+    await page.goto("/#/settings/remote-connections");
+    await page.getByRole("button", { name: "Edit Web 1" }).click();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    const toast = page
+      .locator("[data-sonner-toast]")
+      .filter({ hasText: "Remote connection saved" });
+    await expect(toast).toBeVisible();
+    await expect(page.locator("[data-sonner-toaster]")).toHaveAttribute(
+      "data-sonner-theme",
+      scheme,
+    );
+    // A dark toast has a dark background: its lightness is well below the page text's.
+    const lightness = await toast.evaluate((element) => {
+      const [red, green, blue] = getComputedStyle(element)
+        .backgroundColor.match(/[\d.]+/g)!
+        .slice(0, 3)
+        .map(Number);
+      return (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
+    });
+    if (scheme === "dark") expect(lightness).toBeLessThan(0.4);
+    else expect(lightness).toBeGreaterThan(0.6);
+  });
+}
+
 test("dashboard and details distinguish monitored remote and app-serving certificates", async ({
   page,
 }) => {
