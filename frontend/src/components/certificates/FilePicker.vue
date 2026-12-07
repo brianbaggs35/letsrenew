@@ -32,9 +32,12 @@ const model = defineModel<string>({ required: true });
 const open = ref(false);
 const result = ref<BrowseResult | null>(null);
 const loading = ref(false);
+// What went wrong and where, kept on screen (a toast fades) with a button to try again.
+const failure = ref<{ message: string; path: string } | null>(null);
 
 async function loadDirectory(path = "") {
   loading.value = true;
+  failure.value = null;
   try {
     result.value = await props.browse(
       path,
@@ -43,7 +46,8 @@ async function loadDirectory(path = "") {
       props.purpose ?? "certificate",
     );
   } catch (reason) {
-    toast.error(errorMessage(reason));
+    failure.value = { message: errorMessage(reason), path };
+    toast.error(failure.value.message);
   } finally {
     loading.value = false;
   }
@@ -92,8 +96,21 @@ function choose(entry?: BrowseResult["entries"][number]) {
           <code class="min-w-0 flex-1 truncate text-xs">{{ result?.path || "Loading..." }}</code>
         </div>
         <div class="max-h-80 min-h-40 overflow-y-auto p-2">
-          <div v-if="loading" class="flex h-36 items-center justify-center">
+          <div v-if="loading" class="flex h-36 flex-col items-center justify-center gap-2">
             <LoaderCircle class="size-5 animate-spin" />
+            <p v-if="remoteConnectionId" class="text-muted-foreground text-xs">
+              Connecting to the remote machine. A slow one can take up to a minute.
+            </p>
+          </div>
+          <div
+            v-else-if="failure"
+            class="flex flex-col items-center gap-3 py-8 text-center"
+            role="alert"
+          >
+            <p class="text-destructive text-sm break-words">{{ failure.message }}</p>
+            <Button type="button" variant="outline" size="sm" @click="loadDirectory(failure.path)">
+              Try again
+            </Button>
           </div>
           <div v-else-if="result && result.entries.length" class="grid gap-1">
             <button

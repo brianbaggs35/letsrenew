@@ -6,6 +6,7 @@ one public key, and speaks the same SFTP that OpenSSH does.
 
 import os
 import socket
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -18,9 +19,13 @@ USERNAME = "deploy"
 
 
 class StubServer(paramiko.ServerInterface):
-    def __init__(self, authorized_key: paramiko.PKey, commands: list[str]):
+    def __init__(
+        self, authorized_key: paramiko.PKey, commands: list[str], real_shell: bool = False
+    ):
         self.authorized_key = authorized_key
         self.commands = commands
+        # Runs every command with the test machine's own `sh`, like a normal login shell does.
+        self.real_shell = real_shell
 
     def check_channel_request(self, kind, chanid):
         return paramiko.OPEN_SUCCEEDED
@@ -29,6 +34,9 @@ class StubServer(paramiko.ServerInterface):
         """Records the command and answers it: output, then an exit status (1 if it says fail)."""
         text = command.decode()
         self.commands.append(text)
+        if self.real_shell:
+            threading.Thread(target=self.run_shell, args=(channel, text), daemon=True).start()
+            return True
 
         def finish():
             # The client's request is answered when this method returns; reply to it first.
@@ -43,6 +51,19 @@ class StubServer(paramiko.ServerInterface):
 
         threading.Thread(target=finish, daemon=True).start()
         return True
+
+    @staticmethod
+    def run_shell(channel, text):
+        time.sleep(0.05)
+        stdin = b""
+        if "cat >" in text:
+            # A command that reads its input gets everything up to the client's end of input.
+            while chunk := channel.recv(32768):
+                stdin += chunk
+        done = subprocess.run(["sh", "-c", text], input=stdin, capture_output=True, check=False)
+        channel.sendall(done.stdout)
+        channel.send_exit_status(done.returncode)
+        channel.close()
 
     def get_allowed_auths(self, username):
         return "password,publickey"
@@ -144,8 +165,17 @@ class StubSFTP(SFTPServerInterface):
 class RemoteMachine:
     """Listens on a free local port. `files` is the directory it exposes as its file system."""
 
-    def __init__(self, files: Path, authorized_key: paramiko.PKey):
+    def __init__(
+        self,
+        files: Path,
+        authorized_key: paramiko.PKey,
+        sftp: bool = True,
+        real_shell: bool = False,
+    ):
         self.files = files
+        # A machine without SFTP refuses the subsystem, as one whose login shell is a menu does.
+        self.sftp = sftp
+        self.real_shell = real_shell
         self.host_key = paramiko.ECDSAKey.generate()
         self.authorized_key = authorized_key
         self.socket = socket.socket()
@@ -171,10 +201,13 @@ class RemoteMachine:
     def handle(self, connection):
         transport = paramiko.Transport(connection)
         transport.add_server_key(self.host_key)
-        transport.set_subsystem_handler("sftp", SFTPServer, StubSFTP)
+        if self.sftp:
+            transport.set_subsystem_handler("sftp", SFTPServer, StubSFTP)
         self.transports.append(transport)
         try:
-            transport.start_server(server=StubServer(self.authorized_key, self.commands))
+            transport.start_server(
+                server=StubServer(self.authorized_key, self.commands, self.real_shell)
+            )
         except (paramiko.SSHException, OSError, EOFError):
             # A client that only reads the host key hangs up before the login.
             transport.close()

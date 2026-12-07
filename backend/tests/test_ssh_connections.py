@@ -86,7 +86,7 @@ def test_testing_a_connection_always_logs_in_again(client, remote):
     before = logins(remote)
 
     outcome = client.post(f"/api/remote-connections/{connection_id}/test", headers=auth(), json={})
-    assert outcome.json() == {"status": "ok"}
+    assert outcome.json()["status"] == "ok"
 
     assert logins(remote) - before == 1
     assert not ssh_connections._sessions
@@ -155,7 +155,7 @@ def test_an_unavailable_machine_is_reported_with_its_name(client, remote, monkey
 
     response = browse(client, connection_id)
     assert response.status_code == 502
-    assert response.json()["detail"].startswith("SSH connection to web-1 failed")
+    assert response.json()["detail"].startswith("SSH connection to web-1 was refused")
 
 
 def test_idle_connections_are_closed_and_busy_ones_are_not(client, remote):

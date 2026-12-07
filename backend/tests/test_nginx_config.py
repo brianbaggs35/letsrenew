@@ -47,6 +47,32 @@ def test_other_requests_keep_the_short_timeout(path):
     assert not long_timeout_pattern().match(path)
 
 
+def remote_timeout_pattern() -> re.Pattern[str]:
+    for pattern, body in location_blocks():
+        if "proxy_read_timeout 240s;" in body:
+            return re.compile(pattern)
+    raise AssertionError("No location gives the remote requests a longer timeout")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/files/browse",
+        "/api/certificates/browse",
+        "/api/certificates/discover",
+        "/api/certificates/inspect",
+        "/api/certificates/import",
+        "/api/certificates/import-many",
+        f"/api/certificates/{uuid.uuid4()}/check",
+        "/api/hooks/7/run",
+        "/api/remote-connections/3/test",
+    ],
+)
+def test_requests_that_log_in_over_ssh_wait_longer(path):
+    assert remote_timeout_pattern().match(path)
+    assert not long_timeout_pattern().match(path)
+
+
 def test_a_pattern_with_braces_is_quoted():
     """nginx reads an unquoted `{` as the start of a block and refuses to start."""
     for line in CONFIG.read_text().splitlines():

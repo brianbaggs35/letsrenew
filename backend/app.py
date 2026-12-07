@@ -10,6 +10,7 @@ import platform
 import posixpath
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import sqlite3
@@ -21,6 +22,7 @@ import threading
 import time
 import urllib.request
 import uuid
+import weakref
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
@@ -39,6 +41,8 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from paramiko.hostkeys import HostKeyEntry
+from paramiko.sftp import SFTPError
+from paramiko.ssh_exception import NoValidConnectionsError
 from psycopg import sql
 from psycopg.rows import DictRow, dict_row
 from pydantic import BaseModel, Field, model_validator
@@ -83,8 +87,17 @@ MAX_LOG_PAGE_SIZE = 500
 MAX_ROW_ID = 2**63 - 1
 REMOTE_NOT_FOUND = "Remote connection not found"
 PASSKEY_AUTHENTICATION_FAILED = "Passkey authentication failed"
-# Connecting, the banner and the login each get this long.
-SSH_TIMEOUT = 15
+# Reaching the machine, its greeting and its login each get this long. Logins are the slow part
+# on firewalls and routers, which often look up the name of every client before they answer.
+SSH_CONNECT_TIMEOUT = 20
+SSH_BANNER_TIMEOUT = 30
+SSH_AUTH_TIMEOUT = 60
+# SFTP either starts at once or not at all; a machine that stays quiet has no working SFTP.
+SFTP_START_TIMEOUT = 10
+# A login that took longer than this gets a hint about slow logins.
+SLOW_LOGIN_SECONDS = 5
+# The most a command-based directory listing or file read takes in.
+SHELL_OUTPUT_LIMIT = 4_000_000
 # One SFTP request or command read; a machine that stops answering fails instead of hanging.
 SSH_OPERATION_TIMEOUT = 30
 # Keeps a quiet connection alive through firewalls and notices a machine that has gone away.
@@ -1073,10 +1086,10 @@ def stored_host_key(row: DictRow) -> paramiko.PKey | None:
 
 def fetch_host_key(host: str, port: int) -> paramiko.PKey:
     try:
-        with socket.create_connection((host, port), timeout=SSH_TIMEOUT) as sock:
+        with socket.create_connection((host, port), timeout=SSH_CONNECT_TIMEOUT) as sock:
             transport = paramiko.Transport(sock)
             try:
-                transport.start_client(timeout=SSH_TIMEOUT)
+                transport.start_client(timeout=SSH_BANNER_TIMEOUT)
                 return transport.get_remote_server_key()
             finally:
                 transport.close()
@@ -1171,12 +1184,32 @@ def private_key_for(row: DictRow, secrets: dict[str, Any]) -> paramiko.PKey:
     return parse_private_key(resolve_key_file(row["key_path"]).read_text(), passphrase)
 
 
+TOO_SLOW_HINT = (
+    "The machine answered too slowly; try again, or check the machine and the network between "
+    "you. If it keeps happening, use Test connection under Settings > Remote connections to see "
+    "how long the login takes. A machine that looks up the name of each client before it lets "
+    "them in (OpenSSH's UseDNS) is slow to log in to: turn that off there"
+)
+
+
 def ssh_failure(name: str, exc: Exception) -> str:
-    """What the person is told when a connection fails, with a hint when it only ran out of time."""
-    if isinstance(exc, TimeoutError):
+    """What the person is told when a connection fails, with a hint about what to check."""
+    reason = str(exc).lower()
+    if isinstance(exc, TimeoutError) or "timeout" in reason or "banner" in reason:
+        return f"SSH connection to {name} timed out. {TOO_SLOW_HINT}"
+    if isinstance(exc, paramiko.AuthenticationException):
         return (
-            f"SSH connection to {name} timed out. The machine answered too slowly; "
-            "try again, or check the machine and the network between you"
+            f"{name} refused the login. Check the username and the password or key, and that "
+            "the machine lets this user sign in over SSH (on OPNsense, System > Settings > "
+            "Administration > Secure Shell: permit root login or use an administrator, and "
+            "allow password or key login)"
+        )
+    if isinstance(exc, socket.gaierror):
+        return f"SSH connection to {name} failed: the machine's name could not be found"
+    if isinstance(exc, (ConnectionRefusedError, NoValidConnectionsError)):
+        return (
+            f"SSH connection to {name} was refused ({exc}). Check that SSH is switched on, "
+            "that the port is right and that a firewall lets this machine reach it"
         )
     return f"SSH connection to {name} failed: {exc}"
 
@@ -1338,9 +1371,9 @@ def open_ssh_client(row: DictRow) -> paramiko.SSHClient:
         "hostname": row["host"],
         "port": row["port"],
         "username": row["username"],
-        "timeout": SSH_TIMEOUT,
-        "banner_timeout": SSH_TIMEOUT,
-        "auth_timeout": SSH_TIMEOUT,
+        "timeout": SSH_CONNECT_TIMEOUT,
+        "banner_timeout": SSH_BANNER_TIMEOUT,
+        "auth_timeout": SSH_AUTH_TIMEOUT,
         "allow_agent": False,
         "look_for_keys": False,
     }
@@ -1374,14 +1407,189 @@ def ssh_session(row: DictRow, reuse: bool = True) -> Iterator[paramiko.SSHClient
         raise HTTPException(502, ssh_failure(row["name"], exc)) from exc
 
 
-def open_sftp(client: paramiko.SSHClient, timeout: float = SSH_OPERATION_TIMEOUT):
-    """An SFTP channel whose requests give up after `timeout` seconds instead of hanging."""
-    sftp = client.open_sftp()
-    cast(paramiko.Channel, sftp.get_channel()).settimeout(timeout)
+SHELL_LIST = (
+    'cd -- "$1" || exit 3; for f in .* *; do case "$f" in .|..) continue;; esac; '
+    '[ -e "$f" ] || [ -L "$f" ] || continue; if [ -d "$f" ]; then t=d; else t=f; fi; '
+    'printf "%s\\0%s\\0" "$t" "$f"; done'
+)
+SHELL_KIND = 'if [ -d "$1" ]; then echo d; elif [ -e "$1" ]; then echo f; else exit 3; fi'
+SHELL_READ = '[ -f "$1" ] || exit 3; head -c "$2" < "$1"'
+SHELL_WRITE = 'umask 077; cat > "$1" || exit 1; chmod "$2" "$1"'
+
+
+class ShellFile:
+    """A remote file read or written with commands. A written file is sent when it is closed."""
+
+    def __init__(self, files: "ShellFiles", path: str, writing: bool):
+        self.files = files
+        self.path = path
+        self.writing = writing
+        self.mode = 0o600
+        self.written = bytearray()
+        if writing:
+            files.pending[path] = self
+
+    def read(self, size: int = SHELL_OUTPUT_LIMIT) -> bytes:
+        return self.files.read_file(self.path, size)
+
+    def write(self, data: bytes) -> None:
+        self.written.extend(data)
+
+    def close(self) -> None:
+        if self.writing:
+            self.writing = False
+            self.files.pending.pop(self.path, None)
+            self.files.run(
+                SHELL_WRITE, self.path, format(self.mode, "o"), stdin=bytes(self.written)
+            )
+
+    def __enter__(self) -> "ShellFile":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+
+class ShellFiles:
+    """The few file calls the app makes, done with ordinary commands.
+
+    Some machines have no working SFTP: the subsystem is switched off, or the user's login shell
+    is a menu (OPNsense's console menu is one) that swallows it. `ls`-style commands still run
+    there, so browsing, reading and copying certificates keep working. Every command is a fixed
+    script that gets its paths as arguments, never pasted into the script.
+    """
+
+    def __init__(self, client: paramiko.SSHClient, timeout: float = SSH_OPERATION_TIMEOUT):
+        self.client = client
+        self.timeout = timeout
+        self.pending: dict[str, ShellFile] = {}
+
+    def run(self, script: str, *arguments: str, stdin: bytes | None = None) -> bytes:
+        """Runs a script with `sh`. Returns its output, or raises OSError when it fails."""
+        command = shlex.join(["sh", "-c", f"exec 2>/dev/null; {script}", "sh", *arguments])
+        transport = self.client.get_transport()
+        if transport is None:
+            raise paramiko.SSHException("the connection is closed")
+        channel = transport.open_session(timeout=self.timeout)
+        channel.settimeout(self.timeout)
+        try:
+            channel.exec_command(command)  # nosec B601
+            if stdin is not None:
+                channel.sendall(stdin)
+                channel.shutdown_write()
+            output = bytearray()
+            while len(output) < SHELL_OUTPUT_LIMIT and (chunk := channel.recv(32768)):
+                output.extend(chunk)
+            if not channel.status_event.wait(self.timeout):
+                raise TimeoutError("the command did not report how it ended")
+            status = channel.recv_exit_status()
+        finally:
+            # The connection is shared, so a channel left open would pile up on it.
+            channel.close()
+        if status:
+            raise FileNotFoundError(status, "the command failed", arguments[0] if arguments else "")
+        return bytes(output)
+
+    def check(self) -> None:
+        """Makes sure commands run here, and not a menu or a locked-down shell."""
+        if self.run("echo ok").strip() != b"ok":
+            raise paramiko.SSHException("commands do not run as expected")
+
+    def normalize(self, path: str) -> str:
+        return self.run('cd -- "$1" && pwd -P', path).decode("utf-8", "replace").rstrip("\n")
+
+    def listdir_attr(self, path: str) -> list[paramiko.SFTPAttributes]:
+        parts = self.run(SHELL_LIST, path).split(b"\0")
+        attributes = []
+        for kind, name in zip(parts[0::2], parts[1::2], strict=False):
+            attribute = paramiko.SFTPAttributes()
+            attribute.filename = name.decode("utf-8", "replace")
+            attribute.st_mode = (stat.S_IFDIR | 0o755) if kind == b"d" else (stat.S_IFREG | 0o644)
+            attributes.append(attribute)
+        return attributes
+
+    def stat(self, path: str) -> paramiko.SFTPAttributes:
+        attribute = paramiko.SFTPAttributes()
+        directory = self.run(SHELL_KIND, path).strip() == b"d"
+        attribute.st_mode = (stat.S_IFDIR | 0o755) if directory else (stat.S_IFREG | 0o644)
+        return attribute
+
+    def read_file(self, path: str, size: int) -> bytes:
+        return self.run(SHELL_READ, path, str(size))
+
+    def open(self, path: str, mode: str = "rb") -> ShellFile:
+        return ShellFile(self, path, writing="w" in mode)
+
+    def chmod(self, path: str, mode: int) -> None:
+        if path in self.pending:
+            self.pending[path].mode = mode
+        else:
+            self.run('chmod "$2" "$1"', path, format(mode, "o"))
+
+    def mkdir(self, path: str, mode: int = 0o777) -> None:
+        self.run('mkdir -m "$2" -- "$1"', path, format(mode, "o"))
+
+    def posix_rename(self, source: str, destination: str) -> None:
+        self.run('mv -f -- "$1" "$2"', source, destination)
+
+    def symlink(self, target: str, path: str) -> None:
+        self.run('ln -s -- "$1" "$2"', target, path)
+
+    def close(self) -> None:
+        """Nothing stays open: each command has a channel of its own."""
+
+    def __enter__(self) -> "ShellFiles":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+
+RemoteFiles = paramiko.SFTPClient | ShellFiles
+# Connections whose machine has no working SFTP, so its files are reached with commands.
+without_sftp: "weakref.WeakSet[paramiko.SSHClient]" = weakref.WeakSet()
+SFTP_FAILURES = (paramiko.SSHException, SFTPError, EOFError, TimeoutError)
+
+
+def start_sftp(client: paramiko.SSHClient, timeout: float) -> paramiko.SFTPClient:
+    """An SFTP channel that gives up quickly if the machine never starts SFTP."""
+    transport = client.get_transport()
+    if transport is None:
+        raise paramiko.SSHException("the connection is closed")
+    channel = transport.open_session(timeout=SFTP_START_TIMEOUT)
+    channel.settimeout(SFTP_START_TIMEOUT)
+    try:
+        channel.invoke_subsystem("sftp")
+        sftp = paramiko.SFTPClient(channel)
+    except BaseException:
+        channel.close()
+        raise
+    # Requests after the handshake may take longer, but still give up instead of hanging.
+    channel.settimeout(timeout)
     return sftp
 
 
-def make_remote_directories(sftp: paramiko.SFTPClient, directory: str) -> None:
+def open_sftp(client: paramiko.SSHClient, timeout: float = SSH_OPERATION_TIMEOUT) -> RemoteFiles:
+    """File access to the machine: SFTP, or commands when it has no working SFTP."""
+    if client not in without_sftp:
+        try:
+            return start_sftp(client, timeout)
+        except SFTP_FAILURES as sftp_failure:
+            files = ShellFiles(client, timeout)
+            try:
+                files.check()
+            except (*SFTP_FAILURES, OSError) as shell_failure:
+                raise paramiko.SSHException(
+                    f"SFTP does not work on the machine ({sftp_failure or 'no answer'}) and it "
+                    f"would not run commands either ({shell_failure or 'no answer'}). Switch "
+                    "SFTP on, or give this user a normal login shell such as /bin/sh"
+                ) from sftp_failure
+            without_sftp.add(client)
+            return files
+    return ShellFiles(client, timeout)
+
+
+def make_remote_directories(sftp: RemoteFiles, directory: str) -> None:
     current = ""
     for part in directory.strip("/").split("/"):
         current = f"{current}/{part}"
@@ -2426,14 +2634,14 @@ def browse_local_directory(
 
 
 def list_remote_directory(
-    sftp: paramiko.SFTPClient, path: str
+    sftp: RemoteFiles, path: str
 ) -> tuple[str, list[paramiko.SFTPAttributes]]:
     normalized = sftp.normalize(path)
     return normalized, sftp.listdir_attr(normalized)
 
 
 def open_remote_directory(
-    sftp: paramiko.SFTPClient, candidates: list[str]
+    sftp: RemoteFiles, candidates: list[str]
 ) -> tuple[str, list[paramiko.SFTPAttributes]]:
     """Lists the first of the candidate directories that can be read; the last must be."""
     for candidate in candidates[:-1]:
@@ -2922,9 +3130,9 @@ class RemoteScanner:
         self.client = client
         self._local = threading.local()
         self._lock = threading.Lock()
-        self._channels: list[paramiko.SFTPClient] = []
+        self._channels: list[RemoteFiles] = []
 
-    def sftp(self) -> paramiko.SFTPClient:
+    def sftp(self) -> RemoteFiles:
         channel = getattr(self._local, "sftp", None)
         if channel is None:
             channel = open_sftp(self.client, SCAN_REQUEST_TIMEOUT)
@@ -4027,6 +4235,24 @@ class TrustInput(BaseModel):
     trust_fingerprint: str | None = Field(default=None, max_length=100)
 
 
+def test_summary(file_access: str, login_seconds: float) -> str:
+    """What a good connection test tells the person, including what is slow or different."""
+    if file_access == "sftp":
+        text = f"Connected: the login ({login_seconds} s) and SFTP both work."
+    else:
+        text = (
+            f"Connected, the login took {login_seconds} s. This machine has no working SFTP, so "
+            "files are browsed, read and copied with ordinary commands instead, which works the "
+            "same for certificates."
+        )
+    if login_seconds > SLOW_LOGIN_SECONDS:
+        text += (
+            " The login is slow; a machine that looks up the name of each client (OpenSSH's "
+            "UseDNS) does that. Turning it off there makes browsing quicker."
+        )
+    return f"{text} The host key is trusted."
+
+
 @app.post(
     "/api/remote-connections/{connection_id}/test",
     responses={
@@ -4059,9 +4285,18 @@ def try_remote_connection(connection_id: int, data: TrustInput):
                 (f"{key.get_name()} {key.get_base64()}", connection_id),
             )
         row = load_remote_connection(connection_id)
-    with ssh_session(row, reuse=False) as client, open_sftp(client) as sftp:
-        sftp.normalize(".")
-    return {"status": "ok"}
+    started = time.monotonic()
+    with ssh_session(row, reuse=False) as client:
+        login_seconds = round(time.monotonic() - started, 1)
+        with open_sftp(client) as files:
+            files.normalize(".")
+            file_access = "commands" if isinstance(files, ShellFiles) else "sftp"
+    return {
+        "status": "ok",
+        "file_access": file_access,
+        "login_seconds": login_seconds,
+        "message": test_summary(file_access, login_seconds),
+    }
 
 
 @app.delete(

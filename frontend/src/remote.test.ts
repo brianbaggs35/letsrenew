@@ -167,6 +167,17 @@ describe("Remote certificates", () => {
     );
     expect(wrapper.text()).toContain("Host key trusted");
 
+    handlers["POST /api/remote-connections/7/test"] = {
+      status: "ok",
+      file_access: "commands",
+      message: "Connected, the login took 2.1 s. This machine has no working SFTP.",
+    };
+    await button("Test connection")?.trigger("click");
+    await flushPromises();
+    expect(toast.success).toHaveBeenCalledWith(
+      "Connected, the login took 2.1 s. This machine has no working SFTP.",
+    );
+
     handlers["DELETE /api/remote-connections/7/host-key"] = {};
     handlers["/api/remote-connections"] = [remoteConnection];
     await wrapper.get('button[aria-label="Forget the host key of Web 1"]').trigger("click");
