@@ -169,8 +169,9 @@ def test_shell_files_do_the_rest_of_what_sftp_does(client, shell_only_remote):
         assert (root / "two").exists()
         with files.open(str(root / "two"), "rb") as handle:
             assert handle.read(10) == b"1"
+        missing = files.open(str(root / "nothing"), "rb")
         with pytest.raises(FileNotFoundError):
-            files.open(str(root / "nothing"), "rb").read()
+            missing.read()
         files.close()
 
 
