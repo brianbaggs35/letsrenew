@@ -8,6 +8,10 @@
 - Add a Playwright spec that adds a mock remote machine (a real SSH and SFTP server started by the test run), trusts its host key and browses its certificate folders in the UI, and one that checks the message for a machine nothing answers on (LR-60).
 - A remote connection can use a key file from your `~/.ssh`: `make up` now offers that folder (read-only) when it makes `.env`, or adds it to one that has no `SSH_KEYS_HOST_PATH` and no keys in `./data/ssh-keys`, so **Key file** lists the keys you already have instead of an empty folder. The form says whether the chosen key is protected by a passphrase, `GET /api/ssh-keys` now also lists the protected ones (`encrypted`), and pasting a key still works (LR-61).
 - The ESLint configuration is now TypeScript (`eslint.config.ts`, loaded with `jiti` and type-checked with the rest of the web app) instead of JavaScript (LR-26).
+- Update every dependency that had a newer version, except TypeScript, which stays on 6 until 7 can be adopted (LR-63):
+  - Backend: certbot and acme 5.11.0, FastAPI 0.166.0, uvicorn 0.56.0 with uvloop 0.24.0, pip 26.3.1, psycopg 3.3.10, httpx2 and httpcore2 2.18.1 (development), and the locked filelock 4.4.2 and platformdirs 4.14.10.
+  - Web app: `@lucide/vue` 1.89.0, `eslint-config-prettier` 10.2.0, `typescript-eslint` 8.75.0, Vite 8.4.2 with Rolldown 1.4.0, and the locked `@babel/*` 7.29.18 and 8.1.6, `@tanstack/vue-virtual` 3.13.59, `ws` 8.23.2, `glob`, `lru-cache`, `minimatch`, `caniuse-lite` and `electron-to-chromium`.
+  - Dockerfile: the uv helper is already the latest (0.13.13); the Chainguard base image digests could not be checked from the build machine and are left to Dependabot.
 
 ## 1.0.9
 
