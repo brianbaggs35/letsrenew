@@ -207,6 +207,7 @@ def test_a_machine_that_cannot_be_reached_is_not_trusted_blindly(client, closed_
 
 def test_fetching_a_host_key_names_a_stalled_key_exchange(odd_machine, monkeypatch):
     monkeypatch.setattr(application, "SSH_HANDSHAKE_TIMEOUT", 1)
+    port = odd_machine(b"SSH-2.0-Stalling\r\n")
     with pytest.raises(HTTPException) as failure:
-        application.fetch_host_key("127.0.0.1", odd_machine(b"SSH-2.0-Stalling\r\n"))
+        application.fetch_host_key("127.0.0.1", port)
     assert "key exchange did not finish" in str(failure.value.detail)

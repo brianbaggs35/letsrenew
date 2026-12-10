@@ -16,7 +16,7 @@ async function signIn(page: Page) {
 async function addConnection(page: Page, name: string, port: string) {
   await page.goto("/#/settings/remote-connections");
   await page.getByLabel("Name", { exact: true }).fill(name);
-  await page.getByLabel("Host").fill("127.0.0.1");
+  await page.getByLabel("Host", { exact: true }).fill("127.0.0.1");
   await page.getByLabel("SSH port").fill(port);
   await page.getByLabel("Username").fill("deploy");
   await page.getByLabel("Sign in with").selectOption("password");
@@ -28,11 +28,11 @@ async function addConnection(page: Page, name: string, port: string) {
 
 async function removeConnection(page: Page, name: string) {
   await page.goto("/#/settings/remote-connections");
-  await page
-    .locator("article")
-    .filter({ hasText: name })
-    .getByRole("button", { name: `Delete ${name}` })
-    .click();
+  const row = page.locator("article").filter({ hasText: name });
+  // A test that failed before the connection was saved has nothing to remove, and must report
+  // its own failure rather than hang here.
+  if ((await row.count()) === 0) return;
+  await row.getByRole("button", { name: `Delete ${name}` }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete connection" }).click();
   await expect(page.getByText("Remote connection removed.").first()).toBeVisible();
 }
