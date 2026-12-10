@@ -365,7 +365,9 @@ async function mockApi(page: Page, options: MockOptions = {}) {
       certificates = certificates.filter((item) => item.id !== id);
       await route.fulfill({ json: {} });
     } else if (method === "GET" && path === "/api/ssh-keys") {
-      await route.fulfill({ json: { directory: "/ssh-keys", files: options.keyFiles ?? [] } });
+      await route.fulfill({
+        json: { directory: "/ssh-keys", files: options.keyFiles ?? [], encrypted: [] },
+      });
     } else if (method === "POST" && path === "/api/remote-connections") {
       const created = JSON.parse(body ?? "{}") as RemoteConnection;
       remoteConnections = [...remoteConnections, remoteConnection({ ...created, id: 21 })];
@@ -1471,7 +1473,7 @@ test("choose a private key file from the mounted key folder", async ({ page }) =
   await page.setViewportSize({ width: 390, height: 900 });
   await signIn(page);
   await page.goto("/#/settings/remote-connections");
-  await expect(page.getByText("Keys found in /ssh-keys")).toBeVisible();
+  await expect(page.getByText("Private keys found in /ssh-keys")).toBeVisible();
 
   await page.getByLabel("Name", { exact: true }).fill("Host key file");
   await page.getByLabel("Host", { exact: true }).fill("host.example.com");

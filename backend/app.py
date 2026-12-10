@@ -1239,6 +1239,33 @@ def looks_like_private_key(path: Path) -> bool:
     return first_line.startswith(b"-----BEGIN") and b"PRIVATE KEY" in first_line
 
 
+OPENSSH_KEY_MAGIC = b"openssh-key-v1\0"
+
+
+def key_is_encrypted(path: Path) -> bool:
+    """Whether a private key file is protected by a passphrase, judged from its header only."""
+    try:
+        text = path.read_bytes()[:4096]
+    except OSError:
+        return False
+    if b"ENCRYPTED" in text:
+        # Old PEM keys (Proc-Type: 4,ENCRYPTED) and PKCS#8 (BEGIN ENCRYPTED PRIVATE KEY).
+        return True
+    if b"BEGIN OPENSSH PRIVATE KEY" not in text:
+        return False
+    body = b"".join(line for line in text.splitlines() if not line.startswith(b"-----"))
+    try:
+        # Base64 groups of four characters; cut to whole groups, the cipher name comes first.
+        head = base64.b64decode(body[: len(body) // 4 * 4])
+    except ValueError:
+        return False
+    if not head.startswith(OPENSSH_KEY_MAGIC):
+        return False
+    length = int.from_bytes(head[len(OPENSSH_KEY_MAGIC) :][:4], "big")
+    start = len(OPENSSH_KEY_MAGIC) + 4
+    return head[start : start + length] != b"none"
+
+
 def find_key_files() -> list[str]:
     """The private keys in the mounted key folder, a few folders deep, for a person to choose."""
     root = os.path.realpath(SSH_KEYS_DIR)
@@ -4231,7 +4258,13 @@ def check_remote_connection(data: RemoteConnectionInput, secrets: dict[str, str]
 @app.get("/api/ssh-keys")
 def list_key_files():
     """The private keys in the mounted key folder, to pick from when saving a connection."""
-    return {"directory": str(SSH_KEYS_DIR), "files": find_key_files()}
+    files = find_key_files()
+    return {
+        "directory": str(SSH_KEYS_DIR),
+        "files": files,
+        # The keys that need a passphrase, so the form can ask for it.
+        "encrypted": [file for file in files if key_is_encrypted(Path(file))],
+    }
 
 
 @app.get("/api/remote-connections")

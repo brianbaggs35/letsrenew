@@ -1,6 +1,10 @@
+from pathlib import Path
+
 import app as application
 import paramiko
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
 from test_app import auth
 from test_remote import private_key_text, save_connection, trust, trusted_connection
 
@@ -53,6 +57,7 @@ def test_the_key_folder_offers_the_private_keys_in_it(client, key_folder, tmp_pa
             str(key_folder / "a" / "b" / "deepest_scanned"),
             str(key_folder / "team" / "web" / "id_rsa"),
         ],
+        "encrypted": [],
     }
 
 
@@ -158,3 +163,66 @@ def test_a_key_file_that_leaves_the_key_folder_stops_the_connection(
 def test_the_other_ways_to_sign_in_are_unaffected(client, remote):
     trusted_connection(client, remote)
     save_connection(client, remote, name="pasted", auth_method="key", private_key=key_text())
+
+
+def written_key(tmp_path, name, fmt, passphrase=None):
+    """A real Ed25519 private key file in one of the formats keys come in."""
+    encryption = (
+        serialization.BestAvailableEncryption(passphrase)
+        if passphrase
+        else serialization.NoEncryption()
+    )
+    key = ed25519.Ed25519PrivateKey.generate()
+    path = tmp_path / name
+    path.write_bytes(key.private_bytes(serialization.Encoding.PEM, fmt, encryption))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("fmt", "passphrase", "encrypted"),
+    [
+        (serialization.PrivateFormat.OpenSSH, None, False),
+        (serialization.PrivateFormat.OpenSSH, b"secret", True),
+        (serialization.PrivateFormat.PKCS8, None, False),
+        (serialization.PrivateFormat.PKCS8, b"secret", True),
+    ],
+)
+def test_a_key_that_needs_a_passphrase_is_recognised(tmp_path, fmt, passphrase, encrypted):
+    path = written_key(tmp_path, "key", fmt, passphrase)
+    assert application.key_is_encrypted(path) is encrypted
+
+
+def test_an_old_pem_key_with_a_passphrase_is_recognised(tmp_path):
+    plain = tmp_path / "plain"
+    plain.write_text(key_text())
+    protected = tmp_path / "protected"
+    protected.write_text(key_text("secret"))
+    assert application.key_is_encrypted(plain) is False
+    assert application.key_is_encrypted(protected) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "-----BEGIN OPENSSH PRIVATE KEY-----\n!!!!\n-----END OPENSSH PRIVATE KEY-----\n",
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAAAAAA\n-----END OPENSSH PRIVATE KEY-----\n",
+        "-----BEGIN RSA PRIVATE KEY-----\nnot a header\n",
+    ],
+)
+def test_a_key_file_that_cannot_be_read_as_protected_is_not_called_protected(tmp_path, text):
+    path = tmp_path / "odd"
+    path.write_text(text)
+    assert application.key_is_encrypted(path) is False
+
+
+def test_a_missing_key_file_is_not_called_protected(tmp_path):
+    assert application.key_is_encrypted(Path(tmp_path, "missing")) is False
+
+
+def test_the_key_list_says_which_keys_need_a_passphrase(client, key_folder, tmp_path):
+    (key_folder / "plain").write_text(key_text())
+    (key_folder / "protected").write_text(key_text("secret"))
+
+    body = client.get("/api/ssh-keys", headers=auth()).json()
+    assert body["files"] == [str(key_folder / "plain"), str(key_folder / "protected")]
+    assert body["encrypted"] == [str(key_folder / "protected")]

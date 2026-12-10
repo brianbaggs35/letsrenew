@@ -18,6 +18,13 @@ init:
 		chmod 600 .env; \
 		printf 'Created .env with a new encryption key.\n'; \
 	fi
+	@# Remote connections read their SSH key files from one read-only folder. Offer the user's own
+	@# ~/.ssh unless keys are already kept in ./data/ssh-keys, or the folder was chosen in .env.
+	@if ! grep -q '^SSH_KEYS_HOST_PATH=' .env && [ -z "$$(ls -A data/ssh-keys 2>/dev/null)" ] \
+		&& [ -d "$$HOME/.ssh" ]; then \
+		printf 'SSH_KEYS_HOST_PATH=%s/.ssh\n' "$$HOME" >> .env; \
+		printf 'The SSH keys in %s/.ssh can be chosen for remote connections (read-only). Change SSH_KEYS_HOST_PATH in .env to use another folder.\n' "$$HOME"; \
+	fi
 
 up: init
 	$(COMPOSE) up -d --build

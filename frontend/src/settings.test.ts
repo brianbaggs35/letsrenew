@@ -315,7 +315,11 @@ describe("Settings", () => {
 
   it("adds a remote connection that signs in with a key", async () => {
     const { fetchMock } = installFetch({
-      "/api/ssh-keys": { directory: "/ssh-keys", files: ["/ssh-keys/id", "/ssh-keys/other"] },
+      "/api/ssh-keys": {
+        directory: "/ssh-keys",
+        files: ["/ssh-keys/id", "/ssh-keys/other"],
+        encrypted: ["/ssh-keys/other"],
+      },
     });
     const wrapper = await mountApp("test-token", "/settings/remote-connections");
     expect(wrapper.text()).toContain("No remote connections yet.");
@@ -345,10 +349,29 @@ describe("Settings", () => {
     expect((field(wrapper, "Name").element as HTMLInputElement).value).toBe("");
   });
 
+  it("says whether the chosen key file needs a passphrase", async () => {
+    installFetch({
+      "/api/ssh-keys": {
+        directory: "/ssh-keys",
+        files: ["/ssh-keys/id", "/ssh-keys/other"],
+        encrypted: ["/ssh-keys/other"],
+      },
+    });
+    const wrapper = await mountApp("test-token", "/settings/remote-connections");
+    expect(wrapper.text()).not.toContain("passphrase. Enter it here");
+    expect(wrapper.text()).not.toContain("has no passphrase");
+
+    await field(wrapper, "Key file").setValue("/ssh-keys/other");
+    expect(wrapper.text()).toContain("This key file is protected by a passphrase. Enter it here.");
+
+    await field(wrapper, "Key file").setValue("/ssh-keys/id");
+    expect(wrapper.text()).toContain("This key file has no passphrase, so leave this empty.");
+  });
+
   it("offers the key files in the mounted folder and explains an empty one", async () => {
     let files: string[] = [];
     const { fetchMock } = installFetch({
-      "/api/ssh-keys": () => response({ directory: "/ssh-keys", files }),
+      "/api/ssh-keys": () => response({ directory: "/ssh-keys", files, encrypted: [] }),
     });
     const wrapper = await mountApp("test-token", "/settings/remote-connections");
     expect(wrapper.text()).toContain("No private keys found in /ssh-keys");
@@ -364,7 +387,7 @@ describe("Settings", () => {
     await flushPromises();
 
     expect(fetchMock.mock.calls.filter(([url]) => url === "/api/ssh-keys")).toHaveLength(2);
-    expect(wrapper.text()).toContain("Keys found in /ssh-keys");
+    expect(wrapper.text()).toContain("Private keys found in /ssh-keys");
     expect(
       field(wrapper, "Key file")
         .findAll("option")
