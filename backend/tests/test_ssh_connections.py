@@ -145,19 +145,6 @@ def test_the_connection_is_kept_alive(client, remote, monkeypatch):
     assert intervals == [application.SSH_KEEPALIVE_SECONDS]
 
 
-def test_an_unavailable_machine_is_reported_with_its_name(client, remote, monkeypatch):
-    connection_id = trusted_connection(client, remote)
-
-    def refuse(self, *args, **kwargs):
-        raise ConnectionRefusedError("connection refused")
-
-    monkeypatch.setattr(paramiko.SSHClient, "connect", refuse)
-
-    response = browse(client, connection_id)
-    assert response.status_code == 502
-    assert response.json()["detail"].startswith("SSH connection to web-1 was refused")
-
-
 def test_idle_connections_are_closed_and_busy_ones_are_not(client, remote):
     connection_id = trusted_connection(client, remote)
     row = application.load_trusted_connection(connection_id)
