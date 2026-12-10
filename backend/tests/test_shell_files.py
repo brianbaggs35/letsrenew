@@ -1,7 +1,6 @@
 """Machines whose SFTP does not work: files are reached with ordinary commands instead."""
 
 import os
-import socket
 from pathlib import Path
 
 import app as application
@@ -203,12 +202,11 @@ def test_sftp_is_given_up_on_once_per_connection(client, shell_only_remote):
 @pytest.mark.parametrize(
     ("failure", "words"),
     [
-        (TimeoutError("timed out"), "timed out"),
-        (paramiko.SSHException("Error reading SSH protocol banner"), "timed out"),
-        (paramiko.AuthenticationException("Authentication timeout."), "timed out"),
+        (TimeoutError("timed out"), "stopped answering"),
+        (paramiko.SSHException("Error reading SSH protocol banner"), "stopped answering"),
+        (paramiko.AuthenticationException("Authentication timeout."), "UseDNS"),
         (paramiko.AuthenticationException("Authentication failed."), "refused the login"),
-        (socket.gaierror("unknown name"), "name could not be found"),
-        (ConnectionRefusedError("no"), "was refused"),
+        (application.SshConnectError("the name x could not be found"), "could not be found"),
         (paramiko.SSHException("boom"), "failed: boom"),
     ],
 )

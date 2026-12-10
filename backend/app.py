@@ -42,7 +42,6 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from paramiko.hostkeys import HostKeyEntry
 from paramiko.sftp import SFTPError
-from paramiko.ssh_exception import NoValidConnectionsError
 from psycopg import sql
 from psycopg.rows import DictRow, dict_row
 from pydantic import BaseModel, Field, model_validator
@@ -87,10 +86,14 @@ MAX_LOG_PAGE_SIZE = 500
 MAX_ROW_ID = 2**63 - 1
 REMOTE_NOT_FOUND = "Remote connection not found"
 PASSKEY_AUTHENTICATION_FAILED = "Passkey authentication failed"
-# Reaching the machine, its greeting and its login each get this long. Logins are the slow part
-# on firewalls and routers, which often look up the name of every client before they answer.
-SSH_CONNECT_TIMEOUT = 20
+# Each address of a machine gets this long to answer, and all of them together this long. A name
+# can have several addresses (IPv4 and IPv6, or one per network); the first may go nowhere.
+SSH_CONNECT_TIMEOUT = 8
+SSH_CONNECT_TOTAL_TIMEOUT = 30
+# The greeting and the key exchange that follow, and then the login. Logins are the slow part on
+# firewalls and routers, which often look up the name of every client before they answer.
 SSH_BANNER_TIMEOUT = 30
+SSH_HANDSHAKE_TIMEOUT = 30
 SSH_AUTH_TIMEOUT = 60
 # SFTP either starts at once or not at all; a machine that stays quiet has no working SFTP.
 SFTP_START_TIMEOUT = 10
@@ -1084,13 +1087,100 @@ def stored_host_key(row: DictRow) -> paramiko.PKey | None:
     return entry.key if entry else None
 
 
+# What paramiko says when the key exchange had not finished by the time it stopped waiting.
+NO_SESSION = "No existing session"
+
+
+class SshConnectError(paramiko.SSHException):
+    """A connection that failed at a known step. The text says which, and what to check."""
+
+
+def describe_socket_error(exc: OSError) -> str:
+    if isinstance(exc, TimeoutError):
+        return f"no answer within {SSH_CONNECT_TIMEOUT} s"
+    if isinstance(exc, ConnectionRefusedError):
+        return "refused"
+    return exc.strerror or str(exc)
+
+
+def open_ssh_socket(host: str, port: int) -> socket.socket:
+    """A TCP connection to the machine, trying each address its name has until one answers.
+
+    paramiko's own connect gives up on the first address that neither answers nor refuses at
+    once, so a name with an address that goes nowhere (a second network, an IPv6 route that is
+    not there) always ended in a time-out, while `ssh` simply moves on to the next address, as
+    this does.
+    """
+    try:
+        addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise SshConnectError(
+            f"the name {host} could not be found ({exc.strerror}). Check the spelling and that "
+            "this machine's DNS knows it, or use the machine's IP address"
+        ) from exc
+    failures: list[str] = []
+    deadline = time.monotonic() + SSH_CONNECT_TOTAL_TIMEOUT
+    for family, kind, protocol, _, address in addresses:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            failures.append("out of time before the rest were tried")
+            break
+        try:
+            sock = socket.socket(family, kind, protocol)
+        except OSError as exc:
+            failures.append(f"{address[0]}: {describe_socket_error(exc)}")
+            continue
+        sock.settimeout(min(SSH_CONNECT_TIMEOUT, left))
+        try:
+            sock.connect(address)
+        except OSError as exc:
+            sock.close()
+            failures.append(f"{address[0]}: {describe_socket_error(exc)}")
+            continue
+        return sock
+    raise SshConnectError(
+        f"no connection to {host} port {port} could be opened ({'; '.join(failures)}). Check "
+        "that the machine is on, that SSH listens on that port, and that nothing in between "
+        "(a firewall, or Docker's network) stops this machine from reaching it"
+    )
+
+
+def handshake_failure(transport: paramiko.Transport | None, exc: Exception) -> SshConnectError:
+    """What went wrong between connecting and logging in: the greeting or the key exchange."""
+    greeting = getattr(transport, "remote_version", "")
+    if not greeting:
+        reason = "" if isinstance(exc, EOFError) or str(exc) == NO_SESSION else f" ({exc})"
+        return SshConnectError(
+            f"the machine accepted the connection but sent no SSH greeting{reason}. Something "
+            "other than SSH may be listening on that port, or a firewall is holding the "
+            "connection open without passing it on"
+        )
+    if isinstance(exc, (EOFError, ConnectionError)):
+        return SshConnectError(
+            f"the machine ({greeting}) closed the connection during the key exchange. A machine "
+            "that limits how many logins it accepts at once, or blocks an address after failed "
+            "logins, does this"
+        )
+    if str(exc) == NO_SESSION:
+        return SshConnectError(
+            f"the machine greeted us ({greeting}) but the key exchange did not finish within "
+            f"{SSH_HANDSHAKE_TIMEOUT} s. A network path that drops large packets (a smaller MTU "
+            "on a VPN or tunnel) does this; so does a machine that is very busy"
+        )
+    return SshConnectError(f"the key exchange with the machine ({greeting}) failed: {exc}")
+
+
 def fetch_host_key(host: str, port: int) -> paramiko.PKey:
     try:
-        with socket.create_connection((host, port), timeout=SSH_CONNECT_TIMEOUT) as sock:
+        with open_ssh_socket(host, port) as sock:
             transport = paramiko.Transport(sock)
+            transport.banner_timeout = SSH_BANNER_TIMEOUT
             try:
-                transport.start_client(timeout=SSH_BANNER_TIMEOUT)
-                return transport.get_remote_server_key()
+                try:
+                    transport.start_client(timeout=SSH_HANDSHAKE_TIMEOUT)
+                    return transport.get_remote_server_key()
+                except paramiko.SSHException as exc:
+                    raise handshake_failure(transport, exc) from exc
             finally:
                 transport.close()
     except (paramiko.SSHException, OSError) as exc:
@@ -1184,33 +1274,35 @@ def private_key_for(row: DictRow, secrets: dict[str, Any]) -> paramiko.PKey:
     return parse_private_key(resolve_key_file(row["key_path"]).read_text(), passphrase)
 
 
-TOO_SLOW_HINT = (
-    "The machine answered too slowly; try again, or check the machine and the network between "
-    "you. If it keeps happening, use Test connection under Settings > Remote connections to see "
-    "how long the login takes. A machine that looks up the name of each client before it lets "
-    "them in (OpenSSH's UseDNS) is slow to log in to: turn that off there"
+SLOW_LOGIN_HINT = (
+    "The machine answered the login too slowly; try again, or check the machine and the "
+    "network between you. If it keeps happening, use Test connection under Settings > Remote "
+    "connections to see how long the login takes. A machine that looks up the name of each "
+    "client before it lets them in (OpenSSH's UseDNS) is slow to log in to: turn that off there"
+)
+STOPPED_ANSWERING_HINT = (
+    "The machine stopped answering partway through; try again, or check the machine and the "
+    "network between you. Test connection under Settings > Remote connections shows which "
+    "step fails"
 )
 
 
 def ssh_failure(name: str, exc: Exception) -> str:
     """What the person is told when a connection fails, with a hint about what to check."""
+    if isinstance(exc, SshConnectError):
+        return f"SSH connection to {name} failed: {exc}"
     reason = str(exc).lower()
-    if isinstance(exc, TimeoutError) or "timeout" in reason or "banner" in reason:
-        return f"SSH connection to {name} timed out. {TOO_SLOW_HINT}"
     if isinstance(exc, paramiko.AuthenticationException):
+        if "timeout" in reason:
+            return f"SSH connection to {name} timed out. {SLOW_LOGIN_HINT}"
         return (
             f"{name} refused the login. Check the username and the password or key, and that "
             "the machine lets this user sign in over SSH (on OPNsense, System > Settings > "
             "Administration > Secure Shell: permit root login or use an administrator, and "
             "allow password or key login)"
         )
-    if isinstance(exc, socket.gaierror):
-        return f"SSH connection to {name} failed: the machine's name could not be found"
-    if isinstance(exc, (ConnectionRefusedError, NoValidConnectionsError)):
-        return (
-            f"SSH connection to {name} was refused ({exc}). Check that SSH is switched on, "
-            "that the port is right and that a firewall lets this machine reach it"
-        )
+    if isinstance(exc, TimeoutError) or "timeout" in reason or "banner" in reason:
+        return f"SSH connection to {name} timed out. {STOPPED_ANSWERING_HINT}"
     return f"SSH connection to {name} failed: {exc}"
 
 
@@ -1371,7 +1463,8 @@ def open_ssh_client(row: DictRow) -> paramiko.SSHClient:
         "hostname": row["host"],
         "port": row["port"],
         "username": row["username"],
-        "timeout": SSH_CONNECT_TIMEOUT,
+        # With a socket given, this is how long the key exchange may take.
+        "timeout": SSH_HANDSHAKE_TIMEOUT,
         "banner_timeout": SSH_BANNER_TIMEOUT,
         "auth_timeout": SSH_AUTH_TIMEOUT,
         "allow_agent": False,
@@ -1382,13 +1475,34 @@ def open_ssh_client(row: DictRow) -> paramiko.SSHClient:
             options["password"] = secrets.get("password", "")
         else:
             options["pkey"] = private_key_for(row, secrets)
-        client.connect(**options)
+        options["sock"] = open_ssh_socket(row["host"], row["port"])
+        connect_client(client, options)
         # A connected client always has its transport.
         cast(paramiko.Transport, client.get_transport()).set_keepalive(SSH_KEEPALIVE_SECONDS)
     except BaseException:
         client.close()
         raise
     return client
+
+
+def connect_client(client: paramiko.SSHClient, options: dict[str, Any]) -> None:
+    """Does the SSH handshake and login, saying which step failed when one does."""
+    try:
+        client.connect(**options)
+    except paramiko.BadHostKeyException as exc:
+        raise SshConnectError(
+            "its host key is not the one that was trusted, so the login was stopped. If the "
+            "machine was reinstalled or its key changed on purpose, use Forget host key under "
+            "Settings > Remote connections and test the connection again; otherwise someone "
+            "else may be answering at this address"
+        ) from exc
+    except paramiko.AuthenticationException:
+        raise
+    except (paramiko.SSHException, OSError, EOFError) as exc:
+        transport = client.get_transport()
+        if transport is not None and getattr(transport, "host_key", None) is None:
+            raise handshake_failure(transport, exc) from exc
+        raise
 
 
 @contextmanager

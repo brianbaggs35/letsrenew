@@ -3,6 +3,9 @@
 ## 1.1.0
 
 - Update the application version to 1.1.0 (LR-62).
+- Browsing or testing a remote machine no longer ends in "SSH connection timed out" when its name has an address that goes nowhere. The login gave up on the first such address after the connect time-out and never tried the others (an IPv6 address, or one on another network), while the host key check, which tries them all, had succeeded; that is why it worked only some of the time. Every address is now tried in turn, so one dead address costs 8 seconds instead of the whole login (LR-60).
+- Every SSH failure now names the step that failed, instead of blaming a slow login: the name could not be found, which addresses were tried and how each failed, no SSH greeting, a key exchange that stalled or was cut off, a host key that changed (with what to do), or a refused login. The slow-login hint about `UseDNS` is kept only for a login that really timed out (LR-60).
+- Add a Playwright spec that adds a mock remote machine (a real SSH and SFTP server started by the test run), trusts its host key and browses its certificate folders in the UI, and one that checks the message for a machine nothing answers on (LR-60).
 
 ## 1.0.9
 

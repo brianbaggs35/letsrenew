@@ -1,0 +1,86 @@
+import { expect, test, type Page } from "./fixtures";
+
+const password = process.env.E2E_PASSWORD ?? "e2e-test-password";
+// A real SSH and SFTP server that the Playwright config starts (backend/tests/ssh_stub_server.py).
+const mockRemotePort = process.env.E2E_MOCK_REMOTE_PORT ?? "2222";
+const certificateFolder = "/etc/letsencrypt/live/mock-remote.example";
+
+async function signIn(page: Page) {
+  await page.goto("/");
+  await page.getByLabel("Username").fill("admin");
+  await page.getByLabel("Admin password").fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Your certificates at a glance." })).toBeVisible();
+}
+
+async function addConnection(page: Page, name: string, port: string) {
+  await page.goto("/#/settings/remote-connections");
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByLabel("Host").fill("127.0.0.1");
+  await page.getByLabel("SSH port").fill(port);
+  await page.getByLabel("Username").fill("deploy");
+  await page.getByLabel("Sign in with").selectOption("password");
+  await page.getByLabel("Password", { exact: true }).fill("remote-password");
+  await page.getByRole("button", { name: "Save remote connection" }).click();
+  await expect(page.getByText(/Remote connection saved/).first()).toBeVisible();
+  return page.locator("article").filter({ hasText: name });
+}
+
+async function removeConnection(page: Page, name: string) {
+  await page.goto("/#/settings/remote-connections");
+  await page
+    .locator("article")
+    .filter({ hasText: name })
+    .getByRole("button", { name: `Delete ${name}` })
+    .click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete connection" }).click();
+  await expect(page.getByText("Remote connection removed.").first()).toBeVisible();
+}
+
+test("a remote machine is trusted and its certificate folders are browsed", async ({ page }) => {
+  const name = "Mock OPNsense";
+  await signIn(page);
+  try {
+    const row = await addConnection(page, name, mockRemotePort);
+    await row.getByRole("button", { name: "Test connection" }).click();
+    await expect(page.getByRole("alertdialog")).toContainText(`Trust the host key of ${name}?`);
+    await page.getByRole("alertdialog").getByRole("button", { name: "Trust and connect" }).click();
+    await expect(row.getByText("Host key trusted")).toBeVisible();
+
+    await page.goto("/#/certificates/new");
+    const form = page.locator("form", { hasText: "Track only" });
+    await form.getByLabel("Certificate type").selectOption("remote");
+    await form.getByLabel("Remote connection").selectOption({ label: name });
+    await form.getByRole("button", { name: "Browse" }).first().click();
+
+    // Browsing starts in the remote certificate directory and lists what the machine has there.
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("mock-remote.example")).toBeVisible();
+    await expect(dialog.getByRole("alert")).toBeHidden();
+    await dialog.getByRole("button", { name: "mock-remote.example" }).click();
+    await expect(dialog.getByRole("button", { name: "fullchain.pem" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "cert.pem" })).toBeVisible();
+    await dialog.getByRole("button", { name: "fullchain.pem" }).click();
+
+    await expect(form.getByLabel("Certificate path on the remote machine")).toHaveValue(
+      `${certificateFolder}/fullchain.pem`,
+    );
+  } finally {
+    await removeConnection(page, name);
+  }
+});
+
+test("a machine nothing answers on says which step failed", async ({ page }) => {
+  const name = "Nothing listens here";
+  await signIn(page);
+  try {
+    const row = await addConnection(page, name, "1");
+    await row.getByRole("button", { name: "Test connection" }).click();
+    await expect(
+      page.getByText(/no connection to 127\.0\.0\.1 port 1 could be opened/),
+    ).toBeVisible();
+    await expect(row.getByText("Not tested yet")).toBeVisible();
+  } finally {
+    await removeConnection(page, name);
+  }
+});

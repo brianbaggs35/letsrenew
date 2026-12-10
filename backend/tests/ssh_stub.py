@@ -163,7 +163,7 @@ class StubSFTP(SFTPServerInterface):
 
 
 class RemoteMachine:
-    """Listens on a free local port. `files` is the directory it exposes as its file system."""
+    """Listens on a local port, a free one unless given. `files` is its file system directory."""
 
     def __init__(
         self,
@@ -171,6 +171,7 @@ class RemoteMachine:
         authorized_key: paramiko.PKey,
         sftp: bool = True,
         real_shell: bool = False,
+        port: int = 0,
     ):
         self.files = files
         # A machine without SFTP refuses the subsystem, as one whose login shell is a menu does.
@@ -180,7 +181,7 @@ class RemoteMachine:
         self.authorized_key = authorized_key
         self.socket = socket.socket()
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.socket.bind(("127.0.0.1", 0))
+        self.socket.bind(("127.0.0.1", port))
         self.socket.listen(10)
         self.port = self.socket.getsockname()[1]
         self.transports: list[paramiko.Transport] = []
