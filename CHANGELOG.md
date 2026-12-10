@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.0
+
+- Update the application version to 1.1.0 (LR-62).
+
 ## 1.0.9
 
 - Update the application version to 1.0.9 (LR-57).
