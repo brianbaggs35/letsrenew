@@ -87,6 +87,8 @@ git push origin v1.1.0
 gh release create v1.1.0 --generate-notes
 ```
 
+Code scanning compares a pull request with the default branch one configuration (workflow, job and category) at a time. When a workflow, job or category is renamed, the analysis uploaded under the old name stays on `master` for ever and every pull request into it ends with a neutral **CodeQL** or **Trivy** check saying "1 configuration not found". Only deleting the stale analysis clears that, which cannot be undone and needs a repository admin's `gh` login: run `.github/scripts/delete-stale-code-scanning.sh` to list the configurations on `master` with their last upload, then `.github/scripts/delete-stale-code-scanning.sh '<category>' ...` to see what would go and add `--delete` to remove it. CodeQL's categories are `/language:actions`, `/language:javascript-typescript` and `/language:python`, and Trivy's are `trivy-source` and `trivy-image`; anything else that is not recent is stale.
+
 Python dependencies are locked with hashes: edit `backend/requirements.in` (or `requirements-dev.in`) and regenerate with `uv pip compile requirements.in --python-version 3.14 --generate-hashes --only-binary :all: -o requirements.txt` (and the same for `requirements-dev.in`) from `backend/`. Install with `pip install --require-hashes --only-binary :all: -r requirements.txt`.
 
 The container frontend build uses the public Chainguard Node latest-dev image (currently Node 26.14.0) with npm 12.2.3; CI uses Node 26.14.0. The rest of the frontend toolchain is Vue 3, Vite 8, Tailwind CSS 4, shadcn/vue and TypeScript 6.0.3 (see [docs/frontend.md](docs/frontend.md) for the components and where they live). The app/test image uses Python 3.14.10.
