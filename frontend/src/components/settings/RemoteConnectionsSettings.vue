@@ -36,14 +36,14 @@ const trusting = ref<{ connection: RemoteConnection; prompt: HostKeyPrompt } | n
 const trustOpen = ref(false);
 const testing = ref<number | null>(null);
 // The private keys that the container can see; a key file has to be one of them.
-const keyFiles = ref<KeyFiles>({ directory: "/ssh-keys", files: [] });
+const keyFiles = ref<KeyFiles>({ directory: "/ssh-keys", files: [], encrypted: [] });
 
 async function findKeyFiles() {
   try {
     keyFiles.value = await workspace.session.api<KeyFiles>("/api/ssh-keys");
   } catch {
     // The list only helps choosing; without it a key can still be pasted.
-    keyFiles.value = { ...keyFiles.value, files: [] };
+    keyFiles.value = { ...keyFiles.value, files: [], encrypted: [] };
   }
 }
 
@@ -58,9 +58,18 @@ const keyFileChoices = computed(() => {
 });
 const keyFileHint = computed(() =>
   keyFiles.value.files.length
-    ? `Keys found in ${keyFiles.value.directory}, a folder mounted read-only into the container.`
-    : `No private keys found in ${keyFiles.value.directory}. Put one in the host folder set by SSH_KEYS_HOST_PATH in .env (./data/ssh-keys by default), make it readable by the user that runs make up, then look again.`,
+    ? `Private keys found in ${keyFiles.value.directory}, a folder the container can only read (the host's ~/.ssh unless SSH_KEYS_HOST_PATH says otherwise).`
+    : `No private keys found in ${keyFiles.value.directory}. Put one in the host folder set by SSH_KEYS_HOST_PATH in .env (your ~/.ssh by default), make it readable by the user that runs make up, then look again. Keys the container can't read are not listed.`,
 );
+// A key file that is protected needs its passphrase; one that is not, doesn't.
+const passphraseHint = computed(() => {
+  if (editing.value?.has_passphrase) return savedHint.value;
+  const chosen = form.value.key_path;
+  if (!chosen) return undefined;
+  return keyFiles.value.encrypted.includes(chosen)
+    ? "This key file is protected by a passphrase. Enter it here."
+    : "This key file has no passphrase, so leave this empty.";
+});
 
 const savedHint = computed(() => (editing.value ? "Saved. Leave empty to keep it." : undefined));
 
@@ -234,7 +243,7 @@ function summary(connection: RemoteConnection) {
             v-slot="{ id, label }"
             label="Key passphrase"
             optional
-            :description="editing?.has_passphrase ? savedHint : undefined"
+            :description="passphraseHint"
           >
             <Input
               :id="id"
