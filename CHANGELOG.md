@@ -7,6 +7,7 @@
 - Every SSH failure now names the step that failed, instead of blaming a slow login: the name could not be found, which addresses were tried and how each failed, no SSH greeting, a key exchange that stalled or was cut off, a host key that changed (with what to do), or a refused login. The slow-login hint about `UseDNS` is kept only for a login that really timed out (LR-60).
 - Add a Playwright spec that adds a mock remote machine (a real SSH and SFTP server started by the test run), trusts its host key and browses its certificate folders in the UI, and one that checks the message for a machine nothing answers on (LR-60).
 - A remote connection can use a key file from your `~/.ssh`: `make up` now offers that folder (read-only) when it makes `.env`, or adds it to one that has no `SSH_KEYS_HOST_PATH` and no keys in `./data/ssh-keys`, so **Key file** lists the keys you already have instead of an empty folder. The form says whether the chosen key is protected by a passphrase, `GET /api/ssh-keys` now also lists the protected ones (`encrypted`), and pasting a key still works (LR-61).
+- The ESLint configuration is now TypeScript (`eslint.config.ts`, loaded with `jiti` and type-checked with the rest of the web app) instead of JavaScript (LR-26).
 
 ## 1.0.9
 
