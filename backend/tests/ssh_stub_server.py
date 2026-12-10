@@ -49,7 +49,7 @@ def write_certificate(live: Path) -> None:
 
 
 def main(port: int) -> None:
-    # The readiness check of the browser tests connects and hangs up, which paramiko logs as an error.
+    # The browser tests' readiness check connects and hangs up, which paramiko logs as an error.
     logging.getLogger("paramiko").setLevel(logging.CRITICAL)
     root = Path(tempfile.mkdtemp(prefix="letsrenew-mock-remote-"))
     live = root / "etc" / "letsencrypt" / "live" / DOMAIN
