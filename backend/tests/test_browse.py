@@ -180,13 +180,44 @@ def test_local_browsing_describes_certificates_and_the_folders_that_hold_them(
 
 def test_certificates_are_only_described_when_asked_for(client, tmp_path, monkeypatch):
     monkeypatch.setattr(application, "CERTIFICATES_DIR", tmp_path)
-    monkeypatch.setattr(application, "DEPLOY_DIR", tmp_path)
     named_certificate(tmp_path / "fullchain.pem", "site.example")
     assert "details" not in entries_by_name(browse(client, path=str(tmp_path)))["fullchain.pem"]
-    folders = browse(client, path=str(tmp_path), describe="true", directories_only="true")
-    assert folders.json()["entries"] == []
-    deployment = browse(client, path=str(tmp_path), describe="true", purpose="deployment")
-    assert "details" not in entries_by_name(deployment)["fullchain.pem"]
+
+
+def test_folders_that_hold_a_certificate_are_described_when_only_folders_are_listed(
+    client, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(application, "CERTIFICATES_DIR", tmp_path)
+    (tmp_path / "67b0e5556d0591.89396230").mkdir()
+    named_certificate(tmp_path / "67b0e5556d0591.89396230" / "cert.pem", "files.example.com")
+    (tmp_path / "empty").mkdir()
+    named_certificate(tmp_path / "fullchain.pem", "site.example")
+
+    entries = entries_by_name(
+        browse(client, path=str(tmp_path), describe="true", directories_only="true")
+    )
+
+    assert list(entries) == ["67b0e5556d0591.89396230", "empty"]
+    assert entries["67b0e5556d0591.89396230"]["details"]["common_name"] == "files.example.com"
+    assert "details" not in entries["empty"]
+
+
+def test_deployment_folders_are_described_too(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(application, "DEPLOY_DIR", tmp_path)
+    (tmp_path / "deployed").mkdir()
+    named_certificate(tmp_path / "deployed" / "fullchain.pem", "site.example")
+
+    entries = entries_by_name(
+        browse(
+            client,
+            path=str(tmp_path),
+            describe="true",
+            directories_only="true",
+            purpose="deployment",
+        )
+    )
+
+    assert entries["deployed"]["details"]["common_name"] == "site.example"
 
 
 def test_a_certificate_outside_the_mounted_directory_is_not_read(client, tmp_path, monkeypatch):
@@ -217,6 +248,24 @@ def test_remote_browsing_describes_certificates_over_sftp(client, remote, tmp_pa
     assert "details" not in entries["plain"]
     without = entries_by_name(browse(client, remote_connection_id=connection_id, path="/certs"))
     assert all("details" not in entry for entry in without.values())
+
+
+def test_remote_folders_are_described_when_only_folders_are_listed(client, remote):
+    (remote.files / "certs" / "6a1f.77").mkdir(parents=True)
+    named_certificate(remote.files / "certs" / "6a1f.77" / "fullchain.pem", "nas.example.com")
+    connection_id = trusted_connection(client, remote)
+
+    entries = entries_by_name(
+        browse(
+            client,
+            remote_connection_id=connection_id,
+            path="/certs",
+            describe="true",
+            directories_only="true",
+        )
+    )
+
+    assert entries["6a1f.77"]["details"]["common_name"] == "nas.example.com"
 
 
 def test_remote_browsing_describes_certificates_without_sftp(client, shell_only_remote):

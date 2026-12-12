@@ -2901,7 +2901,7 @@ def browse_local_directory(
     if os.path.commonpath((root, parent)) != root:
         parent = root
     entries = local_entries(resolved, directories_only)
-    if describe and not directories_only and not deployment:
+    if describe:
         add_certificate_details(
             entries, lambda file_path: read_local_certificate_file(root, file_path)
         )
@@ -2972,7 +2972,7 @@ def browse_remote_directory(
     with ssh_session(load_trusted_connection(connection_id)) as client, open_sftp(client) as sftp:
         normalized, attributes = open_remote_directory(sftp, candidates)
         entries = remote_entries(normalized, attributes, directories_only)
-        if describe and not directories_only:
+        if describe:
             add_certificate_details(
                 entries, lambda file_path: read_remote_certificate_file(sftp, file_path)
             )
@@ -2997,8 +2997,9 @@ def browse_files(
     purpose: Literal["certificate", "deployment"] = "certificate",
     describe: bool = False,
 ):
-    """Lists a folder. With `describe`, certificate files carry `details` (their common name,
-    names, issuer and dates) so that files named alike can be told apart."""
+    """Lists a folder. With `describe`, certificate files and the folders that hold one carry
+    `details` (their common name, names, issuer and dates) so that entries named alike can be
+    told apart, in every browse window (also when only folders are listed)."""
     if remote_connection_id is not None:
         return browse_remote_directory(remote_connection_id, path, directories_only, describe)
     return browse_local_directory(path, directories_only, purpose == "deployment", describe)

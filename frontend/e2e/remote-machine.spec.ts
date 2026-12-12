@@ -76,6 +76,59 @@ test("a remote machine is trusted and its certificate folders are browsed", asyn
   }
 });
 
+async function trustConnection(page: Page, name: string) {
+  const row = await addConnection(page, name, mockRemotePort);
+  await row.getByRole("button", { name: "Test connection" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Trust and connect" }).click();
+  await expect(row.getByText("Host key trusted")).toBeVisible();
+}
+
+test("every browse window shows the CN of the folders that hold a certificate", async ({
+  page,
+}) => {
+  const name = "Mock NAS";
+  const cn = /CN:\s*mock-remote\.example/;
+  await signIn(page);
+  try {
+    await trustConnection(page, name);
+
+    // The destination folder of a certificate that is copied to a remote machine.
+    await page.goto("/#/certificates/new");
+    const wizard = page.locator("form", { hasText: "Certificate type" }).first();
+    await wizard.getByLabel("Certificate type").selectOption("remote");
+    await wizard.getByLabel("Remote connection").selectOption({ label: name });
+    await wizard.getByRole("button", { name: "Browse" }).click();
+    await expect(
+      page.getByRole("dialog").getByRole("button", { name: "mock-remote.example" }),
+    ).toContainText(cn);
+    await page.keyboard.press("Escape");
+
+    // The folder to scan for existing certificates.
+    await page.getByRole("button", { name: "Scan a folder for certificates" }).click();
+    const scan = page.getByRole("dialog");
+    await scan.getByLabel("Where the certificates are").selectOption("remote");
+    await scan.getByLabel("Remote connection").selectOption({ label: name });
+    await scan.getByRole("button", { name: "Browse" }).click();
+    await expect(
+      page.getByRole("dialog").last().getByRole("button", { name: "mock-remote.example" }),
+    ).toContainText(cn);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+
+    // The folder of a hook that runs on the remote machine.
+    await page.goto("/#/hooks");
+    await page.getByRole("button", { name: "New hook" }).first().click();
+    const hook = page.getByRole("dialog");
+    await hook.getByLabel("Where").selectOption({ label: name });
+    await hook.getByRole("button", { name: "Browse" }).click();
+    await expect(
+      page.getByRole("dialog").last().getByRole("button", { name: "mock-remote.example" }),
+    ).toContainText(cn);
+  } finally {
+    await removeConnection(page, name);
+  }
+});
+
 test("a machine nothing answers on says which step failed", async ({ page }) => {
   const name = "Nothing listens here";
   await signIn(page);
