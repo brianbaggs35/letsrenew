@@ -103,9 +103,9 @@ export function useWorkspace(session: Session) {
     session.api<BrowseResult>(
       `/api/files/browse?path=${encodeURIComponent(path)}&directories_only=${directoriesOnly}` +
         `&purpose=${purpose}` +
-        // Certificates are described by their common name, so that files and folders named
-        // with ids can be told apart. Deployment folders hold nothing to describe.
-        (purpose === "certificate" && !directoriesOnly ? "&describe=true" : "") +
+        // Every browse window shows the common name of the certificates and of the folders that
+        // hold one, so that files and folders named with ids can be told apart.
+        "&describe=true" +
         (remoteConnectionId ? `&remote_connection_id=${remoteConnectionId}` : ""),
     );
 
