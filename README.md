@@ -82,9 +82,9 @@ The initial version focuses on a single local administrator, DNS-01 issuance, mo
 Every pull request and push to `main`/`master` runs the CI workflow: Ruff (lint and format), Pyright, Bandit, `pip-audit` and pytest with branch coverage (90% minimum) for the API; ESLint, Prettier, vue-tsc, Vitest with coverage (90% minimum), a production build and `npm audit` for the web app; Playwright browser specs; and a container job that lints the Dockerfile, scans the source and the built image with Trivy, and smoke tests the running container. A SonarQube Cloud job (project `brianbaggs35_letsrenew`, settings in `sonar-project.properties`) holds the code to its quality gate and fails the pull request, listing each issue, if any are open. CodeQL and a workflow security audit (zizmor) run as their own workflows, and Dependabot proposes dependency updates weekly. Publishing a GitHub Release automatically runs the release workflow, which builds, scans and smoke tests the image for amd64 and arm64, publishes one multi-platform image with versioned and `latest` tags to GHCR, and signs a build provenance and an SBOM attestation for it; check an image with `gh attestation verify oci://ghcr.io/brianbaggs35/letsrenew:<version> --repo brianbaggs35/letsrenew`. GitHub does not trigger workflows when a release is first saved as a draft; to publish its image while it remains a draft, run the **Release** workflow manually from the Actions tab and enter the release tag:
 
 ```sh
-git tag v1.1.0
-git push origin v1.1.0
-gh release create v1.1.0 --generate-notes
+git tag v1.1.1
+git push origin v1.1.1
+gh release create v1.1.1 --generate-notes
 ```
 
 Code scanning compares a pull request with the default branch one configuration (workflow, job and category) at a time. When a workflow, job or category is renamed, the analysis uploaded under the old name stays on `master` for ever and every pull request into it ends with a neutral **CodeQL** or **Trivy** check saying "1 configuration not found". Only deleting the stale analysis clears that, which cannot be undone and needs a repository admin's `gh` login: run `.github/scripts/delete-stale-code-scanning.sh` to list the configurations on `master` with their last upload, then `.github/scripts/delete-stale-code-scanning.sh '<category>' ...` to see what would go and add `--delete` to remove it. CodeQL's categories are `/language:actions`, `/language:javascript-typescript` and `/language:python`, and Trivy's are `trivy-source` and `trivy-image`; anything else that is not recent is stale.

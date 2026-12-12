@@ -8,7 +8,7 @@ const services = [
     name: "LetsRenew",
     slug: "letsrenew",
     status: "operational",
-    version: "1.1.0",
+    version: "1.1.1",
     detail: "The application is responding.",
   },
   {
