@@ -4,6 +4,7 @@
 
 - Update the application version to 1.1.2 (LR-70).
 - Every browse window now shows the common name (CN) the same way: also the folder pickers (the copy destination, the folder to scan for certificates and a hook's folder), on this machine and on a remote one. The CN of a folder is read from the certificate inside it, and nothing is written (LR-69).
+- Set up automatic renewal keeps the folder of the certificate you chose: it is filled in as the destination of the new one (on a remote machine), so it need not be browsed for twice. A note says the new files replace the ones in that folder until another is chosen (LR-71).
 
 ## 1.1.1
 

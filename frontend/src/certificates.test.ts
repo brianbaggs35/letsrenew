@@ -558,7 +558,9 @@ describe("Certificates index and certificate page", () => {
     );
     expect(
       adoptionForm.get('input[aria-label="Directory on the remote machine"]').element,
-    ).toHaveProperty("value", "/etc/ssl/letsrenew/remote.example");
+    ).toHaveProperty("value", "/etc/letsencrypt/live/remote.example");
+    // The folder the certificate was chosen in carries over, and the wizard says what that means.
+    expect(adoptionForm.text()).toContain("will replace the files in it");
     await buttonWithText(wrapper, "Cancel")?.trigger("click");
     expect(buttonWithText(wrapper, "Set up automatic renewal")).toBeDefined();
     wrapper.unmount();

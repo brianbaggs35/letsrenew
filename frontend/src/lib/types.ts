@@ -137,6 +137,8 @@ export type CertificateInspection = {
 export type CertificateAdoption = CertificateInspection & {
   location: CertificateLocation;
   remote_connection_id: number | null;
+  /** The folder the certificate was chosen in, offered as the destination of the new one. */
+  source_directory?: string;
 };
 
 /** What a step after a renewal does: copy the files, link to them, or run a command over SSH. */
