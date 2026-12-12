@@ -2706,6 +2706,73 @@ def certificate_inspection(certificate: x509.Certificate) -> dict[str, Any]:
 
 
 BROWSABLE_SUFFIXES = {".pem", ".crt", ".cer", ".key"}
+# Only these can hold a certificate to describe in the file browser; a .key never does.
+DESCRIBABLE_SUFFIXES = {".pem", ".crt", ".cer"}
+# Reading each file is a round trip on a remote machine, so a folder with hundreds of
+# certificates is described only as far as these limits reach; the rest show their file name.
+BROWSE_DESCRIBE_LIMIT = 40
+BROWSE_DESCRIBE_SECONDS = 15
+
+
+def describe_certificate_file(contents: bytes) -> dict[str, Any] | None:
+    """What the file browser shows for a certificate file, or None when it holds none.
+
+    The common name is the certificate's own subject name, which says which site the file is
+    for when folders and files are named with ids; a certificate without one falls back to its
+    first domain. The first certificate in the file is the one described (a chain starts with the
+    certificate itself).
+    """
+    try:
+        certificate = x509.load_pem_x509_certificate(contents)
+    except ValueError:
+        return None
+    inspection = certificate_inspection(certificate)
+    names = certificate.subject.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)
+    common_name = str(names[0].value) if names else ""
+    domains = inspection["domains"]
+    return {
+        "common_name": common_name or (domains[0] if domains else ""),
+        "domains": domains,
+        "issued_at": inspection["issued_at"],
+        "expires_at": inspection["expires_at"],
+        "issuer": inspection["issuer"],
+    }
+
+
+def add_certificate_details(
+    entries: list[dict[str, Any]], read_file: Callable[[str], bytes | None]
+) -> None:
+    """Adds `details` to the certificate files, and to the folders that hold a certificate.
+
+    A folder named with an id (OPNsense's ACME client keeps `certs/67b0e5556d0591.89396230/`)
+    is told apart by the certificate inside it, so it is described by its `cert.pem` or
+    `fullchain.pem`. Only as many entries as the browse limits allow are read.
+    """
+    deadline = time.monotonic() + BROWSE_DESCRIBE_SECONDS
+    described = 0
+    for entry in entries:
+        if entry["is_directory"]:
+            candidates = [
+                posixpath.join(entry["path"], name) for name in CERTIFICATE_FILE_CANDIDATES
+            ]
+        elif remote_suffix(entry["name"]) in DESCRIBABLE_SUFFIXES:
+            candidates = [entry["path"]]
+        else:
+            continue
+        if described >= BROWSE_DESCRIBE_LIMIT or time.monotonic() > deadline:
+            break
+        described += 1
+        for candidate in candidates:
+            try:
+                contents = read_file(candidate)
+            except TimeoutError:
+                return
+            except OSError:
+                continue
+            details = describe_certificate_file(contents) if contents else None
+            if details:
+                entry["details"] = details
+                break
 
 
 def mounted_root(deployment: bool) -> str:
@@ -2756,8 +2823,20 @@ def local_entries(directory: str, directories_only: bool) -> list[dict[str, Any]
     return entries
 
 
+def read_local_certificate_file(root: str, file_path: str) -> bytes | None:
+    """The start of a file, as long as it really is inside the mounted directory."""
+    try:
+        resolved = os.path.realpath(file_path, strict=True)
+        if os.path.commonpath((root, resolved)) != root or not os.path.isfile(resolved):
+            return None
+        with open(resolved, "rb") as handle:
+            return handle.read(CERTIFICATE_READ_LIMIT)
+    except (OSError, RuntimeError):
+        return None
+
+
 def browse_local_directory(
-    path: str, directories_only: bool, deployment: bool = False
+    path: str, directories_only: bool, deployment: bool = False, describe: bool = False
 ) -> dict[str, Any]:
     root = mounted_root(deployment)
     if not path and not deployment and os.path.isdir(os.path.join(root, "live")):
@@ -2767,11 +2846,12 @@ def browse_local_directory(
     parent = str(Path(resolved).parent)
     if os.path.commonpath((root, parent)) != root:
         parent = root
-    return {
-        "path": resolved,
-        "parent": parent,
-        "entries": local_entries(resolved, directories_only),
-    }
+    entries = local_entries(resolved, directories_only)
+    if describe and not directories_only and not deployment:
+        add_certificate_details(
+            entries, lambda file_path: read_local_certificate_file(root, file_path)
+        )
+    return {"path": resolved, "parent": parent, "entries": entries}
 
 
 def list_remote_directory(
@@ -2823,8 +2903,13 @@ def remote_entries(
     return entries
 
 
+def read_remote_certificate_file(sftp: RemoteFiles, file_path: str) -> bytes | None:
+    with sftp.open(file_path, "rb") as handle:
+        return handle.read(CERTIFICATE_READ_LIMIT)
+
+
 def browse_remote_directory(
-    connection_id: int, path: str, directories_only: bool
+    connection_id: int, path: str, directories_only: bool, describe: bool = False
 ) -> dict[str, Any]:
     if path and not re.fullmatch(REMOTE_PATH_PATTERN, path):
         raise HTTPException(422, "The remote directory path must be absolute")
@@ -2832,12 +2917,13 @@ def browse_remote_directory(
     candidates = [path] if path else [load_settings()["remote_certificate_directory"], "/"]
     with ssh_session(load_trusted_connection(connection_id)) as client, open_sftp(client) as sftp:
         normalized, attributes = open_remote_directory(sftp, candidates)
+        entries = remote_entries(normalized, attributes, directories_only)
+        if describe and not directories_only:
+            add_certificate_details(
+                entries, lambda file_path: read_remote_certificate_file(sftp, file_path)
+            )
     parent = normalized.rstrip("/").rsplit("/", 1)[0] or "/"
-    return {
-        "path": normalized,
-        "parent": parent,
-        "entries": remote_entries(normalized, attributes, directories_only),
-    }
+    return {"path": normalized, "parent": parent, "entries": entries}
 
 
 @app.get(
@@ -2855,10 +2941,13 @@ def browse_files(
     remote_connection_id: int | None = None,
     directories_only: bool = False,
     purpose: Literal["certificate", "deployment"] = "certificate",
+    describe: bool = False,
 ):
+    """Lists a folder. With `describe`, certificate files carry `details` (their common name,
+    names, issuer and dates) so that files named alike can be told apart."""
     if remote_connection_id is not None:
-        return browse_remote_directory(remote_connection_id, path, directories_only)
-    return browse_local_directory(path, directories_only, purpose == "deployment")
+        return browse_remote_directory(remote_connection_id, path, directories_only, describe)
+    return browse_local_directory(path, directories_only, purpose == "deployment", describe)
 
 
 def automation_query(

@@ -55,12 +55,18 @@ test("a remote machine is trusted and its certificate folders are browsed", asyn
 
     // Browsing starts in the remote certificate directory and lists what the machine has there.
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByText("mock-remote.example")).toBeVisible();
+    const folder = dialog.getByRole("button", { name: "mock-remote.example" });
+    await expect(folder).toBeVisible();
     await expect(dialog.getByRole("alert")).toBeHidden();
-    await dialog.getByRole("button", { name: "mock-remote.example" }).click();
-    await expect(dialog.getByRole("button", { name: "fullchain.pem" })).toBeVisible();
+    // A folder that holds a certificate says whose it is, so one named with an id can be told apart.
+    await expect(folder).toContainText(/CN:\s*mock-remote\.example/);
+    await folder.click();
+    const fullchain = dialog.getByRole("button", { name: "fullchain.pem" });
+    await expect(fullchain).toContainText(/CN:\s*mock-remote\.example/);
     await expect(dialog.getByRole("button", { name: "cert.pem" })).toBeVisible();
-    await dialog.getByRole("button", { name: "fullchain.pem" }).click();
+    // A private key is not a certificate, so nothing is said about it.
+    await expect(dialog.getByRole("button", { name: "privkey.pem" })).not.toContainText("CN");
+    await fullchain.click();
 
     await expect(form.getByLabel("Certificate path on the remote machine")).toHaveValue(
       `${certificateFolder}/fullchain.pem`,

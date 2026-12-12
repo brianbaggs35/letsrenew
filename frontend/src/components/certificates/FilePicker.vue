@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { ChevronLeft, Folder, File, LoaderCircle } from "@lucide/vue";
+import { ChevronLeft, Folder, File, LoaderCircle, ShieldCheck } from "@lucide/vue";
 import { toast } from "vue-sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,7 +13,8 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { errorMessage } from "@/composables/useSession";
-import type { BrowseResult } from "@/lib/types";
+import { formattedDate } from "@/lib/certificate-status";
+import type { BrowseCertificateDetails, BrowseResult } from "@/lib/types";
 
 const props = defineProps<{
   label: string;
@@ -58,6 +59,14 @@ watch(open, (isOpen) => {
   // remote certificate directory from the settings.
   if (isOpen) void loadDirectory("");
 });
+
+function isExpired(details: BrowseCertificateDetails) {
+  return new Date(details.expires_at).getTime() < Date.now();
+}
+
+function otherNames(details: BrowseCertificateDetails) {
+  return details.domains.filter((domain) => domain !== details.common_name);
+}
 
 function choose(entry?: BrowseResult["entries"][number]) {
   if (entry?.is_directory) {
@@ -122,7 +131,33 @@ function choose(entry?: BrowseResult["entries"][number]) {
             >
               <Folder v-if="entry.is_directory" class="size-4 shrink-0" />
               <File v-else class="size-4 shrink-0" />
-              <span class="truncate">{{ entry.name }}</span>
+              <span class="min-w-0 flex-1">
+                <span class="block truncate">{{ entry.name }}</span>
+                <span
+                  v-if="entry.details"
+                  class="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs"
+                  :title="entry.details.domains.join(', ')"
+                >
+                  <ShieldCheck class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
+                  <span class="text-muted-foreground shrink-0">CN:</span>
+                  <span class="min-w-0 truncate font-medium">{{ entry.details.common_name }}</span>
+                  <span
+                    v-if="otherNames(entry.details).length"
+                    class="text-muted-foreground shrink-0"
+                  >
+                    +{{ otherNames(entry.details).length }} more
+                  </span>
+                </span>
+                <span
+                  v-if="entry.details"
+                  class="mt-0.5 block truncate text-xs"
+                  :class="isExpired(entry.details) ? 'text-destructive' : 'text-muted-foreground'"
+                >
+                  {{ isExpired(entry.details) ? "Expired" : "Expires" }}
+                  {{ formattedDate(entry.details.expires_at) }}
+                  <template v-if="entry.details.issuer"> · {{ entry.details.issuer }}</template>
+                </span>
+              </span>
             </button>
           </div>
           <p v-else class="text-muted-foreground py-12 text-center text-sm">

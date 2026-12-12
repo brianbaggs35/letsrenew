@@ -103,10 +103,21 @@ export type RenewResult = {
   detail: string;
 };
 
+/** What the browser shows for a certificate, read from the certificate file itself. */
+export type BrowseCertificateDetails = {
+  common_name: string;
+  domains: string[];
+  issued_at: string;
+  expires_at: string;
+  issuer: string;
+};
+
 export type BrowseEntry = {
   name: string;
   path: string;
   is_directory: boolean;
+  /** Present on a certificate file, and on a folder that holds one. */
+  details?: BrowseCertificateDetails;
 };
 
 export type BrowseResult = {
