@@ -19,11 +19,11 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { emptyHookForm, hookBody, hookFormFrom, hookKindLabels, hookProblem } from "@/lib/hooks";
-import type { BrowseResult, DeployHook, HookKind, RemoteConnection } from "@/lib/types";
+import type { BrowseResult, HookDefinition, HookKind, RemoteConnection } from "@/lib/types";
 
 const props = defineProps<{
   /** The hook being changed, or null to add one. */
-  hook: DeployHook | null;
+  hook: HookDefinition | null;
   remoteConnections: RemoteConnection[];
   allowCommands: boolean;
   submit: (body: unknown) => Promise<boolean>;
@@ -71,7 +71,7 @@ async function save() {
         <DialogTitle>{{ hook ? "Change hook" : "Add a hook" }}</DialogTitle>
         <DialogDescription>
           A hook is a step that runs after every issue and renewal, once the certificate has been
-          delivered to its destination.
+          delivered to its destination. The same hook can be used by several certificates.
         </DialogDescription>
       </DialogHeader>
       <form class="grid gap-4" novalidate @submit.prevent="save">

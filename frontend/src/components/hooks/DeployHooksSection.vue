@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
-import { Pencil, Play, Plus, Trash2, TriangleAlert, Workflow } from "@lucide/vue";
+import { Link2, Pencil, Play, Plus, Unlink, TriangleAlert, Workflow } from "@lucide/vue";
 import HookDialog from "@/components/hooks/HookDialog.vue";
+import UseHookDialog from "@/components/hooks/UseHookDialog.vue";
 import ConfirmDialog from "@/components/shared/ConfirmDialog.vue";
 import EmptyState from "@/components/shared/EmptyState.vue";
 import ItemRow from "@/components/shared/ItemRow.vue";
 import SectionCard from "@/components/shared/SectionCard.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { errorMessage } from "@/composables/useSession";
 import { injectWorkspace } from "@/composables/workspace-context";
 import { formattedDate } from "@/lib/certificate-status";
 import { hookSummary } from "@/lib/hooks";
-import type { DeployHook } from "@/lib/types";
+import type { DeployHook, SharedHook } from "@/lib/types";
 
 const props = defineProps<{ certificateId: string }>();
 
@@ -23,6 +25,7 @@ const loading = ref(true);
 const loadError = ref("");
 const editing = ref<DeployHook | null>(null);
 const dialogOpen = ref(false);
+const useOpen = ref(false);
 const removing = ref<DeployHook | null>(null);
 const confirmOpen = ref(false);
 const running = ref<number | null>(null);
@@ -62,6 +65,10 @@ const lastRun = (hook: DeployHook) =>
   hook.last_run_at
     ? `Last run ${formattedDate(hook.last_run_at)}: ${hook.last_detail ?? ""}`
     : hookSummary(hook);
+const sharing = (hook: DeployHook) =>
+  hook.other_certificates === 1
+    ? "Shared with 1 other certificate"
+    : `Shared with ${hook.other_certificates} other certificates`;
 
 function add() {
   editing.value = null;
@@ -79,10 +86,16 @@ async function save(body: unknown) {
   return saved;
 }
 
+async function useExisting(hook: SharedHook) {
+  const used = await workspace.useHook(props.certificateId, hook.id);
+  if (used) await load();
+  return used;
+}
+
 async function run(hook: DeployHook) {
   running.value = hook.id;
   try {
-    await workspace.runHook(hook.id);
+    await workspace.runHook(props.certificateId, hook.id);
     await load();
   } finally {
     running.value = null;
@@ -95,26 +108,37 @@ function askToRemove(hook: DeployHook) {
 }
 
 async function remove() {
-  if (removing.value && (await workspace.removeHook(removing.value.id))) await load();
+  if (removing.value && (await workspace.stopUsingHook(props.certificateId, removing.value.id))) {
+    await load();
+  }
 }
 </script>
 
 <template>
   <SectionCard
     title="After renewal"
-    description="Hooks run, in order, after every issue and renewal: copy the files to another place, link to them, or reload a service over SSH."
+    description="Hooks run, in order, after every issue and renewal: copy the files to another place, link to them, or reload a service over SSH. A hook can be used by several certificates."
   >
     <template #actions>
-      <Button size="sm" variant="outline" @click="add">
-        <Plus aria-hidden="true" />
-        Add hook
-      </Button>
+      <div class="flex flex-wrap justify-end gap-2">
+        <Button size="sm" variant="outline" @click="useOpen = true">
+          <Link2 aria-hidden="true" />
+          Use a hook
+        </Button>
+        <Button size="sm" variant="outline" @click="add">
+          <Plus aria-hidden="true" />
+          Add hook
+        </Button>
+      </div>
     </template>
     <Skeleton v-if="loading" class="h-20 w-full rounded-lg" />
     <ul v-else-if="hooks.length" class="grid gap-3">
       <li v-for="hook in hooks" :key="hook.id">
         <ItemRow :title="hook.name" :subtitle="lastRun(hook)">
           <template #meta>
+            <Badge v-if="hook.other_certificates > 0" variant="secondary">
+              {{ sharing(hook) }}
+            </Badge>
             <StatusBadge :tone="statusTone(hook)">{{ statusLabel(hook) }}</StatusBadge>
           </template>
           <template #actions>
@@ -138,10 +162,10 @@ async function remove() {
             <Button
               size="icon"
               variant="ghost"
-              :aria-label="`Remove ${hook.name}`"
+              :aria-label="`Stop using ${hook.name}`"
               @click="askToRemove(hook)"
             >
-              <Trash2 aria-hidden="true" />
+              <Unlink aria-hidden="true" />
             </Button>
           </template>
         </ItemRow>
@@ -155,7 +179,7 @@ async function remove() {
     </EmptyState>
     <EmptyState v-else :icon="Workflow">
       No hooks yet. Add one to copy renewed files somewhere else, link them into place, or reload a
-      service after each renewal.
+      service after each renewal, or use one you already made.
     </EmptyState>
   </SectionCard>
 
@@ -167,11 +191,17 @@ async function remove() {
     :submit="save"
     :browse-files="workspace.browseFiles"
   />
+  <UseHookDialog
+    v-model:open="useOpen"
+    :used-ids="hooks.map((hook) => hook.id)"
+    :load="workspace.listAllHooks"
+    :use="useExisting"
+  />
   <ConfirmDialog
     v-model:open="confirmOpen"
-    :title="`Remove ${removing?.name ?? 'this hook'}?`"
-    description="It will no longer run after renewals. Files it already delivered stay where they are."
-    confirm-label="Remove hook"
+    :title="`Stop using ${removing?.name ?? 'this hook'}?`"
+    description="It will no longer run for this certificate after renewals. The hook stays for any other certificate that uses it (delete it on the Hooks page), and files it already delivered stay where they are."
+    confirm-label="Stop using hook"
     destructive
     @confirm="remove"
   />

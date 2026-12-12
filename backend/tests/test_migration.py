@@ -37,7 +37,9 @@ OLD_HOOKS = """CREATE TABLE deploy_hooks (
     last_status TEXT,
     last_detail TEXT
 )"""
-DROP_TABLES = "DROP TABLE IF EXISTS deploy_hooks, renewal_automations, certificates CASCADE"
+DROP_TABLES = (
+    "DROP TABLE IF EXISTS hook_assignments, deploy_hooks, renewal_automations, certificates CASCADE"
+)
 
 
 @pytest.fixture
@@ -73,7 +75,7 @@ def column_types():
     with db() as connection:
         rows = connection.execute(
             "SELECT table_name, column_name, data_type FROM information_schema.columns "
-            "WHERE table_name IN ('certificates', 'renewal_automations', 'deploy_hooks') "
+            "WHERE table_name IN ('certificates', 'renewal_automations', 'hook_assignments') "
             "AND column_name IN ('id', 'certificate_id')"
         ).fetchall()
     return {(row["table_name"], row["column_name"]): row["data_type"] for row in rows}
@@ -86,7 +88,6 @@ def test_certificates_and_automations_get_uuids_and_keep_their_links(numbered_da
     assert types[("certificates", "id")] == "uuid"
     assert types[("renewal_automations", "id")] == "uuid"
     assert types[("renewal_automations", "certificate_id")] == "uuid"
-    assert types[("deploy_hooks", "certificate_id")] == "uuid"
     with db() as connection:
         certificates = connection.execute(
             "SELECT id, name FROM certificates ORDER BY name"
@@ -132,18 +133,21 @@ def test_a_certificate_still_takes_its_automation_and_hooks_with_it(numbered_dat
 
     application.initialize()
 
-    assert column_types()[("deploy_hooks", "certificate_id")] == "uuid"
+    assert column_types()[("hook_assignments", "certificate_id")] == "uuid"
     with db() as connection:
         hooks = connection.execute(
             "SELECT deploy_hooks.name, certificates.name AS certificate FROM deploy_hooks "
-            "JOIN certificates ON certificates.id = deploy_hooks.certificate_id ORDER BY 1"
+            "JOIN hook_assignments ON hook_assignments.hook_id = deploy_hooks.id "
+            "JOIN certificates ON certificates.id = hook_assignments.certificate_id ORDER BY 1"
         ).fetchall()
         assert [(row["name"], row["certificate"]) for row in hooks] == [
             ("Copy", "cert-2.example"),
             ("Other", "cert-1.example"),
         ]
         connection.execute("DELETE FROM certificates WHERE name = 'cert-2.example'")
-        assert connection.execute("SELECT count(*) AS n FROM deploy_hooks").fetchone() == {"n": 1}
+        assert connection.execute("SELECT count(*) AS n FROM hook_assignments").fetchone() == {
+            "n": 1
+        }
         assert connection.execute("SELECT count(*) AS n FROM renewal_automations").fetchone() == {
             "n": 1
         }

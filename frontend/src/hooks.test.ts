@@ -48,6 +48,7 @@ const hook: DeployHook = {
   last_run_at: null,
   last_status: null,
   last_detail: null,
+  other_certificates: 0,
 };
 const reload: DeployHook = {
   ...hook,
@@ -60,6 +61,7 @@ const reload: DeployHook = {
   last_run_at: "2026-12-02T00:00:00Z",
   last_status: "failed",
   last_detail: "The command exited with status 1.",
+  other_certificates: 2,
 };
 const copy: DeployHook = {
   ...hook,
@@ -269,37 +271,49 @@ describe("Hooks on a certificate", () => {
 
   it("runs a hook now and reports how it went", async () => {
     const { handlers } = install({
-      "POST /api/hooks/5/run": { id: 5, name: "x", status: "ok", detail: "Linked 2 files" },
+      [`POST /api/certificates/${uuid(1)}/hooks/5/run`]: {
+        id: 5,
+        name: "x",
+        status: "ok",
+        detail: "Linked 2 files",
+      },
     });
     wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
     await wrapper.get('button[aria-label="Run Link into Certbot now"]').trigger("click");
     await flushPromises();
     expect(lastToast("success")).toBe("Linked 2 files");
 
-    handlers["POST /api/hooks/5/run"] = { id: 5, name: "x", status: "failed", detail: "Broken" };
+    handlers[`POST /api/certificates/${uuid(1)}/hooks/5/run`] = {
+      id: 5,
+      name: "x",
+      status: "failed",
+      detail: "Broken",
+    };
     await wrapper.get('button[aria-label="Run Link into Certbot now"]').trigger("click");
     await flushPromises();
     expect(lastToast("error")).toBe("Broken");
 
-    handlers["POST /api/hooks/5/run"] = response({ detail: "Hook not found" }, 404);
+    handlers[`POST /api/certificates/${uuid(1)}/hooks/5/run`] = response(
+      { detail: "Hook not found" },
+      404,
+    );
     await wrapper.get('button[aria-label="Run Link into Certbot now"]').trigger("click");
     await flushPromises();
     expect(lastToast("error")).toBe("Hook not found");
   });
 
-  it("removes a hook after asking", async () => {
-    const { fetchMock } = install({ "DELETE /api/hooks/6": { status: "deleted" } });
+  it("stops using a hook after asking", async () => {
+    const path = `/api/certificates/${uuid(1)}/hooks/6`;
+    const { fetchMock } = install({ [`DELETE ${path}`]: { status: "removed" } });
     wrapper = await mountApp("test-token", `/certificates/${uuid(1)}`);
-    await wrapper.get('button[aria-label="Remove Reload nginx"]').trigger("click");
+    await wrapper.get('button[aria-label="Stop using Reload nginx"]').trigger("click");
     await flushPromises();
-    expect(document.body.textContent).toContain("Remove Reload nginx?");
-    await chooseInDialog("Remove hook");
+    expect(document.body.textContent).toContain("Stop using Reload nginx?");
+    await chooseInDialog("Stop using hook");
     expect(
-      fetchMock.mock.calls.some(
-        ([url, init]) => String(url) === "/api/hooks/6" && init?.method === "DELETE",
-      ),
+      fetchMock.mock.calls.some(([url, init]) => String(url) === path && init?.method === "DELETE"),
     ).toBe(true);
-    expect(lastToast("success")).toBe("Hook removed.");
+    expect(lastToast("success")).toBe("The certificate no longer uses the hook.");
   });
 
   it("says when the hooks cannot be loaded and tries again", async () => {

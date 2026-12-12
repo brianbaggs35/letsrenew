@@ -1,4 +1,4 @@
-import type { DeployHook, HookForm, HookKind } from "@/lib/types";
+import type { HookDefinition, HookForm, HookKind } from "@/lib/types";
 
 export const hookKindLabels: Record<HookKind, string> = {
   copy: "Copy the files",
@@ -17,7 +17,7 @@ export const emptyHookForm = (): HookForm => ({
   enabled: true,
 });
 
-export const hookFormFrom = (hook: DeployHook): HookForm => ({
+export const hookFormFrom = (hook: HookDefinition): HookForm => ({
   name: hook.name,
   kind: hook.kind,
   remote_connection_id: hook.remote_connection_id ?? 0,
@@ -59,7 +59,7 @@ export function hookBody(form: HookForm) {
 }
 
 /** One line saying what the hook does and where. */
-export function hookSummary(hook: DeployHook): string {
+export function hookSummary(hook: HookDefinition): string {
   const where = hook.remote_connection_name ?? "this machine";
   if (hook.kind === "command") return `Runs “${hook.command}” on ${where}`;
   const files = hook.all_files ? "all four Certbot files" : "fullchain.pem and privkey.pem";

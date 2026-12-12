@@ -64,7 +64,7 @@ def remote_timeout_pattern() -> re.Pattern[str]:
         "/api/certificates/import",
         "/api/certificates/import-many",
         f"/api/certificates/{uuid.uuid4()}/check",
-        "/api/hooks/7/run",
+        "/api/certificates/00000000-0000-4000-8000-000000000000/hooks/7/run",
         "/api/remote-connections/3/test",
     ],
 )
