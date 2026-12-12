@@ -37,6 +37,8 @@ async function removeConnection(page: Page, name: string) {
   await expect(page.getByText("Remote connection removed.").first()).toBeVisible();
 }
 
+const cn = /CN:\s*mock-remote\.example/;
+
 test("a remote machine is trusted and its certificate folders are browsed", async ({ page }) => {
   const name = "Mock OPNsense";
   await signIn(page);
@@ -71,6 +73,16 @@ test("a remote machine is trusted and its certificate folders are browsed", asyn
     await expect(form.getByLabel("Certificate path on the remote machine")).toHaveValue(
       `${certificateFolder}/fullchain.pem`,
     );
+
+    // The private key window is the same window, and opens in the folder of the certificate.
+    await form.getByRole("button", { name: "Browse" }).nth(1).click();
+    const keyDialog = page.getByRole("dialog");
+    await expect(keyDialog).toContainText("Browse private key");
+    await expect(keyDialog.getByRole("button", { name: "fullchain.pem" })).toContainText(cn);
+    await keyDialog.getByRole("button", { name: "privkey.pem" }).click();
+    await expect(form.getByLabel("Private key path on the remote machine")).toHaveValue(
+      `${certificateFolder}/privkey.pem`,
+    );
   } finally {
     await removeConnection(page, name);
   }
@@ -87,7 +99,6 @@ test("every browse window shows the CN of the folders that hold a certificate", 
   page,
 }) => {
   const name = "Mock NAS";
-  const cn = /CN:\s*mock-remote\.example/;
   await signIn(page);
   try {
     await trustConnection(page, name);

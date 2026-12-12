@@ -206,6 +206,7 @@ async function setUpRenewal() {
           <FilePicker
             v-model="form.key_path"
             label="private key"
+            :start-path="parentDirectory(form.cert_path)"
             :remote-connection-id="
               form.location === 'remote' ? form.remote_connection_id || undefined : undefined
             "
