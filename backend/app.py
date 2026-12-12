@@ -2739,6 +2739,32 @@ def describe_certificate_file(contents: bytes) -> dict[str, Any] | None:
     }
 
 
+def describable_paths(entry: dict[str, Any]) -> list[str]:
+    """The files to read to describe a browse entry: its own, or those a folder may hold."""
+    if entry["is_directory"]:
+        return [posixpath.join(entry["path"], name) for name in CERTIFICATE_FILE_CANDIDATES]
+    if remote_suffix(entry["name"]) in DESCRIBABLE_SUFFIXES:
+        return [entry["path"]]
+    return []
+
+
+def first_certificate_details(
+    paths: list[str], read_file: Callable[[str], bytes | None]
+) -> dict[str, Any] | None:
+    """Describes the first of the files that holds a certificate. A time-out is passed on."""
+    for path in paths:
+        try:
+            contents = read_file(path)
+        except TimeoutError:
+            raise
+        except OSError:
+            continue
+        details = describe_certificate_file(contents) if contents else None
+        if details:
+            return details
+    return None
+
+
 def add_certificate_details(
     entries: list[dict[str, Any]], read_file: Callable[[str], bytes | None]
 ) -> None:
@@ -2751,28 +2777,18 @@ def add_certificate_details(
     deadline = time.monotonic() + BROWSE_DESCRIBE_SECONDS
     described = 0
     for entry in entries:
-        if entry["is_directory"]:
-            candidates = [
-                posixpath.join(entry["path"], name) for name in CERTIFICATE_FILE_CANDIDATES
-            ]
-        elif remote_suffix(entry["name"]) in DESCRIBABLE_SUFFIXES:
-            candidates = [entry["path"]]
-        else:
+        paths = describable_paths(entry)
+        if not paths:
             continue
         if described >= BROWSE_DESCRIBE_LIMIT or time.monotonic() > deadline:
             break
         described += 1
-        for candidate in candidates:
-            try:
-                contents = read_file(candidate)
-            except TimeoutError:
-                return
-            except OSError:
-                continue
-            details = describe_certificate_file(contents) if contents else None
-            if details:
-                entry["details"] = details
-                break
+        try:
+            details = first_certificate_details(paths, read_file)
+        except TimeoutError:
+            return
+        if details:
+            entry["details"] = details
 
 
 def mounted_root(deployment: bool) -> str:
