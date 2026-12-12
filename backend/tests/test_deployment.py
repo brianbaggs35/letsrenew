@@ -97,7 +97,12 @@ def test_hooks_are_listed_changed_and_removed(client, managed, deploy_dir):
         json=COPY_HOOK | {"directory": str(deploy_dir / "x")},
     )
     assert missing.status_code == 404
-    assert client.post(f"/api/hooks/{hook['id']}/run", headers=auth()).status_code == 404
+    assert (
+        client.post(
+            f"/api/certificates/{managed}/hooks/{hook['id']}/run", headers=auth()
+        ).status_code
+        == 404
+    )
 
 
 def test_hooks_belong_to_managed_certificates_and_are_limited(client, managed, deploy_dir):
@@ -116,8 +121,11 @@ def test_hooks_belong_to_managed_certificates_and_are_limited(client, managed, d
 
     client.delete(f"/api/certificates/{managed}", headers=auth())
     with db() as connection:
-        left = connection.execute("SELECT COUNT(*) AS total FROM deploy_hooks").fetchone()
+        left = connection.execute("SELECT COUNT(*) AS total FROM hook_assignments").fetchone()
+        kept = connection.execute("SELECT COUNT(*) AS total FROM deploy_hooks").fetchone()
+    # The hooks stay for other certificates to use; none of them is used by this one any more.
     assert left["total"] == 0
+    assert kept["total"] == application.MAX_HOOKS_PER_CERTIFICATE
 
 
 def test_a_local_hook_must_stay_inside_the_deployment_directory(
@@ -225,7 +233,7 @@ def test_disabled_hooks_are_skipped_but_can_be_run_by_hand(
     assert renew(client, managed, monkeypatch)["hooks"] == []
     assert not (deploy_dir / "off").exists()
 
-    result = client.post(f"/api/hooks/{hook['id']}/run", headers=auth())
+    result = client.post(f"/api/certificates/{managed}/hooks/{hook['id']}/run", headers=auth())
     assert result.status_code == 200
     assert result.json()["status"] == "ok"
     assert (deploy_dir / "off" / "fullchain.pem").is_file()
@@ -251,7 +259,9 @@ def test_a_missing_certificate_file_is_reported_by_the_hook(client, managed, dep
     with db() as connection:
         connection.execute("UPDATE certificates SET key_path = '/missing/privkey.pem'")
     hook = add_hook(client, managed, directory=str(deploy_dir / "x"))
-    result = client.post(f"/api/hooks/{hook['id']}/run", headers=auth()).json()
+    result = client.post(
+        f"/api/certificates/{managed}/hooks/{hook['id']}/run", headers=auth()
+    ).json()
     assert result["status"] == "failed"
     assert "Certificate file is missing" in result["detail"]
 
@@ -292,12 +302,19 @@ def test_a_remote_symlink_hook_links_to_files_that_exist(client, managed, remote
         link_target_directory="/srv/stage",
     )
 
-    early = client.post(f"/api/hooks/{link['id']}/run", headers=auth()).json()
+    early = client.post(
+        f"/api/certificates/{managed}/hooks/{link['id']}/run", headers=auth()
+    ).json()
     assert early["status"] == "failed"
     assert "does not exist on the remote machine yet" in early["detail"]
 
-    assert client.post(f"/api/hooks/{copy['id']}/run", headers=auth()).json()["status"] == "ok"
-    done = client.post(f"/api/hooks/{link['id']}/run", headers=auth()).json()
+    assert (
+        client.post(f"/api/certificates/{managed}/hooks/{copy['id']}/run", headers=auth()).json()[
+            "status"
+        ]
+        == "ok"
+    )
+    done = client.post(f"/api/certificates/{managed}/hooks/{link['id']}/run", headers=auth()).json()
     assert done["status"] == "ok"
     linked = remote.files / "etc/letsencrypt/live/managed.example/privkey.pem"
     assert linked.is_symlink()
@@ -361,7 +378,9 @@ def test_remote_commands_need_to_be_switched_on(client, managed, remote):
     assert created.json()["directory"] is None
 
     client.put("/api/settings", headers=auth(), json={"allow_remote_commands": False})
-    result = client.post(f"/api/hooks/{created.json()['id']}/run", headers=auth()).json()
+    result = client.post(
+        f"/api/certificates/{managed}/hooks/{created.json()['id']}/run", headers=auth()
+    ).json()
     assert result["status"] == "failed"
     assert "switched off" in result["detail"]
     assert remote.commands == []
@@ -389,7 +408,9 @@ def test_a_command_that_exits_with_an_error_is_a_failed_hook(client, managed, re
         headers=auth(),
         json=command_hook(connection_id, "fail now"),
     ).json()
-    result = client.post(f"/api/hooks/{hook['id']}/run", headers=auth()).json()
+    result = client.post(
+        f"/api/certificates/{managed}/hooks/{hook['id']}/run", headers=auth()
+    ).json()
     assert result["status"] == "failed"
     assert result["detail"] == "The command exited with status 1. reloaded"
 

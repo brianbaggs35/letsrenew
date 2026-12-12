@@ -7,6 +7,7 @@ import AutomationDetailView from "@/views/AutomationDetailView.vue";
 import NewAutomationView from "@/views/NewAutomationView.vue";
 import RenewCertificatesView from "@/views/RenewCertificatesView.vue";
 import AutomationsView from "@/views/AutomationsView.vue";
+import HooksView from "@/views/HooksView.vue";
 import SettingsView from "@/views/SettingsView.vue";
 import LogsView from "@/views/LogsView.vue";
 import StatusDetailView from "@/views/StatusDetailView.vue";
@@ -38,6 +39,7 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
         name: "automation",
         component: AutomationDetailView,
       },
+      { path: "/hooks", name: "hooks", component: HooksView },
       { path: "/logs", name: "logs", component: LogsView },
       { path: "/status", name: "status", component: StatusView },
       { path: "/status/:slug([a-z]+)", name: "status-component", component: StatusDetailView },

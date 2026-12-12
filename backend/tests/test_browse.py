@@ -77,7 +77,12 @@ def test_hooks_stop_when_the_certificate_is_no_longer_managed(
         json={"name": "managed.example", "cert_path": str(certificate)},
     )
     assert imported.status_code == 200
-    assert client.post(f"/api/hooks/{hook['id']}/run", headers=auth()).status_code == 404
+    assert (
+        client.post(
+            f"/api/certificates/{managed}/hooks/{hook['id']}/run", headers=auth()
+        ).status_code
+        == 404
+    )
     assert client.get(f"/api/certificates/{managed}/hooks", headers=auth()).status_code == 404
     with db() as connection:
         assert connection.execute("SELECT COUNT(*) AS n FROM deploy_hooks").fetchone()["n"] == 1

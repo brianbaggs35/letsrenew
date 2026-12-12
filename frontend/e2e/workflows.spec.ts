@@ -312,11 +312,43 @@ async function mockApi(page: Page, options: MockOptions = {}) {
         last_run_at: null,
         last_status: null,
         last_detail: null,
+        other_certificates: 0,
       } as DeployHook;
       hooks = [...hooks, created];
       await route.fulfill({ status: 201, json: created });
-    } else if (method === "POST" && /^\/api\/hooks\/\d+\/run$/.test(path)) {
+    } else if (method === "GET" && path === "/api/hooks") {
+      await route.fulfill({
+        json: hooks.map((item) => ({
+          ...item,
+          certificates: item.certificate_id
+            ? [{ id: item.certificate_id, name: "test.example" }]
+            : [],
+        })),
+      });
+    } else if (method === "POST" && path === "/api/hooks") {
+      const input = JSON.parse(body ?? "{}") as Partial<DeployHook>;
+      const created = {
+        ...input,
+        id: Math.max(0, ...hooks.map((item) => item.id)) + 1,
+        certificate_id: "",
+        remote_connection_name: null,
+        created_at: "2026-12-01T00:00:00Z",
+        certificates: [],
+      } as unknown as DeployHook;
+      hooks = [...hooks, created];
+      await route.fulfill({ status: 201, json: created });
+    } else if (method === "PUT" && /^\/api\/hooks\/\d+\/certificates$/.test(path)) {
       const id = Number(path.split("/")[3]);
+      const ids = (JSON.parse(body ?? "{}") as { certificate_ids: string[] }).certificate_ids;
+      hooks = hooks.map((item) =>
+        item.id === id ? { ...item, certificate_id: ids[0] ?? "" } : item,
+      );
+      await route.fulfill({ json: { id, certificates: [] } });
+    } else if (
+      method === "POST" &&
+      /^\/api\/certificates\/[0-9a-f-]+\/hooks\/\d+\/run$/.test(path)
+    ) {
+      const id = Number(path.split("/")[5]);
       const detail = "Linked 2 files in /etc/letsencrypt/live/test.example";
       hooks = hooks.map((item) =>
         item.id === id
@@ -324,7 +356,10 @@ async function mockApi(page: Page, options: MockOptions = {}) {
           : item,
       );
       await route.fulfill({ json: { id, name: "hook", status: "ok", detail } });
-    } else if (method === "DELETE" && /^\/api\/hooks\/\d+$/.test(path)) {
+    } else if (
+      method === "DELETE" &&
+      /^\/api\/(certificates\/[0-9a-f-]+\/)?hooks\/\d+$/.test(path)
+    ) {
       const id = Number(path.split("/").at(-1));
       hooks = hooks.filter((item) => item.id !== id);
       await route.fulfill({ json: { status: "deleted" } });
@@ -1221,8 +1256,51 @@ test("add a symlink hook to a managed certificate, run it and remove it", async 
   await hook.getByRole("button", { name: "Run Link into Certbot now" }).click();
   await expect(hook.getByText("Worked")).toBeVisible();
 
-  await hook.getByRole("button", { name: "Remove Link into Certbot" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Remove hook" }).click();
+  await hook.getByRole("button", { name: "Stop using Link into Certbot" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Stop using hook" }).click();
+  await expect(page.getByText("No hooks yet.")).toBeVisible();
+});
+
+test("make a hook on the Hooks page, choose its certificates and delete it", async ({ page }) => {
+  const requests = await mockApi(page, {
+    certificates: [certificate(1, "test.example")],
+    remoteConnections: [remoteConnection()],
+  });
+  await signIn(page);
+  await page.getByRole("link", { name: "Hooks", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Steps that run after a certificate renews." }),
+  ).toBeVisible();
+  await expect(page.getByText("No hooks yet.")).toBeVisible();
+
+  await page.getByRole("button", { name: "New hook" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Stage on the host");
+  await dialog.getByLabel("Directory that receives the files").fill("/deploy/test.example");
+  await dialog.getByRole("button", { name: "Save hook" }).click();
+
+  // A new hook does nothing until a certificate uses it, so the page asks which ones straight away.
+  await expect(
+    dialog.getByRole("heading", { name: "Certificates that use Stage on the host" }),
+  ).toBeVisible();
+  const results = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+  expect(results.violations).toEqual([]);
+  await dialog.getByRole("checkbox", { name: "Use on test.example" }).click();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  const chosen = requests.find(
+    (item) => item.method === "PUT" && item.path.endsWith("/certificates"),
+  );
+  expect(JSON.parse(chosen?.body ?? "{}")).toEqual({ certificate_ids: [uuid(1)] });
+
+  const hook = page.locator("article").filter({ hasText: "Stage on the host" });
+  await expect(hook.getByRole("link", { name: "test.example" })).toBeVisible();
+  await expect(dialog).toBeHidden();
+  // A toast fades in with partly see-through text, which is not a fault of the page under test.
+  const pageResults = await new AxeBuilder({ page }).exclude("[data-sonner-toaster]").analyze();
+  expect(pageResults.violations).toEqual([]);
+
+  await hook.getByRole("button", { name: "Delete Stage on the host" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete hook" }).click();
   await expect(page.getByText("No hooks yet.")).toBeVisible();
 });
 

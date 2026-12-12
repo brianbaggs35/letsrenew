@@ -144,9 +144,9 @@ export type HookKind = "copy" | "symlink" | "command";
 
 export type HookStatus = "ok" | "failed";
 
-export type DeployHook = {
+/** What a hook does, which is the same for every certificate that uses it. */
+export type HookDefinition = {
   id: number;
-  certificate_id: string;
   name: string;
   kind: HookKind;
   remote_connection_id: number | null;
@@ -157,10 +157,22 @@ export type DeployHook = {
   all_files: boolean;
   enabled: boolean;
   created_at: string;
+};
+
+/** A hook as one certificate uses it: with how it last went for that certificate. */
+export type DeployHook = HookDefinition & {
+  certificate_id: string;
   last_run_at: string | null;
   last_status: HookStatus | null;
   last_detail: string | null;
+  /** How many other certificates use the same hook. */
+  other_certificates: number;
 };
+
+export type HookCertificate = { id: string; name: string };
+
+/** A hook on the Hooks page, with every certificate that uses it. */
+export type SharedHook = HookDefinition & { certificates: HookCertificate[] };
 
 /** A hook as the dialog edits it; a connection id of 0 means this machine's deployment mount. */
 export type HookForm = {

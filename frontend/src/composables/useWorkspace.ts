@@ -15,6 +15,7 @@ import type {
   DeployHook,
   DiscoveryResult,
   HookResult,
+  SharedHook,
   ImportOutcome,
 } from "@/lib/types";
 
@@ -232,7 +233,9 @@ export function useWorkspace(session: Session) {
     /** Rejects with the API's message, so the page that shows the hooks can say why it can't. */
     listHooks: (certificateId: string) =>
       session.api<DeployHook[]>(`/api/certificates/${certificateId}/hooks`),
-    /** Creates a hook, or changes it when an id is given. Returns whether it was saved. */
+    /** Every hook with the certificates that use it. Rejects with the API's message. */
+    listAllHooks: () => session.api<SharedHook[]>("/api/hooks"),
+    /** Creates a hook for a certificate, or changes a hook when an id is given. */
     saveHook: async (certificateId: string, hookId: number | null, body: unknown) => {
       const saved = await attempt(() =>
         hookId === null
@@ -242,15 +245,45 @@ export function useWorkspace(session: Session) {
       if (saved) toast.success("Hook saved.");
       return saved !== null;
     },
-    removeHook: async (hookId: number) => {
-      const removed = await attempt(() => send(`/api/hooks/${hookId}`, "DELETE"));
-      if (removed) toast.success("Hook removed.");
+    /** Creates a hook that no certificate uses yet. Returns it, or null when it was refused. */
+    createHook: async (body: unknown) => {
+      const created = (await attempt(() => send("/api/hooks", "POST", body))) as SharedHook | null;
+      if (created) toast.success("Hook saved.");
+      return created;
+    },
+    /** Chooses which certificates use a hook. Returns whether it was saved. */
+    setHookCertificates: async (hookId: number, certificateIds: string[]) => {
+      const saved = await attempt(() =>
+        send(`/api/hooks/${hookId}/certificates`, "PUT", { certificate_ids: certificateIds }),
+      );
+      if (saved) toast.success("The certificates that use the hook are saved.");
+      return saved !== null;
+    },
+    /** Makes a certificate use an existing hook. Returns whether it worked. */
+    useHook: async (certificateId: string, hookId: number) => {
+      const used = await attempt(() =>
+        send(`/api/certificates/${certificateId}/hooks/${hookId}`, "PUT"),
+      );
+      return used !== null;
+    },
+    /** Stops a certificate using a hook, which stays for the others. */
+    stopUsingHook: async (certificateId: string, hookId: number) => {
+      const removed = await attempt(() =>
+        send(`/api/certificates/${certificateId}/hooks/${hookId}`, "DELETE"),
+      );
+      if (removed) toast.success("The certificate no longer uses the hook.");
       return removed !== null;
     },
-    /** Runs one hook now and shows how it went. Returns null when the request was refused. */
-    runHook: async (hookId: number) => {
+    /** Deletes a hook, which stops it running for every certificate that used it. */
+    removeHook: async (hookId: number) => {
+      const removed = await attempt(() => send(`/api/hooks/${hookId}`, "DELETE"));
+      if (removed) toast.success("Hook deleted.");
+      return removed !== null;
+    },
+    /** Runs one hook for a certificate now and shows how it went. Null when it was refused. */
+    runHook: async (certificateId: string, hookId: number) => {
       const result = (await attempt(() =>
-        send(`/api/hooks/${hookId}/run`, "POST"),
+        send(`/api/certificates/${certificateId}/hooks/${hookId}/run`, "POST"),
       )) as HookResult | null;
       if (result?.status === "ok") toast.success(result.detail);
       else if (result) toast.error(result.detail);
