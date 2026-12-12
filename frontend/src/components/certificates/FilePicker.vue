@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { errorMessage } from "@/composables/useSession";
 import { formattedDate } from "@/lib/certificate-status";
+import { parentDirectory } from "@/lib/destination";
 import type { BrowseCertificateDetails, BrowseResult } from "@/lib/types";
 
 const props = defineProps<{
@@ -21,6 +22,8 @@ const props = defineProps<{
   remoteConnectionId?: number;
   directoriesOnly?: boolean;
   purpose?: "certificate" | "deployment";
+  /** Where to open when the field is still empty, such as the folder of the certificate. */
+  startPath?: string;
   browse: (
     path: string,
     remoteConnectionId: number | null,
@@ -36,16 +39,20 @@ const loading = ref(false);
 // What went wrong and where, kept on screen (a toast fades) with a button to try again.
 const failure = ref<{ message: string; path: string } | null>(null);
 
+function fetchDirectory(path: string) {
+  return props.browse(
+    path,
+    props.remoteConnectionId ?? null,
+    props.directoriesOnly ?? false,
+    props.purpose ?? "certificate",
+  );
+}
+
 async function loadDirectory(path = "") {
   loading.value = true;
   failure.value = null;
   try {
-    result.value = await props.browse(
-      path,
-      props.remoteConnectionId ?? null,
-      props.directoriesOnly ?? false,
-      props.purpose ?? "certificate",
-    );
+    result.value = await fetchDirectory(path);
   } catch (reason) {
     failure.value = { message: errorMessage(reason), path };
     toast.error(failure.value.message);
@@ -54,10 +61,36 @@ async function loadDirectory(path = "") {
   }
 }
 
+/** The folder to open in: the one the field already points into, else the suggested one. */
+function startingFolder() {
+  const current = model.value.trim();
+  if (current) return props.directoriesOnly ? current : parentDirectory(current);
+  return props.startPath ?? "";
+}
+
+// Opens where the field already points, so a key is chosen in the folder of its certificate and
+// a folder is not browsed for twice. When that folder cannot be read (it may not exist yet), an
+// empty path opens where certificates usually are: the mounted live directory, or the remote
+// certificate directory from the settings.
+async function openAtStart() {
+  const start = startingFolder();
+  if (start) {
+    loading.value = true;
+    failure.value = null;
+    try {
+      result.value = await fetchDirectory(start);
+      return;
+    } catch {
+      // Fall through to the usual place.
+    } finally {
+      loading.value = false;
+    }
+  }
+  await loadDirectory("");
+}
+
 watch(open, (isOpen) => {
-  // An empty path opens where certificates usually are: the mounted live directory, or the
-  // remote certificate directory from the settings.
-  if (isOpen) void loadDirectory("");
+  if (isOpen) void openAtStart();
 });
 
 function isExpired(details: BrowseCertificateDetails) {
