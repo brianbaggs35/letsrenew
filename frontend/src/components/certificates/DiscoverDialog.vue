@@ -22,6 +22,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { formattedDate } from "@/lib/certificate-status";
+import { parentDirectory } from "@/lib/destination";
 import type {
   BrowseResult,
   CertificateAdoption,
@@ -150,6 +151,7 @@ function adopt(item: DiscoveredCertificate) {
     issuer: item.issuer,
     location: location.value,
     remote_connection_id: remote.value ? connectionId.value : null,
+    source_directory: parentDirectory(item.cert_path),
   });
 }
 </script>

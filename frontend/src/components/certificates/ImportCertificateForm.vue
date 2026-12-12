@@ -19,6 +19,7 @@ import type {
 } from "@/lib/types";
 import FilePicker from "@/components/certificates/FilePicker.vue";
 import { errorMessage } from "@/composables/useSession";
+import { parentDirectory } from "@/lib/destination";
 
 const props = defineProps<{
   remoteConnections: RemoteConnection[];
@@ -80,6 +81,7 @@ async function setUpRenewal() {
       name: /^[a-zA-Z0-9.-]+$/.test(enteredName) ? enteredName : inspection.name,
       location: form.value.location,
       remote_connection_id: remote ? Number(form.value.remote_connection_id) : null,
+      source_directory: parentDirectory(form.value.cert_path),
     });
   } catch (reason) {
     toast.error(errorMessage(reason));

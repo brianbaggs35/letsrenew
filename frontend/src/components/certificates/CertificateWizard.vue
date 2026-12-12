@@ -6,7 +6,7 @@ import FormField from "@/components/shared/FormField.vue";
 import SectionCard from "@/components/shared/SectionCard.vue";
 import DestinationFields from "@/components/certificates/DestinationFields.vue";
 import WizardProgress from "@/components/wizard/WizardProgress.vue";
-import { destinationProblem } from "@/lib/destination";
+import { adoptedDestination, destinationProblem } from "@/lib/destination";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -55,22 +55,32 @@ const current = ref(0);
 const problem = ref("");
 const busy = ref(false);
 
+const adopted = adoptedDestination(props.adoption);
 const form = ref({
   name: props.adoption?.name ?? "",
   domains: props.adoption?.domains.join("\n") ?? "",
   email: "",
   provider_id: 0,
   location: (props.adoption?.location ?? "local") as CertificateLocation,
-  deploy_path: props.adoption ? `/deploy/${props.adoption.name}` : "/deploy",
+  deploy_path: adopted.deploy_path,
   serve_app: false,
   remote_connection_id: props.adoption?.remote_connection_id ?? 0,
-  remote_deploy_path: props.adoption ? `/etc/ssl/letsrenew/${props.adoption.name}` : "",
+  remote_deploy_path: adopted.remote_deploy_path,
 });
 
 // Only enabled providers can verify a new certificate; disabled ones stay saved.
 const enabledProviders = computed(() => props.providers.filter((provider) => provider.enabled));
 const remote = computed(() => form.value.location === "remote");
 const domains = computed(() => form.value.domains.split(/[,\s]+/).filter(Boolean));
+// The destination starts in the folder of the existing certificate, so the new files replace the
+// ones in it unless another folder is chosen.
+const replacesCertificate = computed(() => {
+  const source = props.adoption?.source_directory;
+  return (
+    Boolean(source) &&
+    (remote.value ? form.value.remote_deploy_path : form.value.deploy_path) === source
+  );
+});
 const last = computed(() => current.value === steps.length - 1);
 
 // Each step's check, run before the wizard moves past it.
@@ -154,13 +164,19 @@ const summary = computed(() => [
     <form class="grid gap-6" novalidate @submit.prevent="onSubmit">
       <WizardProgress :steps="steps" :current="current" />
 
-      <DestinationFields
-        v-if="current === 0"
-        v-model="form"
-        :remote-connections="remoteConnections"
-        :allow-serve-app="!adopting"
-        :browse-files="browseFiles"
-      />
+      <div v-if="current === 0" class="grid gap-6">
+        <DestinationFields
+          v-model="form"
+          :remote-connections="remoteConnections"
+          :allow-serve-app="!adopting"
+          :browse-files="browseFiles"
+        />
+        <p v-if="replacesCertificate" class="text-muted-foreground -mt-2 text-sm">
+          This is the folder you chose the existing certificate in, so the new
+          <code>fullchain.pem</code> and <code>privkey.pem</code> will replace the files in it.
+          Choose another folder to keep them.
+        </p>
+      </div>
 
       <div v-else-if="current === 1" class="grid gap-4">
         <FormField v-slot="{ id, label }" label="Certificate name">
@@ -233,7 +249,12 @@ const summary = computed(() => [
         <p v-if="adopting" class="text-muted-foreground text-sm">
           LetsRenew will obtain a new certificate and keep renewing it automatically. After
           confirming it works at the selected destination, update your web server to use these
-          files; the old certificate is not modified.
+          files;
+          {{
+            replacesCertificate
+              ? "the files in the folder of the old certificate are replaced."
+              : "the old certificate is not modified."
+          }}
         </p>
         <p v-else-if="automationMode" class="text-muted-foreground text-sm">
           Check the details. The certificate will renew automatically when it approaches expiry. The
