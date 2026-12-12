@@ -129,6 +129,33 @@ test("every browse window shows the CN of the folders that hold a certificate", 
   }
 });
 
+test("setting up automatic renewal keeps the folder of the chosen certificate", async ({
+  page,
+}) => {
+  const name = "Mock NAS renewal";
+  await signIn(page);
+  try {
+    await trustConnection(page, name);
+    await page.goto("/#/certificates/new");
+    const form = page.locator("form", { hasText: "Track only" });
+    await form.getByLabel("Certificate type").selectOption("remote");
+    await form.getByLabel("Remote connection").selectOption({ label: name });
+    await form.getByRole("button", { name: "Browse" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "mock-remote.example" }).click();
+    await dialog.getByRole("button", { name: "fullchain.pem" }).click();
+
+    await form.getByRole("button", { name: "Set up automatic renewal" }).click();
+
+    // The next page starts with the folder that was browsed, not an empty or default one.
+    await expect(page.getByRole("heading", { name: "Set up automatic renewal" })).toBeVisible();
+    await expect(page.getByLabel("Directory on the remote machine")).toHaveValue(certificateFolder);
+    await expect(page.getByText("will replace the files in it")).toBeVisible();
+  } finally {
+    await removeConnection(page, name);
+  }
+});
+
 test("a machine nothing answers on says which step failed", async ({ page }) => {
   const name = "Nothing listens here";
   await signIn(page);
