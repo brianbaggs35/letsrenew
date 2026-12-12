@@ -41,6 +41,10 @@ const listing = {
   ],
 };
 
+// What a row says about a certificate, once its spaces are taken out.
+const COMMON_NAME = "CN:files.example.com";
+const squashed = (text: string | null | undefined) => (text ?? "").replaceAll(/\s+/g, "");
+
 function install() {
   return installFetch({
     "/api/providers": providers,
@@ -73,7 +77,7 @@ async function expectCommonNames(
   const folder = [...(open?.querySelectorAll("button") ?? [])].find((row) =>
     row.textContent?.includes("67b0e5556d0591.89396230"),
   );
-  expect(folder?.textContent, `${where}: the folder row`).toMatch(/CN:\s*files\.example\.com/);
+  expect(squashed(folder?.textContent), `${where}: the folder row`).toContain(COMMON_NAME);
   expect(folder?.textContent).toContain("+1 more");
   const plain = [...(open?.querySelectorAll("button") ?? [])].find((row) =>
     row.textContent?.includes("plain"),
@@ -133,7 +137,7 @@ describe("the CN in every browse window", () => {
       .find((url) => url.startsWith("/api/files/browse"));
     expect(request).toContain("describe=true");
     expect(request).toContain("directories_only=true");
-    expect(document.body.textContent).toMatch(/CN:\s*files\.example\.com/);
+    expect(squashed(document.body.textContent)).toContain(COMMON_NAME);
     wrapper.unmount();
   });
 
@@ -160,7 +164,7 @@ describe("the CN in every browse window", () => {
       .find((url) => url.startsWith("/api/files/browse"));
     expect(request).toContain("describe=true");
     expect(request).toContain(where === "0" ? "purpose=deployment" : "remote_connection_id=7");
-    expect(document.body.textContent).toMatch(/CN:\s*files\.example\.com/);
+    expect(squashed(document.body.textContent)).toContain(COMMON_NAME);
     wrapper.unmount();
   });
 });
