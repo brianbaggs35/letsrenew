@@ -3,6 +3,7 @@
 ## 1.1.2
 
 - Update the application version to 1.1.2 (LR-70).
+- Every browse window now shows the common name (CN) the same way: also the folder pickers (the copy destination, the folder to scan for certificates and a hook's folder), on this machine and on a remote one. The CN of a folder is read from the certificate inside it, and nothing is written (LR-69).
 
 ## 1.1.1
 
