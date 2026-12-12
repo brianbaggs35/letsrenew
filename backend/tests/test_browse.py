@@ -108,3 +108,181 @@ def test_only_certificate_and_key_files_are_listed_with_the_folders(client, tmp_
         "c.cer",
         "d.key",
     ]
+
+
+def named_certificate(path, common_name, names=(), issuer="Let's Encrypt"):
+    """Writes a certificate for `common_name` (and the DNS `names`) and returns its path."""
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(x509.Name([x509.NameAttribute(NameOID.ORGANIZATION_NAME, issuer)]))
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(datetime.now(UTC) - timedelta(minutes=1))
+        .not_valid_after(datetime.now(UTC) + timedelta(days=60))
+    )
+    if names:
+        builder = builder.add_extension(
+            x509.SubjectAlternativeName([x509.DNSName(name) for name in names]), critical=False
+        )
+    certificate = builder.sign(key, hashes.SHA256())
+    path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    return path
+
+
+def entries_by_name(response):
+    assert response.status_code == 200, response.text
+    return {entry["name"]: entry for entry in response.json()["entries"]}
+
+
+def test_local_browsing_describes_certificates_and_the_folders_that_hold_them(
+    client, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(application, "CERTIFICATES_DIR", tmp_path)
+    (tmp_path / "67b0e5556d0591.89396230").mkdir()
+    named_certificate(
+        tmp_path / "67b0e5556d0591.89396230" / "cert.pem",
+        "files.example.com",
+        ["files.example.com", "www.example.com"],
+    )
+    (tmp_path / "empty").mkdir()
+    named_certificate(tmp_path / "fullchain.pem", "site.example")
+    (tmp_path / "broken.pem").write_text("not a certificate")
+    (tmp_path / "private.key").write_text("x")
+
+    entries = entries_by_name(browse(client, path=str(tmp_path), describe="true"))
+
+    folder = entries["67b0e5556d0591.89396230"]["details"]
+    assert folder["common_name"] == "files.example.com"
+    assert folder["domains"] == ["files.example.com", "www.example.com"]
+    assert folder["issuer"] == "Let's Encrypt"
+    assert folder["expires_at"] > folder["issued_at"]
+    # Without a SAN the certificate is still described, by its common name.
+    assert entries["fullchain.pem"]["details"]["common_name"] == "site.example"
+    assert entries["fullchain.pem"]["details"]["domains"] == ["site.example"]
+    for name in ("empty", "broken.pem", "private.key"):
+        assert "details" not in entries[name]
+
+
+def test_certificates_are_only_described_when_asked_for(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(application, "CERTIFICATES_DIR", tmp_path)
+    monkeypatch.setattr(application, "DEPLOY_DIR", tmp_path)
+    named_certificate(tmp_path / "fullchain.pem", "site.example")
+    assert "details" not in entries_by_name(browse(client, path=str(tmp_path)))["fullchain.pem"]
+    folders = browse(client, path=str(tmp_path), describe="true", directories_only="true")
+    assert folders.json()["entries"] == []
+    deployment = browse(client, path=str(tmp_path), describe="true", purpose="deployment")
+    assert "details" not in entries_by_name(deployment)["fullchain.pem"]
+
+
+def test_a_certificate_outside_the_mounted_directory_is_not_read(client, tmp_path, monkeypatch):
+    mounted = tmp_path / "mounted"
+    mounted.mkdir()
+    outside = named_certificate(tmp_path / "outside.pem", "secret.example")
+    (mounted / "link.pem").symlink_to(outside)
+    (mounted / "dangling.pem").symlink_to(tmp_path / "missing.pem")
+    monkeypatch.setattr(application, "CERTIFICATES_DIR", mounted)
+    entries = entries_by_name(browse(client, path=str(mounted), describe="true"))
+    assert "details" not in entries["link.pem"]
+    assert "details" not in entries["dangling.pem"]
+
+
+def test_remote_browsing_describes_certificates_over_sftp(client, remote, tmp_path):
+    (remote.files / "certs" / "6a1f.77").mkdir(parents=True)
+    named_certificate(remote.files / "certs" / "6a1f.77" / "fullchain.pem", "nas.example.com")
+    (remote.files / "certs" / "plain").mkdir()
+    named_certificate(remote.files / "certs" / "chain-only.pem", "ca.example")
+    connection_id = trusted_connection(client, remote)
+
+    entries = entries_by_name(
+        browse(client, remote_connection_id=connection_id, path="/certs", describe="true")
+    )
+
+    assert entries["6a1f.77"]["details"]["common_name"] == "nas.example.com"
+    assert entries["chain-only.pem"]["details"]["common_name"] == "ca.example"
+    assert "details" not in entries["plain"]
+    without = entries_by_name(browse(client, remote_connection_id=connection_id, path="/certs"))
+    assert all("details" not in entry for entry in without.values())
+
+
+def test_remote_browsing_describes_certificates_without_sftp(client, shell_only_remote):
+    root = shell_only_remote.files
+    (root / "certs" / "6a1f.77").mkdir(parents=True)
+    named_certificate(root / "certs" / "6a1f.77" / "cert.pem", "nas.example.com")
+    connection_id = trusted_connection(client, shell_only_remote)
+
+    entries = entries_by_name(
+        browse(
+            client, remote_connection_id=connection_id, path=str(root / "certs"), describe="true"
+        )
+    )
+
+    assert entries["6a1f.77"]["details"]["common_name"] == "nas.example.com"
+
+
+def test_a_certificate_without_a_common_name_is_shown_by_its_first_name(tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    now = datetime.now(UTC)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([]))
+        .issuer_name(x509.Name([]))
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("only.example")]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    details = application.describe_certificate_file(
+        certificate.public_bytes(serialization.Encoding.PEM)
+    )
+    assert details["common_name"] == "only.example"
+    assert details["issuer"] == ""
+
+
+def test_describing_stops_at_the_limits_and_skips_unreadable_files(monkeypatch):
+    def entry(name, is_directory=False):
+        return {"name": name, "path": f"/x/{name}", "is_directory": is_directory}
+
+    reads = []
+
+    def read(path):
+        reads.append(path)
+        if path.endswith("unreadable.pem"):
+            raise PermissionError(path)
+        return None
+
+    entries = [entry("unreadable.pem"), entry("a.pem"), entry("b.pem"), entry("notes.txt")]
+    monkeypatch.setattr(application, "BROWSE_DESCRIBE_LIMIT", 2)
+    application.add_certificate_details(entries, read)
+    assert reads == ["/x/unreadable.pem", "/x/a.pem"]
+
+    def time_out(path):
+        reads.append(path)
+        raise TimeoutError(path)
+
+    reads.clear()
+    monkeypatch.setattr(application, "BROWSE_DESCRIBE_LIMIT", 40)
+    application.add_certificate_details([entry("a", True), entry("b", True)], time_out)
+    assert reads == ["/x/a/fullchain.pem"]
+
+    reads.clear()
+    monkeypatch.setattr(application, "BROWSE_DESCRIBE_SECONDS", -1)
+    application.add_certificate_details(entries, read)
+    assert reads == []

@@ -414,6 +414,71 @@ describe("Certificates index and certificate page", () => {
     wrapper.unmount();
   });
 
+  it("shows the common name of each certificate in the browse dialog", async () => {
+    const details = {
+      common_name: "files.example.com",
+      domains: ["files.example.com", "www.example.com", "dav.example.com"],
+      issued_at: "2020-09-02T00:00:00Z",
+      expires_at: "2099-12-01T00:00:00Z",
+      issuer: "Let's Encrypt",
+    };
+    const { fetchMock, handlers } = install({ "/api/providers": providers });
+    handlers["GET /api/files/browse"] = () =>
+      response({
+        path: "/var/etc/acme-client/certs",
+        parent: "/var/etc/acme-client",
+        entries: [
+          {
+            name: "67b0e5556d0591.89396230",
+            path: "/var/etc/acme-client/certs/67b0e5556d0591.89396230",
+            is_directory: true,
+            details,
+          },
+          {
+            name: "old.pem",
+            path: "/var/etc/acme-client/certs/old.pem",
+            is_directory: false,
+            details: {
+              ...details,
+              common_name: "old.example.com",
+              domains: ["old.example.com"],
+              expires_at: "2020-12-01T00:00:00Z",
+            },
+          },
+          { name: "privkey.pem", path: "/x/privkey.pem", is_directory: false },
+        ],
+      });
+    const wrapper = await mountApp("test-token", "/certificates/new");
+    await wrapper
+      .findAll("form")[1]
+      .findAll("button")
+      .find((button) => button.text() === "Browse")
+      ?.trigger("click");
+    await flushPromises();
+
+    const rows = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')];
+    const folder = rows.find((row) => row.textContent?.includes("67b0e5556d0591.89396230"));
+    expect(folder?.textContent).toContain("CN");
+    expect(folder?.textContent).toContain("files.example.com");
+    expect(folder?.textContent).toContain("+2 more");
+    expect(folder?.textContent).toContain("Expires");
+    expect(folder?.textContent).toContain("Let's Encrypt");
+    expect(folder?.querySelector("[title]")?.getAttribute("title")).toBe(
+      "files.example.com, www.example.com, dav.example.com",
+    );
+    const expired = rows.find((row) => row.textContent?.includes("old.pem"));
+    expect(expired?.textContent).toContain("old.example.com");
+    expect(expired?.textContent).toContain("Expired");
+    expect(expired?.textContent).not.toContain("more");
+    const other = rows.find((row) => row.textContent?.includes("privkey.pem"));
+    expect(other?.textContent?.trim()).toBe("privkey.pem");
+    const request = fetchMock.mock.calls
+      .map(([url]) => String(url))
+      .find((url) => url.includes("browse"));
+    expect(request).toContain("describe=true");
+    wrapper.unmount();
+  });
+
   it("keeps a failed browse on screen and tries it again", async () => {
     let attempts = 0;
     const { handlers } = install({ "/api/providers": providers });

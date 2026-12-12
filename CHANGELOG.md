@@ -3,6 +3,7 @@
 ## 1.1.1
 
 - Update the application version to 1.1.1 (LR-66).
+- The browse window now shows the common name (CN) of every certificate it lists, and of every folder that holds one (read from its `fullchain.pem`, `cert.pem` or `certificate.pem`), with the other names it covers, who issued it and when it expires, so a certificate in a folder named with an id, such as OPNsense's `acme-client/certs/67b0e5556d0591.89396230`, can be told apart before it is added. Nothing is written: the files are only read (the first 100 kB of each, at most 40 per folder and 15 seconds), keys and other files get no details, and folders chosen as a copy destination are not described (LR-65).
 
 ## 1.1.0
 
