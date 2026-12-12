@@ -114,14 +114,18 @@ def test_a_certificate_can_start_and_stop_using_an_existing_hook(
     joined = client.put(use, headers=auth())
     assert joined.status_code == 200, joined.text
     assert joined.json()["certificate_id"] == other
-    assert client.put(use, headers=auth()).status_code == 200  # already using it
+    again = client.put(use, headers=auth())  # already using it
+    assert again.status_code == 200
     assert users(client, hook["id"]) == ["managed.example", "other.example"]
 
-    assert client.delete(use, headers=auth()).json() == {"status": "removed"}
-    assert client.delete(use, headers=auth()).status_code == 404
+    removed = client.delete(use, headers=auth())
+    removed_again = client.delete(use, headers=auth())
+    assert removed.json() == {"status": "removed"}
+    assert removed_again.status_code == 404
     assert users(client, hook["id"]) == ["managed.example"]
 
-    assert client.put(f"/api/certificates/{other}/hooks/9999", headers=auth()).status_code == 404
+    unknown = client.put(f"/api/certificates/{other}/hooks/9999", headers=auth())
+    assert unknown.status_code == 404
     gone = client.put(f"/api/certificates/{MISSING_ID}/hooks/{hook['id']}", headers=auth())
     assert gone.status_code == 404
 
@@ -145,7 +149,8 @@ def test_changing_a_hook_changes_it_for_every_certificate(client, managed, other
 
 def test_deleting_a_hook_removes_it_from_every_certificate(client, managed, other, deploy_dir):
     hook = create(client, directory=str(deploy_dir / "x"), certificate_ids=[managed, other])
-    assert client.delete(f"/api/hooks/{hook['id']}", headers=auth()).status_code == 200
+    deleted = client.delete(f"/api/hooks/{hook['id']}", headers=auth())
+    assert deleted.status_code == 200
     for certificate_id in (managed, other):
         assert client.get(f"/api/certificates/{certificate_id}/hooks", headers=auth()).json() == []
 
@@ -162,7 +167,8 @@ def test_a_shared_hook_runs_for_each_certificate_and_remembers_each_outcome(
         application, "run_renewal", lambda row, force: subprocess.CompletedProcess([], 0, "", "")
     )
 
-    assert client.post(f"/api/certificates/{managed}/renew", headers=auth()).json()["hooks"] == [
+    renewed = client.post(f"/api/certificates/{managed}/renew", headers=auth())
+    assert renewed.json()["hooks"] == [
         {
             "id": hook["id"],
             "name": "Copy",
