@@ -73,7 +73,7 @@ describe("browsing for the private key", () => {
     expect(browseUrls(fetchMock).at(-1)).toContain(`path=${encodeURIComponent(folder)}&`);
     expect(browseUrls(fetchMock).at(-1)).toContain("describe=true");
     expect(dialog()?.textContent).toContain("Browse private key");
-    expect(dialog()?.textContent).toMatch(/CN:\s*files\.example\.com/);
+    expect(dialog()?.textContent?.replaceAll(/\s+/g, "")).toContain("CN:files.example.com");
     expect(dialog()?.textContent).toContain("privkey.pem");
     expect(dialog()?.textContent).toContain("private.key");
     wrapper.unmount();
