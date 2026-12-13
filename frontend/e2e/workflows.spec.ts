@@ -810,7 +810,7 @@ test("import existing local and trusted remote certificates for monitoring", asy
   await page.getByLabel("Label").fill("local-watch");
   await page.getByLabel("Certificate file path").fill("/etc/ssl/local/fullchain.pem");
   await page.getByLabel("Private key file path").fill("/etc/ssl/local/privkey.pem");
-  await page.getByRole("button", { name: "Track only" }).click();
+  await page.getByRole("button", { name: "Add certificate", exact: true }).click();
   await expect(page).toHaveURL(/#\/certificates$/);
 
   await page.goto("/#/certificates/new");
@@ -820,7 +820,7 @@ test("import existing local and trusted remote certificates for monitoring", asy
   await page
     .getByLabel("Certificate path on the remote machine")
     .fill("/etc/ssl/remote/fullchain.pem");
-  await page.getByRole("button", { name: "Track only" }).click();
+  await page.getByRole("button", { name: "Add certificate", exact: true }).click();
   await expect(page).toHaveURL(/#\/certificates$/);
 
   const imports = requests.filter((request) => request.path === "/api/certificates/import");
@@ -841,21 +841,47 @@ test("import existing local and trusted remote certificates for monitoring", asy
   });
 });
 
-test("adopt an existing certificate for managed renewal and deploy the replacement", async ({
+test("an added certificate is only watched, and renewal is set up from its page", async ({
   page,
 }) => {
-  const requests = await mockApi(page, { providers: [provider] });
+  const watched = certificate(1, "test.example", {
+    managed: false,
+    domains: [],
+    cert_path: "/certificates/live/test/fullchain.pem",
+    key_path: "/certificates/live/test/privkey.pem",
+  });
+  const requests = await mockApi(page, { providers: [provider], certificates: [watched] });
   await signIn(page);
-  await page.goto("/#/certificates/new");
 
+  // Adding an existing certificate neither inspects nor issues anything.
+  await page.goto("/#/certificates/new");
   const existingForm = page.locator("form").nth(1);
   await existingForm.getByLabel("Label").fill("test.example");
   await existingForm
     .getByLabel("Certificate file path")
     .fill("/certificates/live/test/fullchain.pem");
-  await existingForm.getByRole("button", { name: "Set up automatic renewal" }).click();
+  await existingForm
+    .getByLabel("Private key file path")
+    .fill("/certificates/live/test/privkey.pem");
+  await expect(existingForm.getByRole("button", { name: "Set up automatic renewal" })).toHaveCount(
+    0,
+  );
+  await existingForm.getByRole("button", { name: "Add certificate", exact: true }).click();
+  await expect(page).toHaveURL(/#\/certificates$/);
+  expect(requests.map((request) => request.path)).not.toContain("/api/certificates/inspect");
+  expect(requests.map((request) => request.path)).not.toContain("/api/certificates/issue");
 
+  // Afterwards, on its page, renewal can be set up and the key it was added with is shown.
+  await page.goto(`/#/certificates/${watched.id}`);
+  await page.getByRole("link", { name: "Set up automatic renewal" }).click();
   const adoptionForm = page.locator("form").first();
+  await expect(adoptionForm.getByLabel("Existing certificate file")).toHaveValue(
+    "/certificates/live/test/fullchain.pem",
+  );
+  await expect(adoptionForm.getByLabel("Existing private key file")).toHaveValue(
+    "/certificates/live/test/privkey.pem",
+  );
+  await adoptionForm.getByLabel("Copy to directory").fill("/deploy/test.example");
   await adoptionForm.getByRole("button", { name: "Next", exact: true }).click();
   await expect(adoptionForm.getByLabel("Certificate name")).toHaveValue("test.example");
   await expect(adoptionForm.getByLabel("Domains")).toHaveValue("test.example\nwww.test.example");
@@ -1437,7 +1463,7 @@ test("scan a folder for existing certificates and track them together", async ({
   expect(results.violations).toEqual([]);
 
   await dialog.getByRole("checkbox", { name: "Track b.example" }).click();
-  await dialog.getByRole("button", { name: "Track 1 selected" }).click();
+  await dialog.getByRole("button", { name: "Add 1 selected" }).click();
   await expect(page).toHaveURL(/#\/certificates$/);
   const imported = requests.find((item) => item.path === "/api/certificates/import-many");
   expect(JSON.parse(imported?.body ?? "{}").certificates).toEqual([

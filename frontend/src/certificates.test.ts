@@ -301,19 +301,19 @@ describe("Certificates index and certificate page", () => {
     expect(wrapper.text()).toContain("Choose an enabled DNS provider to verify the domains.");
   });
 
-  it("browses an existing certificate and sets up automatic renewal", async () => {
+  it("browses an existing certificate and its key, and only adds them", async () => {
     let browseCount = 0;
-    const inspection = {
-      name: "example.com",
-      domains: ["example.com", "www.example.com"],
-      issued_at: "2026-09-02T00:00:00Z",
-      expires_at: "2026-12-01T00:00:00Z",
-      issuer: "Let's Encrypt",
+    const live = {
+      path: "/certificates/live",
+      parent: "/certificates",
+      entries: [
+        { name: "fullchain.pem", path: "/certificates/live/fullchain.pem", is_directory: false },
+        { name: "privkey.pem", path: "/certificates/live/privkey.pem", is_directory: false },
+      ],
     };
     const { fetchMock, handlers } = install({
       "/api/providers": providers,
-      "POST /api/certificates/inspect": inspection,
-      "POST /api/certificates/issue": { status: "issued" },
+      "POST /api/certificates/import": { status: "imported" },
     });
     handlers["GET /api/files/browse"] = () => {
       browseCount += 1;
@@ -324,92 +324,51 @@ describe("Certificates index and certificate page", () => {
           entries: [{ name: "live", path: "/certificates/live", is_directory: true }],
         });
       }
-      if (browseCount === 2) {
-        return response({
-          path: "/certificates/live",
-          parent: "/certificates",
-          entries: [
-            {
-              name: "fullchain.pem",
-              path: "/certificates/live/fullchain.pem",
-              is_directory: false,
-            },
-          ],
-        });
-      }
-      if (browseCount === 3) {
-        return response({
-          path: "/deploy",
-          parent: "/",
-          entries: [{ name: "sites", path: "/deploy/sites", is_directory: true }],
-        });
-      }
-      return response({ path: "/deploy/sites", parent: "/deploy", entries: [] });
+      return response(live);
     };
     const wrapper = await mountApp("test-token", "/certificates/new");
 
     const importForm = wrapper.findAll("form")[1];
-    await importForm
-      .findAll("button")
-      .find((button) => button.text() === "Browse")
-      ?.trigger("click");
-    await flushPromises();
-    const folder = [
-      ...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
-    ].find((button) => button.textContent?.trim() === "live");
-    folder?.click();
-    await flushPromises();
-    const certificateFile = [
-      ...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
-    ].find((button) => button.textContent?.trim() === "fullchain.pem");
-    certificateFile?.click();
-    await flushPromises();
+    const choose = async (pickerIndex: number, name: string, folder?: string) => {
+      await importForm
+        .findAll("button")
+        .filter((button) => button.text() === "Browse")
+        [pickerIndex].trigger("click");
+      await flushPromises();
+      for (const entry of [folder, name]) {
+        const button = [
+          ...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+        ].find((candidate) => candidate.textContent?.trim() === entry);
+        button?.click();
+        await flushPromises();
+      }
+    };
+    await choose(0, "fullchain.pem", "live");
+    await choose(1, "privkey.pem");
     expect(field(wrapper, "Certificate file path").element).toHaveProperty(
       "value",
       "/certificates/live/fullchain.pem",
     );
+    expect(field(wrapper, "Private key file path").element).toHaveProperty(
+      "value",
+      "/certificates/live/privkey.pem",
+    );
 
+    // Adding is the only action: nothing is read for renewal and nothing is issued.
+    expect(buttonWithText(wrapper, "Set up automatic renewal")).toBeUndefined();
     await field(wrapper, "Label").setValue("example.com");
-    await buttonWithText(wrapper, "Set up automatic renewal")?.trigger("click");
+    await importForm.trigger("submit");
     await flushPromises();
-    expect(bodyOf(fetchMock, "/api/certificates/inspect")).toEqual({
-      cert_path: "/certificates/live/fullchain.pem",
+    expect(bodyOf(fetchMock, "/api/certificates/import")).toEqual({
+      name: "example.com",
       location: "local",
+      cert_path: "/certificates/live/fullchain.pem",
+      key_path: "/certificates/live/privkey.pem",
       remote_connection_id: null,
     });
-    expect(wrapper.text()).toContain("Your existing certificate and renewal setup stay untouched.");
-
-    await buttonWithText(wrapper, "Browse")?.trigger("click");
-    await flushPromises();
-    const destinationFolder = [
-      ...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
-    ].find((button) => button.textContent?.trim() === "sites");
-    destinationFolder?.click();
-    await flushPromises();
-    expect(document.body.textContent).toContain("This folder has no available items.");
-    const chooseFolder = [
-      ...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
-    ].find((button) => button.textContent?.trim() === "Choose this folder");
-    chooseFolder?.click();
-    await flushPromises();
-
-    await nextStep(wrapper);
-    expect(field(wrapper, "Certificate name").element).toHaveProperty("value", "example.com");
-    expect(field(wrapper, "Domains").element).toHaveProperty(
-      "value",
-      "example.com\nwww.example.com",
-    );
-    await nextStep(wrapper);
-    await field(wrapper, "DNS provider").setValue("1");
-    await nextStep(wrapper);
-    await nextStep(wrapper);
-
-    expect(bodyOf(fetchMock, "/api/certificates/issue")).toMatchObject({
-      name: "example.com",
-      domains: ["example.com", "www.example.com"],
-      deploy_path: "/deploy/sites",
-      location: "local",
-    });
+    const paths = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(paths).not.toContain("/api/certificates/inspect");
+    expect(paths).not.toContain("/api/certificates/issue");
     expect(wrapper.router.currentRoute.value.path).toBe("/certificates");
     wrapper.unmount();
   });
@@ -515,71 +474,38 @@ describe("Certificates index and certificate page", () => {
     wrapper.unmount();
   });
 
-  it("inspects and cancels adoption from a trusted remote certificate", async () => {
+  it("adds a certificate and its key from a trusted remote machine without renewing it", async () => {
     const trusted = { ...remoteConnection, host_key_fingerprint: "SHA256:trusted" };
     const { fetchMock } = install({
       "/api/providers": providers,
       "/api/remote-connections": [trusted],
-      "POST /api/certificates/inspect": {
-        name: "remote.example",
-        domains: ["remote.example"],
-        issued_at: "2026-09-02T00:00:00Z",
-        expires_at: "2026-12-01T00:00:00Z",
-        issuer: "Let's Encrypt",
-      },
+      "POST /api/certificates/import": { status: "imported" },
     });
     const wrapper = await mountApp("test-token", "/certificates/new");
 
     const importForm = wrapper.findAll("form")[1];
     await importForm.get('select[aria-label="Certificate type"]').setValue("remote");
     await importForm.get('select[aria-label="Remote connection"]').setValue("7");
+    await field(wrapper, "Label").setValue("remote.example");
     await importForm
       .get('input[aria-label="Certificate path on the remote machine"]')
       .setValue("/etc/letsencrypt/live/remote.example/fullchain.pem");
     await importForm
-      .findAll("button")
-      .find((button) => button.text() === "Set up automatic renewal")
-      ?.trigger("click");
+      .get('input[aria-label="Private key path on the remote machine"]')
+      .setValue("/etc/letsencrypt/live/remote.example/privkey.pem");
+    await importForm.trigger("submit");
     await flushPromises();
 
-    expect(bodyOf(fetchMock, "/api/certificates/inspect")).toEqual({
-      cert_path: "/etc/letsencrypt/live/remote.example/fullchain.pem",
+    expect(bodyOf(fetchMock, "/api/certificates/import")).toEqual({
+      name: "remote.example",
       location: "remote",
+      cert_path: "/etc/letsencrypt/live/remote.example/fullchain.pem",
+      key_path: "/etc/letsencrypt/live/remote.example/privkey.pem",
       remote_connection_id: 7,
     });
-    const adoptionForm = wrapper.findAll("form")[0];
-    expect(adoptionForm.get('select[aria-label="Certificate type"]').element).toHaveProperty(
-      "value",
-      "remote",
-    );
-    expect(adoptionForm.get('select[aria-label="Remote connection"]').element).toHaveProperty(
-      "value",
-      "7",
-    );
-    expect(
-      adoptionForm.get('input[aria-label="Directory on the remote machine"]').element,
-    ).toHaveProperty("value", "/etc/letsencrypt/live/remote.example");
-    // The folder the certificate was chosen in carries over, and the wizard says what that means.
-    expect(adoptionForm.text()).toContain("will replace the files in it");
-    await buttonWithText(wrapper, "Cancel")?.trigger("click");
-    expect(buttonWithText(wrapper, "Set up automatic renewal")).toBeDefined();
-    wrapper.unmount();
-  });
-
-  it("reports missing certificate paths and inspection failures", async () => {
-    install({
-      "/api/providers": providers,
-      "POST /api/certificates/inspect": response({ detail: "Certificate could not be read" }, 422),
-    });
-    const wrapper = await mountApp("test-token", "/certificates/new");
-
-    await buttonWithText(wrapper, "Set up automatic renewal")?.trigger("click");
-    expect(toast.error).toHaveBeenCalledWith("Choose the existing certificate file first.");
-    await field(wrapper, "Certificate file path").setValue("/certificates/missing.pem");
-    await buttonWithText(wrapper, "Set up automatic renewal")?.trigger("click");
-    await flushPromises();
-    expect(toast.error).toHaveBeenCalledWith("Certificate could not be read");
-    expect(buttonWithText(wrapper, "Set up automatic renewal")).toBeDefined();
+    const paths = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(paths).not.toContain("/api/certificates/inspect");
+    expect(paths).not.toContain("/api/certificates/issue");
     wrapper.unmount();
   });
 
@@ -703,6 +629,18 @@ describe("Certificates index and certificate page", () => {
       remote_connection_id: 7,
     });
     expect(wrapper.text()).toContain("far.example is only being watched now.");
+    // The files that were added come along, and the new certificate is not issued yet.
+    expect(field(wrapper, "Existing certificate file").element).toHaveProperty(
+      "value",
+      "/cert/example.pem",
+    );
+    expect(field(wrapper, "Existing private key file").element).toHaveProperty(
+      "value",
+      "/cert/example.key",
+    );
+    expect(fetchMock.mock.calls.map((call) => String(call[0]))).not.toContain(
+      "/api/certificates/issue",
+    );
     await buttonWithText(wrapper, "Cancel")?.trigger("click");
     await flushPromises();
     expect(wrapper.text()).not.toContain("is only being watched now");

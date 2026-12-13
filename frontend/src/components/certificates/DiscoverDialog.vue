@@ -22,12 +22,9 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { formattedDate } from "@/lib/certificate-status";
-import { parentDirectory } from "@/lib/destination";
 import type {
   BrowseResult,
-  CertificateAdoption,
   CertificateLocation,
-  DiscoveredCertificate,
   DiscoveryResult,
   ImportOutcome,
   RemoteConnection,
@@ -44,7 +41,7 @@ const props = defineProps<{
     purpose?: "certificate" | "deployment",
   ) => Promise<BrowseResult>;
 }>();
-const emit = defineEmits<{ adopt: [certificate: CertificateAdoption]; tracked: [] }>();
+const emit = defineEmits<{ tracked: [] }>();
 
 const open = ref(false);
 const location = ref<CertificateLocation>("local");
@@ -117,8 +114,6 @@ function toggleAll(checked: boolean) {
   selected.value = checked ? [...others, ...shown] : others;
 }
 
-const safeName = (name: string) => name.replace(/[^a-zA-Z0-9.-]/g, "-");
-
 async function trackSelected() {
   if (!result.value) return;
   tracking.value = true;
@@ -140,20 +135,6 @@ async function trackSelected() {
     tracking.value = false;
   }
 }
-
-function adopt(item: DiscoveredCertificate) {
-  open.value = false;
-  emit("adopt", {
-    name: safeName(item.name),
-    domains: item.domains,
-    issued_at: item.issued_at,
-    expires_at: item.expires_at,
-    issuer: item.issuer,
-    location: location.value,
-    remote_connection_id: remote.value ? connectionId.value : null,
-    source_directory: parentDirectory(item.cert_path),
-  });
-}
 </script>
 
 <template>
@@ -169,7 +150,8 @@ function adopt(item: DiscoveredCertificate) {
         <DialogTitle>Find existing certificates</DialogTitle>
         <DialogDescription>
           Scan a folder, such as Certbot's <code class="font-mono">/etc/letsencrypt/live</code>, on
-          this machine or a remote one. Every certificate found can be tracked or adopted at once.
+          this machine or a remote one. Every certificate found can be added at once; it is only
+          watched, and nothing is renewed or issued.
         </DialogDescription>
       </DialogHeader>
       <form class="grid gap-4" @submit.prevent="scan">
@@ -305,9 +287,6 @@ function adopt(item: DiscoveredCertificate) {
               <StatusBadge :tone="item.key_path ? 'success' : 'neutral'">
                 {{ item.key_path ? "Key found" : "No key" }}
               </StatusBadge>
-              <Button type="button" size="sm" variant="outline" @click="adopt(item)">
-                Set up renewal
-              </Button>
             </li>
           </ul>
         </template>
@@ -315,7 +294,7 @@ function adopt(item: DiscoveredCertificate) {
       <DialogFooter v-if="visible.length">
         <Button type="button" :disabled="!chosen.length || tracking" @click="trackSelected">
           <LoaderCircle v-if="tracking" class="animate-spin" aria-hidden="true" />
-          Track {{ chosen.length }} selected
+          Add {{ chosen.length }} selected
         </Button>
       </DialogFooter>
     </DialogContent>

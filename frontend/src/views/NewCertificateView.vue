@@ -9,6 +9,7 @@ import CertificateWizard from "@/components/certificates/CertificateWizard.vue";
 import PageBreadcrumb from "@/components/shared/PageBreadcrumb.vue";
 import PageHeader from "@/components/shared/PageHeader.vue";
 import { injectWorkspace } from "@/composables/workspace-context";
+import { parentDirectory } from "@/lib/destination";
 import type { CertificateAdoption } from "@/lib/types";
 
 const workspace = injectWorkspace();
@@ -42,6 +43,9 @@ async function adoptTracked(id: string) {
     name: NAME_PATTERN.test(tracked.name) ? tracked.name : inspection.name,
     location: tracked.location,
     remote_connection_id: remote ? tracked.remote_connection_id : null,
+    source_directory: parentDirectory(tracked.cert_path),
+    cert_path: tracked.cert_path,
+    key_path: tracked.key_path,
   };
 }
 
@@ -116,11 +120,9 @@ function thenShowList(action: (body: unknown) => Promise<boolean>) {
     <ImportCertificateForm
       :remote-connections="workspace.remoteConnections.value"
       :submit="thenShowList(workspace.importCertificate)"
-      :inspect-certificate="workspace.inspectCertificate"
       :discover-certificates="workspace.discoverCertificates"
       :import-many="workspace.importMany"
       :browse-files="workspace.browseFiles"
-      @adopt="adoption = $event"
       @tracked="router.push('/certificates')"
     />
   </div>

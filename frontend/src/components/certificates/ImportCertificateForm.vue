@@ -1,7 +1,5 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { LoaderCircle } from "@lucide/vue";
-import { toast } from "vue-sonner";
 import FormField from "@/components/shared/FormField.vue";
 import SectionCard from "@/components/shared/SectionCard.vue";
 import { Button } from "@/components/ui/button";
@@ -10,21 +8,17 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import DiscoverDialog from "@/components/certificates/DiscoverDialog.vue";
 import type {
-  CertificateAdoption,
-  CertificateInspection,
   CertificateLocation,
   DiscoveryResult,
   ImportOutcome,
   RemoteConnection,
 } from "@/lib/types";
 import FilePicker from "@/components/certificates/FilePicker.vue";
-import { errorMessage } from "@/composables/useSession";
 import { parentDirectory } from "@/lib/destination";
 
 const props = defineProps<{
   remoteConnections: RemoteConnection[];
   submit: (body: unknown) => Promise<boolean>;
-  inspectCertificate: (body: unknown) => Promise<CertificateInspection | null>;
   discoverCertificates: (body: unknown) => Promise<DiscoveryResult | null>;
   importMany: (certificates: unknown[]) => Promise<ImportOutcome[] | null>;
   browseFiles: (
@@ -34,7 +28,7 @@ const props = defineProps<{
     purpose?: "certificate" | "deployment",
   ) => Promise<import("@/lib/types").BrowseResult>;
 }>();
-const emit = defineEmits<{ adopt: [certificate: CertificateAdoption]; tracked: [] }>();
+const emit = defineEmits<{ tracked: [] }>();
 
 const form = ref({
   name: "",
@@ -43,7 +37,6 @@ const form = ref({
   key_path: "",
   remote_connection_id: 0,
 });
-const inspecting = ref(false);
 
 async function importCertificate() {
   const remote = form.value.location === "remote";
@@ -55,46 +48,12 @@ async function importCertificate() {
     remote_connection_id: remote ? Number(form.value.remote_connection_id) : null,
   });
 }
-
-async function setUpRenewal() {
-  const remote = form.value.location === "remote";
-  if (!form.value.cert_path.trim()) {
-    toast.error("Choose the existing certificate file first.");
-    return;
-  }
-  if (remote && !form.value.remote_connection_id) {
-    toast.error("Choose the remote connection that holds the certificate.");
-    return;
-  }
-
-  inspecting.value = true;
-  try {
-    const inspection = await props.inspectCertificate({
-      cert_path: form.value.cert_path,
-      location: form.value.location,
-      remote_connection_id: remote ? Number(form.value.remote_connection_id) : null,
-    });
-    if (!inspection) return;
-    const enteredName = form.value.name.trim();
-    emit("adopt", {
-      ...inspection,
-      name: /^[a-zA-Z0-9.-]+$/.test(enteredName) ? enteredName : inspection.name,
-      location: form.value.location,
-      remote_connection_id: remote ? Number(form.value.remote_connection_id) : null,
-      source_directory: parentDirectory(form.value.cert_path),
-    });
-  } catch (reason) {
-    toast.error(errorMessage(reason));
-  } finally {
-    inspecting.value = false;
-  }
-}
 </script>
 
 <template>
   <SectionCard
     title="Add an existing certificate"
-    description="Watch a certificate you already have for expiration."
+    description="Add a certificate you already have. It is only watched: nothing is renewed or issued."
   >
     <div class="grid gap-4">
       <DiscoverDialog
@@ -102,7 +61,6 @@ async function setUpRenewal() {
         :discover="discoverCertificates"
         :import-many="importMany"
         :browse-files="browseFiles"
-        @adopt="emit('adopt', $event)"
         @tracked="emit('tracked')"
       />
       <p class="text-muted-foreground text-center text-xs">or enter one certificate yourself</p>
@@ -214,16 +172,12 @@ async function setUpRenewal() {
           />
         </div>
       </FormField>
-      <div class="grid gap-2 sm:grid-cols-2">
-        <Button type="submit" variant="secondary">Track only</Button>
-        <Button type="button" :disabled="inspecting" @click="setUpRenewal">
-          <LoaderCircle v-if="inspecting" class="animate-spin" aria-hidden="true" />
-          {{ inspecting ? "Reading certificate…" : "Set up automatic renewal" }}
-        </Button>
-      </div>
+      <Button type="submit">Add certificate</Button>
       <FieldDescription>
-        Track only monitors the existing certificate. Set up automatic renewal issues a new
-        LetsRenew-managed certificate for its domains and deploys it to the destination you choose.
+        Adding a certificate only watches it, with its private key file if you give one: nothing is
+        renewed or issued, and its files are not changed. To renew it or have Let's Renew issue a
+        replacement, open the certificate afterwards and choose
+        <strong>Set up automatic renewal</strong>.
       </FieldDescription>
     </form>
   </SectionCard>

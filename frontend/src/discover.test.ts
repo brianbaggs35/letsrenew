@@ -4,8 +4,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   bodyOf,
   buttonWithText,
-  field,
-  nextStep,
   installFetch,
   mountApp,
   providers,
@@ -109,9 +107,11 @@ describe("Scanning for existing certificates", () => {
     expect(dialog()?.textContent).toContain("2 found");
     expect(dialog()?.textContent).toContain("Key found");
     expect(dialog()?.textContent).toContain("No key");
-    expect(inDialog("Track 2 selected")).toBeTruthy();
+    // Nothing is renewed or issued from here: the certificates are only added.
+    expect(inDialog("Set up renewal")).toBeFalsy();
+    expect(inDialog("Add 2 selected")).toBeTruthy();
 
-    await press("Track 2 selected");
+    await press("Add 2 selected");
     expect(bodyOf(fetchMock, "/api/certificates/import-many")).toEqual({
       certificates: [
         {
@@ -147,34 +147,18 @@ describe("Scanning for existing certificates", () => {
 
     inDialog("", 'button[aria-label="Track a.example"]')?.click();
     await flushPromises();
-    expect(inDialog("Track 1 selected")).toBeTruthy();
-    await press("Track 1 selected");
+    expect(inDialog("Add 1 selected")).toBeTruthy();
+    await press("Add 1 selected");
     expect(bodyOf(fetchMock, "/api/certificates/import-many").certificates).toHaveLength(1);
     expect(lastToast("error")).toBe("1 of 1 could not be added: Not readable");
     expect(dialog()).not.toBeNull();
 
     inDialog("", 'button[role="checkbox"][id]')?.click();
     await flushPromises();
-    expect(inDialog("Track 2 selected")).toBeTruthy();
+    expect(inDialog("Add 2 selected")).toBeTruthy();
     inDialog("", 'button[role="checkbox"][id]')?.click();
     await flushPromises();
-    expect(inDialog("Track 0 selected")?.hasAttribute("disabled")).toBe(true);
-  });
-
-  it("starts the adoption of one certificate with a safe name", async () => {
-    install();
-    const wrapper = await mountApp("test-token", "/certificates/new");
-    await openScanner(wrapper);
-    await press("Scan");
-    const adopt = [...(dialog()?.querySelectorAll("button") ?? [])].filter(
-      (button) => button.textContent?.trim() === "Set up renewal",
-    );
-    adopt[1].click();
-    await flushPromises();
-    expect(dialog()).toBeNull();
-    expect(wrapper.text()).toContain("Your existing certificate and renewal setup stay untouched.");
-    await nextStep(wrapper);
-    expect(field(wrapper, "Certificate name").element).toHaveProperty("value", "b-c.example");
+    expect(inDialog("Add 0 selected")?.hasAttribute("disabled")).toBe(true);
   });
 
   it("reads a remote machine, after a connection is chosen", async () => {
@@ -192,7 +176,7 @@ describe("Scanning for existing certificates", () => {
       remote_connection_id: 7,
     });
 
-    await press("Track 2 selected");
+    await press("Add 2 selected");
     expect(bodyOf(fetchMock, "/api/certificates/import-many").certificates[0]).toMatchObject({
       key_path: "/certificates/live/a.example/privkey.pem",
       location: "remote",
@@ -248,21 +232,21 @@ describe("Scanning for existing certificates", () => {
     expect(dialog()?.textContent).toContain("3 found");
     expect(dialog()?.textContent).toContain("other.example");
     expect(dialog()?.textContent).toContain("Not Let's Encrypt");
-    expect(inDialog("Track 2 selected")).toBeTruthy();
+    expect(inDialog("Add 2 selected")).toBeTruthy();
 
     inDialog("", 'button[aria-label="Track other.example"]')?.click();
     await flushPromises();
-    expect(inDialog("Track 3 selected")).toBeTruthy();
+    expect(inDialog("Add 3 selected")).toBeTruthy();
     inDialog("", 'button[role="checkbox"][id]')?.click();
     await flushPromises();
-    expect(inDialog("Track 0 selected")).toBeTruthy();
+    expect(inDialog("Add 0 selected")).toBeTruthy();
     inDialog("", 'button[role="checkbox"][id]')?.click();
     await flushPromises();
-    expect(inDialog("Track 3 selected")).toBeTruthy();
+    expect(inDialog("Add 3 selected")).toBeTruthy();
 
     inDialog("", 'button[role="switch"]')?.click();
     await flushPromises();
-    await press("Track 2 selected");
+    await press("Add 2 selected");
     const body = bodyOf(fetchMock, "/api/certificates/import-many");
     expect(body.certificates.map((item: { name: string }) => item.name)).toEqual([
       "a.example",

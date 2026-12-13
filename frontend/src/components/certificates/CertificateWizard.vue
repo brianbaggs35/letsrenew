@@ -142,7 +142,17 @@ const copyTarget = computed(() => {
   return form.value.serve_app ? "Used for Let's Renew's own HTTPS" : form.value.deploy_path;
 });
 
+const existingFiles = computed(() =>
+  props.adoption?.cert_path
+    ? [
+        { label: "Existing certificate file", value: props.adoption.cert_path },
+        { label: "Existing private key file", value: props.adoption.key_path || "None added" },
+      ]
+    : [],
+);
+
 const summary = computed(() => [
+  ...existingFiles.value,
   { label: "Certificate type", value: remote.value ? "Remote" : "Local" },
   { label: remote.value ? "Remote connection" : "Copy to directory", value: copyTarget.value },
   {
@@ -165,6 +175,29 @@ const summary = computed(() => [
       <WizardProgress :steps="steps" :current="current" />
 
       <div v-if="current === 0" class="grid gap-6">
+        <fieldset v-if="adoption?.cert_path" class="grid gap-4">
+          <legend class="text-sm font-medium">Existing certificate</legend>
+          <FormField
+            v-slot="{ id, label }"
+            label="Existing certificate file"
+            description="Added earlier and kept as it is."
+          >
+            <Input :id="id" :model-value="adoption.cert_path" :aria-label="label" readonly />
+          </FormField>
+          <FormField
+            v-slot="{ id, label }"
+            label="Existing private key file"
+            description="Kept as it is. The new certificate gets a key of its own."
+          >
+            <Input
+              :id="id"
+              :model-value="adoption.key_path ?? ''"
+              :aria-label="label"
+              placeholder="No private key file was added"
+              readonly
+            />
+          </FormField>
+        </fieldset>
         <DestinationFields
           v-model="form"
           :remote-connections="remoteConnections"

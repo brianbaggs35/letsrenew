@@ -4,6 +4,7 @@
 
 - Update the application version to 1.1.3 (LR-76).
 - Update the frontend and backend packages to their latest versions, except TypeScript, which stays on version 6: FastAPI 0.168.0, Ruff 0.17.7, filelock 4.5.3, idna 3.22 and the newer versions of the web app's own dependencies in the lockfile (LR-77).
+- Adding an existing certificate now only adds it: it is watched with its private key file, and nothing is renewed or issued, even for a certificate that has months left. The **Set up automatic renewal** buttons are gone from the add form and the folder scan (the buttons are now **Add certificate** and **Add selected**), on this machine and on a remote one. To renew or re-issue it, open the certificate afterwards and choose **Set up automatic renewal**; that page now shows the certificate and private key files it was added with, and opens with the folder of the certificate as the destination (LR-75).
 
 ## 1.1.2
 
