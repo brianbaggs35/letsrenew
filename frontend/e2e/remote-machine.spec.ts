@@ -50,7 +50,7 @@ test("a remote machine is trusted and its certificate folders are browsed", asyn
     await expect(row.getByText("Host key trusted")).toBeVisible();
 
     await page.goto("/#/certificates/new");
-    const form = page.locator("form", { hasText: "Track only" });
+    const form = page.locator("form", { hasText: "Add certificate" });
     await form.getByLabel("Certificate type").selectOption("remote");
     await form.getByLabel("Remote connection").selectOption({ label: name });
     await form.getByRole("button", { name: "Browse" }).first().click();
@@ -140,7 +140,7 @@ test("every browse window shows the CN of the folders that hold a certificate", 
   }
 });
 
-test("setting up automatic renewal keeps the folder of the chosen certificate", async ({
+test("a remote certificate and its key are only added, then renewal is set up from its page", async ({
   page,
 }) => {
   const name = "Mock NAS renewal";
@@ -148,21 +148,49 @@ test("setting up automatic renewal keeps the folder of the chosen certificate", 
   try {
     await trustConnection(page, name);
     await page.goto("/#/certificates/new");
-    const form = page.locator("form", { hasText: "Track only" });
+    const form = page.locator("form", { hasText: "Add certificate" });
+    await form.getByLabel("Label").fill("mock-remote.example");
     await form.getByLabel("Certificate type").selectOption("remote");
     await form.getByLabel("Remote connection").selectOption({ label: name });
     await form.getByRole("button", { name: "Browse" }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "mock-remote.example" }).click();
     await dialog.getByRole("button", { name: "fullchain.pem" }).click();
+    // The key window opens in the folder of the certificate.
+    await form.getByRole("button", { name: "Browse" }).nth(1).click();
+    await dialog.getByRole("button", { name: "privkey.pem" }).click();
+    await expect(form.getByLabel("Private key path on the remote machine")).toHaveValue(
+      `${certificateFolder}/privkey.pem`,
+    );
 
-    await form.getByRole("button", { name: "Set up automatic renewal" }).click();
+    // Adding only watches the certificate: nothing is issued and nothing is renewed.
+    await expect(form.getByRole("button", { name: "Set up automatic renewal" })).toHaveCount(0);
+    await form.getByRole("button", { name: "Add certificate", exact: true }).click();
+    await expect(page.getByRole("link", { name: "mock-remote.example" })).toBeVisible();
 
-    // The next page starts with the folder that was browsed, not an empty or default one.
+    // Its page sets up renewal later, and the next page starts with the folder that was browsed
+    // and the private key file it was added with.
+    await page.getByRole("link", { name: "mock-remote.example" }).click();
+    await expect(page.getByText(`${certificateFolder}/privkey.pem`)).toBeVisible();
+    await page.getByRole("link", { name: "Set up automatic renewal" }).click();
     await expect(page.getByRole("heading", { name: "Set up automatic renewal" })).toBeVisible();
+    await expect(page.getByLabel("Existing private key file")).toHaveValue(
+      `${certificateFolder}/privkey.pem`,
+    );
     await expect(page.getByLabel("Directory on the remote machine")).toHaveValue(certificateFolder);
     await expect(page.getByText("will replace the files in it")).toBeVisible();
   } finally {
+    await page.goto("/#/certificates");
+    const row = page.getByRole("row").filter({ hasText: "mock-remote.example" });
+    if ((await row.count()) > 0) {
+      await row.getByRole("link").first().click();
+      await page.getByRole("button", { name: "Stop tracking" }).click();
+      await page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: /Stop tracking/ })
+        .click();
+      await expect(page).toHaveURL(/#\/certificates$/);
+    }
     await removeConnection(page, name);
   }
 });

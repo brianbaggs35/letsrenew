@@ -2,12 +2,13 @@ import { flushPromises } from "@vue/test-utils";
 import { beforeEach, describe, expect, it } from "vitest";
 import { adoptedDestination, parentDirectory } from "./lib/destination";
 import {
-  buttonWithText,
+  certificate,
   field,
   installFetch,
   mountApp,
   providers,
   remoteConnection,
+  uuid,
 } from "./test-helpers";
 
 const trusted = { ...remoteConnection, host_key_fingerprint: "SHA256:abc" };
@@ -46,31 +47,43 @@ describe("the folder of an existing certificate", () => {
   });
 });
 
-describe("Set up automatic renewal after browsing", () => {
+describe("Set up automatic renewal from the page of an added certificate", () => {
   beforeEach(() => {
     sessionStorage.clear();
     document.body.innerHTML = "";
   });
 
-  it("opens with the folder the certificate was chosen in as the destination", async () => {
+  const added = {
+    ...certificate,
+    id: uuid(2),
+    name: "nas.example",
+    managed: false,
+    domains: [],
+    cert_path: "/var/etc/acme-client/certs/67b0e5556d0591.89396230/fullchain.pem",
+    key_path: "/var/etc/acme-client/keys/67b0e5556d0591.89396230/private.key",
+    location: "remote",
+    remote_connection_id: 7,
+    remote_connection_name: "Web 1",
+    deploy_path: null,
+  };
+
+  it("opens with the folder of the certificate as the destination, and shows its key", async () => {
     installFetch({
       "/api/providers": providers,
       "/api/remote-connections": [trusted],
+      "/api/certificates": [added],
       "POST /api/certificates/inspect": inspection,
     });
-    const wrapper = await mountApp("test-token", "/certificates/new");
-    const importForm = wrapper.findAll("form")[1];
-    await importForm.get('select[aria-label="Certificate type"]').setValue("remote");
-    await importForm.get('select[aria-label="Remote connection"]').setValue("7");
-    await importForm
-      .get('input[aria-label="Certificate path on the remote machine"]')
-      .setValue("/var/etc/acme-client/certs/67b0e5556d0591.89396230/fullchain.pem");
-    await buttonWithText(wrapper, "Set up automatic renewal")?.trigger("click");
+    const wrapper = await mountApp("test-token", `/certificates/new?adopt=${uuid(2)}`);
     await flushPromises();
 
     expect(field(wrapper, "Directory on the remote machine").element).toHaveProperty(
       "value",
       "/var/etc/acme-client/certs/67b0e5556d0591.89396230",
+    );
+    expect(field(wrapper, "Existing private key file").element).toHaveProperty(
+      "value",
+      "/var/etc/acme-client/keys/67b0e5556d0591.89396230/private.key",
     );
     expect(wrapper.text()).toContain("will replace the files in it");
     // Choosing another folder takes the warning away.
@@ -82,16 +95,24 @@ describe("Set up automatic renewal after browsing", () => {
   it("keeps the usual local destination, which must be inside the deploy folder", async () => {
     installFetch({
       "/api/providers": providers,
+      "/api/certificates": [
+        {
+          ...added,
+          location: "local",
+          remote_connection_id: null,
+          cert_path: "/certificates/live/nas/fullchain.pem",
+          key_path: null,
+        },
+      ],
       "POST /api/certificates/inspect": inspection,
     });
-    const wrapper = await mountApp("test-token", "/certificates/new");
-    await field(wrapper, "Certificate file path").setValue("/certificates/live/nas/fullchain.pem");
-    await buttonWithText(wrapper, "Set up automatic renewal")?.trigger("click");
+    const wrapper = await mountApp("test-token", `/certificates/new?adopt=${uuid(2)}`);
     await flushPromises();
     expect(field(wrapper, "Copy to directory").element).toHaveProperty(
       "value",
       "/deploy/nas.example",
     );
+    expect(field(wrapper, "Existing private key file").element).toHaveProperty("value", "");
     expect(wrapper.text()).not.toContain("will replace the files in it");
     wrapper.unmount();
   });
