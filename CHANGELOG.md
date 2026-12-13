@@ -2,6 +2,7 @@
 
 ## 1.1.4
 
+- Update the application version to 1.1.4 (LR-79).
 - A remote machine that lets the app log in but refuses to write the certificate (or its links) is no longer reported as "SSH connection to ... failed: [Errno 13] Permission denied". The log now says that the login worked, names the user and the folder, and what to change: for example, on OPNsense the folders under `/var/etc/acme-client` belong to root, so an administrator who is not root cannot write there (LR-78).
 
 ## 1.1.3
