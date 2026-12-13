@@ -3,6 +3,7 @@
 ## 1.1.3
 
 - Update the application version to 1.1.3 (LR-76).
+- Update the frontend and backend packages to their latest versions, except TypeScript, which stays on version 6: FastAPI 0.168.0, Ruff 0.17.7, filelock 4.5.3, idna 3.22 and the newer versions of the web app's own dependencies in the lockfile (LR-77).
 
 ## 1.1.2
 
