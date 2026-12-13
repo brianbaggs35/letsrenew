@@ -1,6 +1,6 @@
 certbot==5.11.0
 cryptography==51.0.1
-fastapi==0.166.0
+fastapi==0.168.0
 uvicorn[standard]==0.56.0
 pip==26.3.1
 psycopg[binary]
