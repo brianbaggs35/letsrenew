@@ -6,6 +6,7 @@ import subprocess
 import app as application
 import paramiko
 import pytest
+import ssh_stub
 from app import db
 from ssh_stub import PASSWORD, USERNAME
 from test_app import MISSING_ID, auth, create_provider, insert_certificate, make_certificate
@@ -282,6 +283,78 @@ def test_deploy_remote_certificate_writes_files_with_secure_modes(client, remote
 
     with pytest.raises(application.HTTPException, match="Certificate file is missing"):
         application.deploy_remote_certificate(connection_id, "/x", tmp_path / "none.pem", key)
+
+
+@pytest.fixture
+def protected_folder(monkeypatch):
+    """Makes the machine refuse to write or link inside /protected, as a root-owned folder does."""
+
+    def refuse(method):
+        def guarded(self, *args):
+            if any(isinstance(value, str) and value.startswith("/protected") for value in args):
+                return paramiko.SFTP_PERMISSION_DENIED
+            return method(self, *args)
+
+        return guarded
+
+    for name in ("open", "mkdir", "symlink"):
+        monkeypatch.setattr(ssh_stub.StubSFTP, name, refuse(getattr(ssh_stub.StubSFTP, name)))
+
+
+def test_a_refused_write_is_not_reported_as_a_failed_connection(
+    client, remote, protected_folder, tmp_path
+):
+    (remote.files / "protected").mkdir()
+    connection_id = trusted_connection(client, remote)
+    cert = make_certificate(tmp_path / "cert.pem")
+    key = tmp_path / "key.pem"
+    key.write_text("private key")
+
+    with pytest.raises(application.HTTPException) as caught:
+        application.deploy_remote_certificate(connection_id, "/protected/site", cert, key)
+
+    detail = caught.value.detail
+    assert caught.value.status_code == 502
+    assert detail.startswith(f"Logged in to web-1 as {USERNAME}, but web-1 would not let")
+    assert "/protected/site" in detail
+    assert "permission denied" in detail
+    assert "SSH connection to" not in detail
+    assert "OPNsense" in detail
+    assert list((remote.files / "protected").iterdir()) == []
+
+
+def test_a_refused_link_is_not_reported_as_a_failed_connection(
+    client, remote, protected_folder, tmp_path
+):
+    (remote.files / "protected").mkdir()
+    (remote.files / "live").mkdir()
+    (remote.files / "live" / "fullchain.pem").write_text("certificate")
+    connection_id = trusted_connection(client, remote)
+
+    with pytest.raises(application.HTTPException) as caught:
+        application.link_remote_certificate(
+            connection_id, "/protected/links", "/live", ["fullchain.pem"]
+        )
+
+    assert caught.value.status_code == 502
+    assert caught.value.detail.startswith(f"Logged in to web-1 as {USERNAME}")
+    assert "/protected/links" in caught.value.detail
+
+
+def test_a_refused_write_keeps_the_connection_for_the_next_try(
+    client, remote, protected_folder, tmp_path
+):
+    (remote.files / "protected").mkdir()
+    connection_id = trusted_connection(client, remote)
+    cert = make_certificate(tmp_path / "cert.pem")
+    key = tmp_path / "key.pem"
+    key.write_text("private key")
+
+    with pytest.raises(application.HTTPException):
+        application.deploy_remote_certificate(connection_id, "/protected/site", cert, key)
+    application.deploy_remote_certificate(connection_id, "/open/site", cert, key)
+
+    assert (remote.files / "open" / "site" / "fullchain.pem").is_file()
 
 
 def test_issuing_a_remote_certificate_copies_it_over_sftp(client, remote, monkeypatch, tmp_path):

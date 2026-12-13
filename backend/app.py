@@ -1787,6 +1787,24 @@ def file_mode(filename: str) -> int:
     return 0o600 if filename == PRIVATE_KEY_FILENAME else 0o644
 
 
+def remote_write_refused(row: DictRow, directory: str) -> HTTPException:
+    """A machine that let us log in but not write: said so, not blamed on the connection.
+
+    Errors on the file calls are raised inside `ssh_session`, which words every OSError as a
+    failed connection, so "[Errno 13] Permission denied" used to read like a failed login.
+    """
+    name, user = row["name"], row["username"]
+    return HTTPException(
+        502,
+        f"Logged in to {name} as {user}, but {name} would not let {user} write to {directory} "
+        f"(permission denied). Being an administrator in a machine's web interface does not "
+        f"make its SSH login able to write everywhere: OPNsense, for one, keeps its certificate "
+        f"folders under /var/etc/acme-client owned by root. Connect as a user that may write "
+        f"there (on OPNsense that is root, with permit root login turned on under System > "
+        f"Settings > Administration > Secure Shell), or choose a folder {user} owns",
+    )
+
+
 def deploy_remote_certificate(
     connection_id: int,
     directory: str,
@@ -1805,14 +1823,18 @@ def deploy_remote_certificate(
         if not source.is_file():
             raise HTTPException(500, f"Certificate file is missing: {source}")
         files.append((source.read_bytes(), filename, file_mode(filename)))
-    with ssh_session(load_trusted_connection(connection_id)) as client, open_sftp(client) as sftp:
-        make_remote_directories(sftp, directory)
-        for contents, filename, mode in files:
-            temporary = f"{directory.rstrip('/')}/.{filename}.{uuid.uuid4().hex}.tmp"
-            with sftp.open(temporary, "wb") as handle:
-                sftp.chmod(temporary, mode)
-                handle.write(contents)
-            sftp.posix_rename(temporary, f"{directory.rstrip('/')}/{filename}")
+    row = load_trusted_connection(connection_id)
+    with ssh_session(row) as client, open_sftp(client) as sftp:
+        try:
+            make_remote_directories(sftp, directory)
+            for contents, filename, mode in files:
+                temporary = f"{directory.rstrip('/')}/.{filename}.{uuid.uuid4().hex}.tmp"
+                with sftp.open(temporary, "wb") as handle:
+                    sftp.chmod(temporary, mode)
+                    handle.write(contents)
+                sftp.posix_rename(temporary, f"{directory.rstrip('/')}/{filename}")
+        except PermissionError as exc:
+            raise remote_write_refused(row, directory) from exc
 
 
 def read_remote_certificate(connection_id: int, remote_path: str) -> dict[str, str]:
@@ -1921,19 +1943,24 @@ def link_remote_certificate(
     connection_id: int, directory: str, target_directory: str, filenames: list[str]
 ) -> None:
     """Creates the same links on another machine over SFTP, once the files they name exist."""
-    with ssh_session(load_trusted_connection(connection_id)) as client, open_sftp(client) as sftp:
-        make_remote_directories(sftp, directory)
-        for filename in filenames:
-            target = f"{target_directory.rstrip('/')}/{filename}"
-            try:
-                sftp.stat(target)
-            except OSError as exc:
-                raise HTTPException(
-                    422, f"{target} does not exist on the remote machine yet; copy the files first"
-                ) from exc
-            temporary = f"{directory.rstrip('/')}/.{filename}.{uuid.uuid4().hex}.tmp"
-            sftp.symlink(target, temporary)
-            sftp.posix_rename(temporary, f"{directory.rstrip('/')}/{filename}")
+    row = load_trusted_connection(connection_id)
+    with ssh_session(row) as client, open_sftp(client) as sftp:
+        try:
+            make_remote_directories(sftp, directory)
+            for filename in filenames:
+                target = f"{target_directory.rstrip('/')}/{filename}"
+                try:
+                    sftp.stat(target)
+                except OSError as exc:
+                    raise HTTPException(
+                        422,
+                        f"{target} does not exist on the remote machine yet; copy the files first",
+                    ) from exc
+                temporary = f"{directory.rstrip('/')}/.{filename}.{uuid.uuid4().hex}.tmp"
+                sftp.symlink(target, temporary)
+                sftp.posix_rename(temporary, f"{directory.rstrip('/')}/{filename}")
+        except PermissionError as exc:
+            raise remote_write_refused(row, directory) from exc
 
 
 def run_remote_command(connection_id: int, command: str, timeout: int) -> str:
