@@ -6,9 +6,8 @@ import subprocess
 import app as application
 import paramiko
 import pytest
-import ssh_stub
 from app import db
-from ssh_stub import PASSWORD, USERNAME
+from ssh_stub import PASSWORD, USERNAME, StubSFTP
 from test_app import MISSING_ID, auth, create_provider, insert_certificate, make_certificate
 
 
@@ -298,7 +297,7 @@ def protected_folder(monkeypatch):
         return guarded
 
     for name in ("open", "mkdir", "symlink"):
-        monkeypatch.setattr(ssh_stub.StubSFTP, name, refuse(getattr(ssh_stub.StubSFTP, name)))
+        monkeypatch.setattr(StubSFTP, name, refuse(getattr(StubSFTP, name)))
 
 
 def test_a_refused_write_is_not_reported_as_a_failed_connection(
