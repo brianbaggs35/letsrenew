@@ -111,7 +111,7 @@ jobs:
           provenance: false
           sbom: false
           build-args: |
-            APT_REFRESH=${{ steps.date.outputs.today }}
+            APK_REFRESH=${{ steps.date.outputs.today }}
             IMAGE_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
             RELEASE=${{ env.VERSION }}
           labels: |
@@ -177,12 +177,14 @@ jobs:
           APP_UID="$(id -u)" APP_GID="$(id -g)" docker compose up --detach --no-build --wait --wait-timeout 180
           ./.github/scripts/smoke-test.sh
 
+      # The .env file is written by the step that starts the container, so a job that failed
+      # earlier has none, and compose refuses to run without it.
       - name: Container logs
-        if: ${{ failure() }}
+        if: ${{ failure() && hashFiles('.env') != '' }}
         run: docker compose logs --no-color
 
       - name: Stop the container
-        if: ${{ always() }}
+        if: ${{ always() && hashFiles('.env') != '' }}
         run: docker compose down --volumes
 
       # The same build again, from the layers just built and tested, so what's pushed is what
@@ -197,7 +199,7 @@ jobs:
           provenance: false
           sbom: false
           build-args: |
-            APT_REFRESH=${{ steps.date.outputs.today }}
+            APK_REFRESH=${{ steps.date.outputs.today }}
             IMAGE_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
             RELEASE=${{ env.VERSION }}
           labels: |
