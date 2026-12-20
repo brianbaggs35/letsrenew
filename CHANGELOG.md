@@ -2,6 +2,7 @@
 
 ## 1.1.5
 
+- Update the application version to 1.1.5 (LR-81).
 - The container job of CI built its image from cached layers that never refreshed, because the workflows passed the refresh build argument under a name the Dockerfile no longer reads (`APT_REFRESH` instead of `APK_REFRESH`), so the image kept an old glibc (2.44-r31, CVE-2026-136270) and the image scan failed. Both workflows now pass the right argument, so every build upgrades the Wolfi packages. A job that fails before the container starts also no longer fails again in its cleanup steps for lack of the `.env` file (LR-80).
 
 ## 1.1.4
