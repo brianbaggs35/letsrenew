@@ -1,7 +1,7 @@
-certbot==5.11.0
+certbot==5.12.1
 cryptography==51.0.1
-fastapi==0.168.0
-uvicorn[standard]==0.56.0
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
 pip==26.3.1
 psycopg[binary]
 paramiko==5.1.0
