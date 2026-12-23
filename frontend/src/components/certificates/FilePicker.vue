@@ -13,6 +13,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { errorMessage } from "@/composables/useSession";
+import { useSshHold } from "@/composables/useSshHold";
 import { formattedDate } from "@/lib/certificate-status";
 import { parentDirectory } from "@/lib/destination";
 import type { BrowseCertificateDetails, BrowseResult } from "@/lib/types";
@@ -88,6 +89,8 @@ async function openAtStart() {
   }
   await loadDirectory("");
 }
+
+useSshHold(() => (open.value ? (props.remoteConnectionId ?? null) : null));
 
 watch(open, (isOpen) => {
   if (isOpen) void openAtStart();

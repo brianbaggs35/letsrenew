@@ -4,6 +4,7 @@
 
 - Update the application version to 1.1.6 (LR-83).
 - Automatic renewal can be set up without issuing a new certificate. The last step of **Set up automatic renewal** now has two buttons: **Issue and set up renewal**, as before, and **Set up automatic renewal only**, which keeps the existing certificate in use. The first new certificate is issued and copied to the chosen destination when the existing one is inside the renewal window, or when you choose **Issue now** on its page. API: `POST /api/certificates/{id}/renewal-only` (LR-82).
+- SSH connections to remote machines no longer stay open after you are done with them. Closing a browse or folder-scan window (or leaving or closing the page) closes the machine's connection, once any request still using it has finished; adding, inspecting, issuing, renewing, copying, running a hook and the six-hourly check close theirs when they end; and changing or deleting a connection, or forgetting its host key, closes it too. While a window is open, browsing still reuses one login. API: `DELETE /api/remote-connections/{id}/session` (LR-73).
 
 ## 1.1.5
 
