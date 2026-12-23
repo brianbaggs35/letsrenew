@@ -733,6 +733,14 @@ def initialize() -> Fernet:
             "ADD COLUMN IF NOT EXISTS remote_deploy_path TEXT, "
             "ADD COLUMN IF NOT EXISTS remote_info TEXT"
         )
+        # A certificate set up for renewal without a new one being issued keeps its old files
+        # until its first renewal; until then these say where they are and who to register as.
+        connection.execute(
+            "ALTER TABLE certificates "
+            "ADD COLUMN IF NOT EXISTS pending_issue BOOLEAN NOT NULL DEFAULT FALSE, "
+            "ADD COLUMN IF NOT EXISTS account_email TEXT, "
+            "ADD COLUMN IF NOT EXISTS source_connection_id BIGINT"
+        )
         connection.execute("ALTER TABLE remote_connections ADD COLUMN IF NOT EXISTS host_key TEXT")
         # Enabled providers are offered when a certificate is issued; existing ones stay enabled.
         connection.execute(
@@ -878,6 +886,9 @@ def certificate_details(row: DictRow) -> dict[str, Any]:
     remote_info = result.pop("remote_info", None)
     result.pop("automation_created_at", None)
     result.pop("certificate_id", None)
+    result.pop("account_email", None)
+    source_connection_id = result.setdefault("source_connection_id", None)
+    result["pending_issue"] = bool(result.get("pending_issue"))
     result["location"] = result.get("location") or "local"
     result.setdefault("remote_connection_id", None)
     result.setdefault("remote_deploy_path", None)
@@ -887,7 +898,7 @@ def certificate_details(row: DictRow) -> dict[str, Any]:
     try:
         # An imported remote certificate lives on the other machine, so what was read from it
         # when it was imported or last checked is shown.
-        if result["location"] == "remote" and not result["managed"]:
+        if source_is_remote(result, source_connection_id):
             info = json.loads(remote_info or "{}")
             summary = {key: info[key] for key in ("issued_at", "expires_at", "issuer")}
             available = True
@@ -917,6 +928,14 @@ def certificate_details(row: DictRow) -> dict[str, Any]:
     result["serves_app"] = result["deploy_path"] == str(APP_TLS_DIR)
     result["domains"] = json.loads(result["domains"])
     return result
+
+
+def source_is_remote(certificate: Mapping[str, Any], source_connection_id: int | None) -> bool:
+    """Whether the certificate file in use is one that lives on another machine."""
+    if certificate.get("pending_issue"):
+        # Set up for renewal but not issued yet: the file is still the one that was added.
+        return source_connection_id is not None
+    return certificate["location"] == "remote" and not certificate["managed"]
 
 
 def renewal_automation_details(row: DictRow) -> dict[str, Any]:
@@ -995,7 +1014,7 @@ def issue_certificate(
     deploy_path: str | None,
     remote_connection_id: int | None = None,
     remote_deploy_path: str | None = None,
-) -> None:
+) -> list[dict[str, Any]]:
     with db() as connection:
         provider = connection.execute(
             "SELECT * FROM providers WHERE id = %s", (provider_id,)
@@ -1079,7 +1098,8 @@ def issue_certificate(
                 cert_path=excluded.cert_path, key_path=excluded.key_path,
                 deploy_path=excluded.deploy_path, managed=TRUE, provider_id=excluded.provider_id,
                 location=excluded.location, remote_connection_id=excluded.remote_connection_id,
-                remote_deploy_path=excluded.remote_deploy_path, remote_info=NULL
+                remote_deploy_path=excluded.remote_deploy_path, remote_info=NULL,
+                pending_issue=FALSE, account_email=NULL, source_connection_id=NULL
             RETURNING id""",
             (
                 name,
@@ -1100,7 +1120,29 @@ def issue_certificate(
             ON CONFLICT (certificate_id) DO UPDATE SET enabled = TRUE""",
             (datetime.now(UTC).isoformat(), name),
         )
-    run_deploy_hooks(saved["id"])
+    return run_deploy_hooks(saved["id"])
+
+
+def issue_first_certificate(row: DictRow) -> list[dict[str, Any]]:
+    """Issues the first certificate of one that was set up for renewal only.
+
+    It has no Certbot state yet, so it is issued rather than renewed. Returns how the hooks went.
+    """
+    email = row["account_email"] or load_settings()["acme_email"]
+    if not email:
+        raise HTTPException(
+            422, "Enter an account email, or save one under Settings > Let's Encrypt"
+        )
+    remote = row["location"] == "remote"
+    return issue_certificate(
+        row["name"],
+        json.loads(row["domains"]),
+        email,
+        row["provider_id"],
+        row["deploy_path"],
+        row["remote_connection_id"] if remote else None,
+        row["remote_deploy_path"] if remote else None,
+    )
 
 
 def host_key_name(host: str, port: int) -> str:
@@ -2124,7 +2166,10 @@ def record_renewal(name: str, result: subprocess.CompletedProcess[str]) -> bool:
 
 
 def refresh_remote_certificate(row: DictRow) -> None:
-    summary = read_remote_certificate(row["remote_connection_id"], row["cert_path"])
+    connection_id = (
+        row["source_connection_id"] if row["pending_issue"] else row["remote_connection_id"]
+    )
+    summary = read_remote_certificate(connection_id, row["cert_path"])
     with db() as connection:
         connection.execute(
             "UPDATE certificates SET remote_info = %s WHERE id = %s",
@@ -2136,7 +2181,8 @@ def refresh_remote_certificates() -> None:
     """Re-reads the expiry of the imported certificates that live on other machines."""
     with db() as connection:
         rows = connection.execute(
-            "SELECT * FROM certificates WHERE location = 'remote' AND NOT managed"
+            "SELECT * FROM certificates WHERE (location = 'remote' AND NOT managed) "
+            "OR (pending_issue AND source_connection_id IS NOT NULL)"
         ).fetchall()
     for row in rows:
         try:
@@ -2162,10 +2208,21 @@ def renew_due_certificates() -> None:
     renew_before_days = load_settings()["renew_before_days"]
     for row in rows:
         details = certificate_details(row)
-        if details["days_left"] is None or details["days_left"] > renew_before_days:
+        if details["days_left"] is None:
+            if row["pending_issue"]:
+                log_event(
+                    row["name"],
+                    "warning",
+                    "Automatic renewal is waiting: the existing certificate can't be read",
+                )
+            continue
+        if details["days_left"] > renew_before_days:
             continue
         log_event(row["name"], "info", f"Renewing automatically: {details['days_left']} days left")
         try:
+            if row["pending_issue"]:
+                issue_first_certificate(row)
+                continue
             result = run_renewal(row)
             if not record_renewal(row["name"], result):
                 print(f"Renewal failed for {row['name']}: {result.stderr[-1000:]}", flush=True)
@@ -3144,7 +3201,8 @@ def import_certificate(data: ImportInput):
             ON CONFLICT(name) DO UPDATE SET cert_path=excluded.cert_path,
                 key_path=excluded.key_path, deploy_path=excluded.deploy_path, managed=FALSE,
                 location='local', remote_connection_id=NULL, remote_deploy_path=NULL,
-                remote_info=NULL""",
+                remote_info=NULL, pending_issue=FALSE, account_email=NULL,
+                source_connection_id=NULL""",
             (
                 data.name,
                 data.cert_path,
@@ -3175,7 +3233,8 @@ def import_remote_certificate(data: ImportInput) -> dict[str, str]:
                 key_path=excluded.key_path,
                 deploy_path=NULL, managed=FALSE, location='remote',
                 remote_connection_id=excluded.remote_connection_id,
-                remote_deploy_path=NULL, remote_info=excluded.remote_info""",
+                remote_deploy_path=NULL, remote_info=excluded.remote_info,
+                pending_issue=FALSE, account_email=NULL, source_connection_id=NULL""",
             (
                 data.name,
                 data.cert_path,
@@ -3576,7 +3635,7 @@ async def check_certificate(certificate_id: uuid.UUID):
         ).fetchone()
     if row is None:
         raise HTTPException(404, CERTIFICATE_NOT_FOUND)
-    if row["location"] != "remote" or row["managed"]:
+    if not source_is_remote(row, row["source_connection_id"]):
         raise HTTPException(409, "Only imported remote certificates can be checked")
     await asyncio.to_thread(refresh_remote_certificate, row)
     return {"status": "checked"}
@@ -3786,7 +3845,8 @@ def install_provider(provider_id: int):
     return {"status": "installed"}
 
 
-async def issue_certificate_request(data: IssueInput) -> None:
+async def resolve_issue_request(data: IssueInput) -> tuple[list[str], str, int | None]:
+    """Checks what issuing needs and returns the domains, account email and remote connection."""
     domains = [domain.strip().lower() for domain in data.domains]
     if any(not re.fullmatch(r"\*\.[a-z0-9.-]+|[a-z0-9.-]+", domain) for domain in domains):
         raise HTTPException(422, "One or more domain names are invalid")
@@ -3811,6 +3871,11 @@ async def issue_certificate_request(data: IssueInput) -> None:
         raise HTTPException(404, PROVIDER_NOT_FOUND)
     if not provider["enabled"]:
         raise HTTPException(409, "DNS provider is disabled; enable it in the settings first")
+    return domains, email, remote_connection_id
+
+
+async def issue_certificate_request(data: IssueInput) -> None:
+    domains, email, remote_connection_id = await resolve_issue_request(data)
     deploy_path = str(APP_TLS_DIR) if data.serve_app else data.deploy_path
     await asyncio.to_thread(
         issue_certificate,
@@ -3822,6 +3887,74 @@ async def issue_certificate_request(data: IssueInput) -> None:
         remote_connection_id,
         data.remote_deploy_path if remote_connection_id else None,
     )
+
+
+@app.post(
+    "/api/certificates/{certificate_id}/renewal-only",
+    status_code=201,
+    responses={
+        404: {"description": "The certificate, DNS provider or remote connection does not exist"},
+        409: {
+            "description": "The certificate is already renewed by Let's Renew, another one has "
+            "the name, the remote host key is untrusted or the DNS provider is disabled"
+        },
+        422: {"description": "A domain name or the account email is missing or invalid"},
+    },
+)
+async def set_up_renewal_only(certificate_id: uuid.UUID, data: IssueInput):
+    """Turns a tracked certificate into one that is renewed, without issuing a new one now.
+
+    The existing files stay in use. When they are inside the renewal window (or "Renew now" is
+    chosen), the first certificate is issued and copied to the chosen destination.
+    """
+    domains, _, remote_connection_id = await resolve_issue_request(data)
+    deploy_path = str(APP_TLS_DIR) if data.serve_app else data.deploy_path
+    with db() as connection:
+        row = connection.execute(
+            "SELECT * FROM certificates WHERE id = %s FOR UPDATE", (certificate_id,)
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, CERTIFICATE_NOT_FOUND)
+        if row["managed"]:
+            raise HTTPException(409, "Let's Renew already renews this certificate")
+        if connection.execute(
+            "SELECT 1 FROM certificates WHERE name = %s AND id <> %s",
+            (data.name, certificate_id),
+        ).fetchone():
+            raise HTTPException(409, f"Another certificate is already named {data.name}")
+        source_connection_id = row["remote_connection_id"] if row["location"] == "remote" else None
+        connection.execute(
+            """UPDATE certificates SET name = %s, domains = %s, deploy_path = %s, managed = TRUE,
+                provider_id = %s, location = %s, remote_connection_id = %s,
+                remote_deploy_path = %s, pending_issue = TRUE, account_email = %s,
+                source_connection_id = %s
+            WHERE id = %s""",
+            (
+                data.name,
+                json.dumps(domains),
+                None if remote_connection_id else deploy_path,
+                data.provider_id,
+                data.location,
+                remote_connection_id,
+                data.remote_deploy_path if remote_connection_id else None,
+                data.email or None,
+                source_connection_id,
+                certificate_id,
+            ),
+        )
+        automation = connection.execute(
+            """INSERT INTO renewal_automations (certificate_id, enabled, created_at)
+            VALUES (%s, TRUE, %s)
+            ON CONFLICT (certificate_id) DO UPDATE SET enabled = TRUE
+            RETURNING id""",
+            (certificate_id, datetime.now(UTC).isoformat()),
+        ).fetchone()
+    log_event(
+        data.name,
+        "info",
+        "Automatic renewal turned on; a new certificate is issued when the existing one is due",
+    )
+    return get_automation(cast(DictRow, automation)["id"])
 
 
 @app.post(
@@ -3957,6 +4090,9 @@ async def renew(certificate_id: uuid.UUID):
     if row is None:
         raise HTTPException(404, MANAGED_CERTIFICATE_NOT_FOUND)
     log_event(row["name"], "info", "Renewing now: requested in the app")
+    if row["pending_issue"]:
+        hooks = await asyncio.to_thread(issue_first_certificate, row)
+        return {"status": "renewed", "hooks": hooks}
     try:
         result = await asyncio.to_thread(run_renewal, row, True)
     except HTTPException as exc:
@@ -3992,7 +4128,11 @@ class DestinationInput(BaseModel):
     },
 )
 async def change_destination(certificate_id: uuid.UUID, data: DestinationInput):
-    """Saves where a managed certificate is copied, and copies its current files there now."""
+    """Saves where a managed certificate is copied, and copies its current files there now.
+
+    A certificate that has not been issued yet has nothing of its own to copy; the destination is
+    saved for its first renewal.
+    """
     with db() as connection:
         row = connection.execute(MANAGED_CERTIFICATE_SQL, (certificate_id,)).fetchone()
     if row is None:
@@ -4013,7 +4153,8 @@ async def change_destination(certificate_id: uuid.UUID, data: DestinationInput):
         "remote_connection_id": data.remote_connection_id if remote else None,
         "remote_deploy_path": data.remote_deploy_path if remote else None,
     }
-    await asyncio.to_thread(deliver_certificate, {**row, **destination})
+    if not row["pending_issue"]:
+        await asyncio.to_thread(deliver_certificate, {**row, **destination})
     with db() as connection:
         connection.execute(
             "UPDATE certificates SET location = %s, deploy_path = %s, remote_connection_id = %s, "
@@ -4026,7 +4167,7 @@ async def change_destination(certificate_id: uuid.UUID, data: DestinationInput):
                 certificate_id,
             ),
         )
-    return {"status": "copied"}
+    return {"status": "saved" if row["pending_issue"] else "copied"}
 
 
 class HookInput(BaseModel):
@@ -4387,6 +4528,15 @@ def delete_hook(hook_id: int):
 def run_hook(certificate_id: uuid.UUID, hook_id: int):
     """Runs one hook for one certificate now, whether or not it is enabled, and says how it went."""
     get_certificate_hook(certificate_id, hook_id)
+    with db() as connection:
+        waiting = connection.execute(
+            "SELECT 1 FROM certificates WHERE id = %s AND pending_issue", (certificate_id,)
+        ).fetchone()
+    if waiting:
+        raise HTTPException(
+            409,
+            "Let's Renew has not issued this certificate yet. The hook runs after the first issue",
+        )
     results = run_deploy_hooks(certificate_id, hook_id)
     if not results:
         raise HTTPException(404, MANAGED_CERTIFICATE_NOT_FOUND)
@@ -4708,7 +4858,8 @@ def update_remote_connection(connection_id: int, data: RemoteConnectionInput):
 def delete_remote_connection(connection_id: int):
     with db() as connection:
         in_use = connection.execute(
-            "SELECT (SELECT COUNT(*) FROM certificates WHERE remote_connection_id = %(id)s) "
+            "SELECT (SELECT COUNT(*) FROM certificates WHERE remote_connection_id = %(id)s "
+            "OR source_connection_id = %(id)s) "
             "+ (SELECT COUNT(*) FROM deploy_hooks WHERE remote_connection_id = %(id)s) AS total",
             {"id": connection_id},
         ).fetchone()

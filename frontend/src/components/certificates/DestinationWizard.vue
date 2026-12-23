@@ -67,6 +67,11 @@ function onSubmit() {
   else next();
 }
 
+const saveLabel = computed(() => {
+  if (props.certificate.pending_issue) return busy.value ? "Saving…" : "Save destination";
+  return busy.value ? "Copying certificate…" : "Save and copy";
+});
+
 const summary = computed(() => [
   { label: "Certificate type", value: remote.value ? "Remote" : "Local" },
   {
@@ -86,7 +91,11 @@ const summary = computed(() => [
 <template>
   <SectionCard
     title="Change copy destination"
-    description="Saving copies the current certificate and key to the new destination. Renewals copy there from now on."
+    :description="
+      certificate.pending_issue
+        ? 'Let\'s Renew has not issued this certificate yet, so nothing is copied now. It is copied there once it is issued.'
+        : 'Saving copies the current certificate and key to the new destination. Renewals copy there from now on.'
+    "
   >
     <form class="grid gap-6" novalidate @submit.prevent="onSubmit">
       <WizardProgress :steps="steps" :current="current" />
@@ -115,7 +124,7 @@ const summary = computed(() => [
         <Button v-if="!last" type="submit">Next</Button>
         <Button v-else type="submit" :disabled="busy">
           <LoaderCircle v-if="busy" class="animate-spin" aria-hidden="true" />
-          {{ busy ? "Copying certificate…" : "Save and copy" }}
+          {{ saveLabel }}
         </Button>
       </div>
     </form>

@@ -139,7 +139,15 @@ export function useWorkspace(session: Session) {
     changeDestination: (id: string, body: unknown) =>
       perform(
         () => send(`/api/certificates/${id}/destination`, "PUT", body),
-        "Copy destination saved and the certificate copied there.",
+        certificates.value.find((item) => item.id === id)?.pending_issue
+          ? "Copy destination saved. The certificate is copied there once it is issued."
+          : "Copy destination saved and the certificate copied there.",
+      ),
+    /** Sets up automatic renewal of a tracked certificate without issuing a new one now. */
+    setupRenewalOnly: (certificateId: string, body: unknown) =>
+      perform(
+        () => send(`/api/certificates/${certificateId}/renewal-only`, "POST", body),
+        "Automatic renewal is set up. The existing certificate stays in use until it is due.",
       ),
     setupAutomation: (certificateId: string) =>
       perform(

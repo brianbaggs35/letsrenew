@@ -13,6 +13,10 @@ export type Certificate = {
   expired: boolean | null;
   available: boolean;
   managed: boolean;
+  /** Set up for renewal, but Let's Renew has not issued it yet: the existing files are in use. */
+  pending_issue?: boolean;
+  /** The connection the existing files are on, when they are remote and nothing was issued yet. */
+  source_connection_id?: number | null;
   automation_id?: string | null;
   automation_enabled?: boolean;
   deploy_path: string | null;

@@ -104,7 +104,7 @@ async function remove() {
         </StatusBadge>
         <Button variant="outline" @click="workspace.renew(certificate.id)">
           <RefreshCw aria-hidden="true" />
-          Renew now
+          {{ certificate.pending_issue ? "Issue now" : "Renew now" }}
         </Button>
         <Button
           variant="outline"

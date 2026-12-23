@@ -68,6 +68,11 @@ function cancelAdoption() {
   if (route.query.adopt) void router.replace("/certificates/new");
 }
 
+/** Keeps the tracked certificate and only has Let's Renew renew it when it is due. */
+function setUpRenewalOnly(body: unknown) {
+  return adopted.value ? workspace.setupRenewalOnly(adopted.value, body) : Promise.resolve(false);
+}
+
 /** Runs a form's action and, when it worked, goes back to the list that now holds the result. */
 function thenShowList(action: (body: unknown) => Promise<boolean>) {
   return async (body: unknown) => {
@@ -91,12 +96,13 @@ function thenShowList(action: (body: unknown) => Promise<boolean>) {
     <Alert v-if="adoptedName">
       <Info aria-hidden="true" />
       <AlertDescription v-if="adoption.name === adoptedName">
-        {{ adoptedName }} is only being watched now. Once the new certificate is issued, it becomes
-        a certificate that Let's Renew renews, and the existing files are not changed.
+        {{ adoptedName }} is only being watched now. Setting up renewal makes it a certificate that
+        Let's Renew renews, and the existing files are not changed until one is copied over them.
       </AlertDescription>
       <AlertDescription v-else>
-        {{ adoptedName }} stays as it is. The new certificate is added as {{ adoption.name }}; stop
-        tracking {{ adoptedName }} once the new one works.
+        Issuing adds the new certificate as {{ adoption.name }} and leaves {{ adoptedName }} as it
+        is; stop tracking it once the new one works. Setting up renewal only renames
+        {{ adoptedName }} to {{ adoption.name }} instead.
       </AlertDescription>
     </Alert>
     <CertificateWizard
@@ -106,6 +112,8 @@ function thenShowList(action: (body: unknown) => Promise<boolean>) {
       :submit="thenShowList(workspace.issue)"
       :browse-files="workspace.browseFiles"
       :adoption="adoption"
+      :submit-renewal-only="thenShowList(setUpRenewalOnly)"
+      :renew-before-days="workspace.settings.value.renew_before_days"
       @cancel="cancelAdoption"
     />
   </div>
