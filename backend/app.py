@@ -12,6 +12,7 @@ import re
 import secrets
 import shlex
 import shutil
+import site
 import socket
 import sqlite3
 import stat
@@ -963,6 +964,37 @@ def ensure_plugin(package: str) -> None:
         )
         if result.returncode:
             raise HTTPException(502, f"Could not install DNS plugin: {result.stderr[-2000:]}")
+        load_installed_packages()
+
+
+def load_installed_packages() -> None:
+    """Lets this process see what was just installed.
+
+    The folder for later installs does not exist until the first one, so it isn't on the path of
+    an API that started before it, and the plugin would look as if it were still missing.
+    """
+    user_site = site.getusersitepackages()
+    if os.path.isdir(user_site) and user_site not in sys.path:
+        site.addsitedir(user_site)
+    importlib.invalidate_caches()
+
+
+def normalized_package(name: str) -> str:
+    """The one spelling of a package name, as PyPI treats "A_b.c" and "a-b-c" as the same."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def installed_plugins() -> dict[str, str]:
+    """The installed DNS plugins, by package name: Certbot's own and those providers use."""
+    with db() as connection:
+        saved = connection.execute("SELECT package FROM providers").fetchall()
+    wanted = {normalized_package(item["package"]) for item in [*PROVIDER_CATALOG, *saved]}
+    plugins = {}
+    for distribution in importlib.metadata.distributions():
+        name = normalized_package(distribution.metadata["Name"])
+        if name in wanted or name.startswith("certbot-"):
+            plugins[name] = distribution.version
+    return plugins
 
 
 def write_credentials(
@@ -3734,6 +3766,30 @@ def provider_summary(provider: DictRow) -> dict[str, Any]:
         "values": {key: value for key, value in credentials.items() if key in settings},
         "options": config.get("options", {}),
     }
+
+
+# A package name as PyPI accepts it, so that nothing else can be handed to pip.
+PACKAGE_NAME_PATTERN = r"^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$"
+
+
+@app.get("/api/providers/plugins")
+def list_plugins():
+    return {"installed": installed_plugins()}
+
+
+class PluginInstallInput(BaseModel):
+    package: str = Field(max_length=100, pattern=PACKAGE_NAME_PATTERN)
+
+
+@app.post(
+    "/api/providers/plugins",
+    responses={502: {"description": "The DNS plugin package could not be installed"}},
+)
+def install_plugin(data: PluginInstallInput):
+    """Installs a DNS plugin before a certificate needs it, such as for a provider being added."""
+    ensure_plugin(data.package)
+    name = normalized_package(data.package)
+    return {"package": name, "version": installed_plugins().get(name)}
 
 
 @app.get("/api/providers")

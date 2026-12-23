@@ -1,6 +1,7 @@
 import { ref } from "vue";
 import { toast } from "vue-sonner";
 import { errorMessage, type Session } from "@/composables/useSession";
+import type { InstalledPlugins } from "@/lib/plugins";
 import type {
   Certificate,
   CatalogItem,
@@ -350,6 +351,21 @@ export function useWorkspace(session: Session) {
       perform(() => send(`/api/certificates/${id}/check`, "POST"), "Certificate checked."),
     removeRemoteConnection: (id: number) =>
       perform(() => send(`/api/remote-connections/${id}`, "DELETE"), "Remote connection removed."),
+    /** The installed DNS plugins, or null when the server couldn't say. */
+    listPlugins: async () => {
+      const answer = await attempt(() =>
+        session.api<{ installed: InstalledPlugins }>("/api/providers/plugins"),
+      );
+      return answer?.installed ?? null;
+    },
+    /** Installs a DNS plugin's package and returns whether it worked. */
+    installPlugin: async (packageName: string) => {
+      const answer = await attempt(() =>
+        send("/api/providers/plugins", "POST", { package: packageName }),
+      );
+      if (answer !== null) toast.success(`${packageName} is installed.`);
+      return answer !== null;
+    },
     saveProvider: (body: unknown) =>
       perform(
         () => send("/api/providers", "POST", body),

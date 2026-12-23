@@ -73,7 +73,7 @@ describe("Dashboard", () => {
       wrapper.findAll("ol a").find((link) => link.text().includes(title));
     await step("Add a DNS provider")?.trigger("click");
     await flushPromises();
-    expect(wrapper.router.currentRoute.value.path).toBe("/settings/dns-providers");
+    expect(wrapper.router.currentRoute.value.path).toBe("/providers");
   });
 
   it("ticks off the steps as they are done and hides the guide when finished", async () => {

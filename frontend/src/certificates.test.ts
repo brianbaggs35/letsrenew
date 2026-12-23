@@ -294,9 +294,7 @@ describe("Certificates index and certificate page", () => {
     install({ "/api/providers": [{ ...providers[0], enabled: false }] });
     const wrapper = await mountApp("test-token", "/certificates/new");
     await toVerificationStep(wrapper);
-    expect(wrapper.text()).toContain(
-      "Add and enable a DNS provider in the DNS providers tab first.",
-    );
+    expect(wrapper.text()).toContain("Add and enable a DNS provider on the Providers page first.");
     await nextStep(wrapper);
     expect(wrapper.text()).toContain("Choose an enabled DNS provider to verify the domains.");
   });

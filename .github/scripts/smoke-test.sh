@@ -137,6 +137,12 @@ if [[ "${SMOKE_KEEP_TEST_PROVIDER:-false}" != "true" ]]; then
   fi
 fi
 
+# DNS plugins are installed with pip while the app runs, so the app's Python has to have it.
+if ! docker compose exec -T letsrenew /opt/venv/bin/python -m pip --version >/dev/null; then
+  echo "::error::The app's Python has no pip, so DNS plugins couldn't be installed."
+  exit 1
+fi
+
 web_app="$(curl_tls --fail "$url/")"
 if ! grep -q '<div id="app">' <<<"$web_app"; then
   echo "::error::The web app wasn't served at $url/."

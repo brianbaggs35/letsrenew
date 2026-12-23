@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import PluginStatus from "@/components/providers/PluginStatus.vue";
 import FormField from "@/components/shared/FormField.vue";
 import SecretInput from "@/components/shared/SecretInput.vue";
 import SectionCard from "@/components/shared/SectionCard.vue";
@@ -7,11 +8,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import type { InstalledPlugins } from "@/lib/plugins";
 import type { CatalogItem } from "@/lib/types";
 
 const props = defineProps<{
   catalog: CatalogItem[];
   submit: (body: unknown) => Promise<boolean>;
+  installed: InstalledPlugins | null;
+  install: (packageName: string) => Promise<void>;
 }>();
 
 const CUSTOM = "";
@@ -33,6 +37,8 @@ watch(
   { immediate: true },
 );
 const values = ref<Record<string, string>>({});
+// The package of the provider being added: the catalog's, or the one typed for another plugin.
+const packageName = computed(() => entry.value?.package ?? custom.value.package);
 const custom = ref({ plugin: "", package: "", credentials: "" });
 const options = ref("{}");
 const credentialsError = ref("");
@@ -185,6 +191,13 @@ async function save() {
           placeholder='{"propagation-seconds":"60"}'
         />
       </FormField>
+      <div v-if="packageName" class="grid gap-2">
+        <PluginStatus :package-name="packageName" :installed="installed" :install="install" />
+        <p v-if="installed" class="text-muted-foreground text-xs">
+          The plugin is installed the first time a certificate needs it. Install it now to check
+          that it can be downloaded.
+        </p>
+      </div>
       <Button type="submit" class="w-full">Save encrypted credentials</Button>
     </form>
   </SectionCard>

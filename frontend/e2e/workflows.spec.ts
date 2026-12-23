@@ -146,6 +146,7 @@ async function mockApi(page: Page, options: MockOptions = {}) {
   const requests: ApiRequest[] = [];
   let loginAttempts = 0;
   let providerSaveAttempts = 0;
+  let installedPlugins: Record<string, string> = {};
   let destinationSaveAttempts = 0;
 
   await page.route("**/api/**", async (route) => {
@@ -246,6 +247,12 @@ async function mockApi(page: Page, options: MockOptions = {}) {
           : item,
       );
       await route.fulfill({ json: { status: "deleted" } });
+    } else if (method === "GET" && path === "/api/providers/plugins") {
+      await route.fulfill({ json: { installed: installedPlugins } });
+    } else if (method === "POST" && path === "/api/providers/plugins") {
+      const { package: name } = JSON.parse(body ?? "{}") as { package: string };
+      installedPlugins = { ...installedPlugins, [name]: "1.0.0" };
+      await route.fulfill({ json: { package: name, version: "1.0.0" } });
     } else if (method === "GET" && path === "/api/providers") {
       await route.fulfill({ json: providers });
     } else if (method === "GET" && path === "/api/providers/catalog") {
@@ -939,10 +946,26 @@ test("renewal can be set up without issuing a new certificate", async ({ page })
   expect(paths).not.toContain("/api/certificates/issue");
 });
 
+test("a DNS plugin can be installed from the Providers page", async ({ page }) => {
+  const requests = await mockApi(page, { providers: [provider] });
+  await signIn(page);
+  await page.goto("/#/providers");
+  const saved = page.locator("article").filter({ hasText: provider.name });
+  await expect(saved.getByText("Plugin not installed")).toBeVisible();
+
+  await saved.getByRole("button", { name: `Install plugin ${provider.package}` }).click();
+
+  await expect(saved.getByText("Plugin installed (1.0.0)")).toBeVisible();
+  const install = requests.find(
+    (request) => request.path === "/api/providers/plugins" && request.method === "POST",
+  );
+  expect(JSON.parse(install?.body ?? "{}")).toEqual({ package: provider.package });
+});
+
 test("validate custom DNS provider JSON and retry after a save failure", async ({ page }) => {
   const requests = await mockApi(page, { failFirstProviderSave: true });
   await signIn(page);
-  await page.goto("/#/settings/dns-providers");
+  await page.goto("/#/providers");
   await page.getByLabel("Provider", { exact: true }).selectOption("");
   await page.getByLabel("Configuration name").fill("Custom DNS");
   await page.getByLabel("Plugin identifier").fill("certbot-dns-custom");
@@ -980,7 +1003,7 @@ test("validate custom DNS provider JSON and retry after a save failure", async (
 test("edit a DNS provider's credentials without ever seeing the saved ones", async ({ page }) => {
   const requests = await mockApi(page, { providers: [provider] });
   await signIn(page);
-  await page.goto("/#/settings/dns-providers");
+  await page.goto("/#/providers");
   await expect(page.getByLabel("API key prefix")).toHaveAttribute("type", "password");
   await expect(page.getByLabel("API key secret")).toHaveAttribute("type", "password");
 
@@ -1014,7 +1037,7 @@ for (const scheme of ["light", "dark"] as const) {
     await page.setViewportSize({ width: 320, height: 640 });
     await mockApi(page, { providers: [provider] });
     await signIn(page);
-    await page.goto("/#/settings/dns-providers");
+    await page.goto("/#/providers");
     await page.getByRole("button", { name: "Edit IONOS" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
@@ -1227,7 +1250,7 @@ test("explain how to proceed when no DNS provider is enabled for renewal", async
   await page.getByRole("checkbox", { name: /no-provider\.example/ }).check();
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(
-    page.getByText("Add and enable a DNS provider in the DNS providers tab first."),
+    page.getByText("Add and enable a DNS provider on the Providers page first."),
   ).toBeVisible();
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(
