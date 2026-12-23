@@ -12,7 +12,7 @@ const props = defineProps<{
 
 const steps = computed(() => [
   {
-    to: "/settings/dns-providers",
+    to: "/providers",
     title: "Add a DNS provider",
     text: "So Let's Renew can prove you own your domains.",
     done: props.providers.length > 0,

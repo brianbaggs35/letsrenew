@@ -118,7 +118,11 @@ describe("shared pieces", () => {
 
   it("shows a provider's enabled state as a badge", () => {
     const wrapper = mount(ProviderList, {
-      props: { providers: [providers[0], { ...providers[1], enabled: false }] },
+      props: {
+        providers: [providers[0], { ...providers[1], enabled: false }],
+        installed: null,
+        install: () => Promise.resolve(),
+      },
     });
     expect(wrapper.text()).toContain("Enabled");
     expect(wrapper.text()).toContain("Disabled");
@@ -208,7 +212,7 @@ describe("remaining branches in the pages", () => {
       "/api/providers": providers,
       "/api/remote-connections": [],
     });
-    const wrapper = await mountApp("test-token", "/settings/dns-providers");
+    const wrapper = await mountApp("test-token", "/providers");
     await wrapper.get('button[aria-label="Enable IONOS"]').trigger("click");
     await flushPromises();
     expect(bodyOf(fetchMock, "/api/providers/1/enabled")).toEqual({ enabled: false });

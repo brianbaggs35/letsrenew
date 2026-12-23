@@ -33,8 +33,7 @@ test("admin signs in and can add and delete an encrypted DNS provider", async ({
   await openFromMenu(page, "Certificates");
   await expect(page.getByText("No certificates tracked yet.")).toBeVisible();
 
-  await openFromMenu(page, "Settings");
-  await page.getByRole("tab", { name: "DNS providers" }).click();
+  await openFromMenu(page, "Providers");
   await page.getByLabel("Provider", { exact: true }).selectOption("ionos");
   await page.getByLabel("API key prefix").fill("test");
   await page.getByLabel("API key secret").fill("secret");
@@ -222,7 +221,7 @@ test("the dashboard guides a new install and links to each step", async ({ page 
   await signIn(page);
   await expect(page.getByRole("heading", { name: "Get started" })).toBeVisible();
   await page.getByRole("link", { name: /Add a DNS provider/ }).click();
-  await expect(page).toHaveURL(/#\/settings\/dns-providers/);
+  await expect(page).toHaveURL(/#\/providers/);
 });
 
 test("the theme can be switched and is remembered", async ({ page }) => {
@@ -387,7 +386,7 @@ for (const width of [320, 390, 768, 1280]) {
       "/#/status/certbot",
       "/#/settings/letsencrypt",
       "/#/settings/profile",
-      "/#/settings/dns-providers",
+      "/#/providers",
       "/#/settings/remote-connections",
     ]) {
       await page.goto(path);
@@ -424,7 +423,7 @@ for (const scheme of ["light", "dark"] as const) {
       "/#/status/certbot",
       "/#/settings/letsencrypt",
       "/#/settings/profile",
-      "/#/settings/dns-providers",
+      "/#/providers",
       "/#/settings/remote-connections",
     ]) {
       await page.goto(path);

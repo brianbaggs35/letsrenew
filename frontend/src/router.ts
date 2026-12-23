@@ -8,11 +8,11 @@ import NewAutomationView from "@/views/NewAutomationView.vue";
 import RenewCertificatesView from "@/views/RenewCertificatesView.vue";
 import AutomationsView from "@/views/AutomationsView.vue";
 import HooksView from "@/views/HooksView.vue";
+import ProvidersView from "@/views/ProvidersView.vue";
 import SettingsView from "@/views/SettingsView.vue";
 import LogsView from "@/views/LogsView.vue";
 import StatusDetailView from "@/views/StatusDetailView.vue";
 import StatusView from "@/views/StatusView.vue";
-import DnsProvidersSettings from "@/components/settings/DnsProvidersSettings.vue";
 import DeploymentSettings from "@/components/settings/DeploymentSettings.vue";
 import LetsEncryptSettings from "@/components/settings/LetsEncryptSettings.vue";
 import RemoteConnectionsSettings from "@/components/settings/RemoteConnectionsSettings.vue";
@@ -40,6 +40,9 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
         component: AutomationDetailView,
       },
       { path: "/hooks", name: "hooks", component: HooksView },
+      { path: "/providers", name: "providers", component: ProvidersView },
+      // The providers used to be a section of the settings; old bookmarks still open them.
+      { path: "/settings/dns-providers", redirect: "/providers" },
       { path: "/logs", name: "logs", component: LogsView },
       { path: "/status", name: "status", component: StatusView },
       { path: "/status/:slug([a-z]+)", name: "status-component", component: StatusDetailView },
@@ -58,11 +61,6 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
         children: [
           { path: "letsencrypt", name: "settings-letsencrypt", component: LetsEncryptSettings },
           { path: "profile", name: "settings-profile", component: ProfileSettings },
-          {
-            path: "dns-providers",
-            name: "settings-dns-providers",
-            component: DnsProvidersSettings,
-          },
           { path: "deployment", name: "settings-deployment", component: DeploymentSettings },
           {
             path: "remote-connections",

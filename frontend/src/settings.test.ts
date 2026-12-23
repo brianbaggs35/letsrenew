@@ -135,9 +135,7 @@ describe("Settings", () => {
     const tab = (name: string) =>
       wrapper.findAll('[role="tab"]').find((candidate) => candidate.text() === name);
     expect(tab("Let's Encrypt")?.attributes("data-state")).toBe("active");
-    await tab("DNS providers")?.trigger("mousedown", { button: 0 });
-    await flushPromises();
-    expect(wrapper.router.currentRoute.value.path).toBe("/settings/dns-providers");
+    expect(tab("DNS providers")).toBeUndefined();
     await tab("Remote connections")?.trigger("mousedown", { button: 0 });
     await flushPromises();
     expect(wrapper.router.currentRoute.value.path).toBe("/settings/remote-connections");
@@ -173,7 +171,7 @@ describe("Settings", () => {
 
   it("guides the DNS provider form with the provider's own fields", async () => {
     const { fetchMock } = installFetch({ "/api/providers": providers });
-    const wrapper = await mountApp("test-token", "/settings/dns-providers");
+    const wrapper = await mountApp("test-token", "/providers");
     expect((field(wrapper, "Configuration name").element as HTMLInputElement).value).toBe("IONOS");
     expect(field(wrapper, "API key secret").attributes("type")).toBe("password");
     expect(field(wrapper, "API key prefix").attributes("type")).toBe("password");
@@ -225,17 +223,17 @@ describe("Settings", () => {
   it("selects the first provider once the catalog arrives", async () => {
     const { handlers } = installFetch();
     handlers["/api/providers/catalog"] = [];
-    const wrapper = await mountApp("test-token", "/settings/dns-providers");
+    const wrapper = await mountApp("test-token", "/providers");
     expect(wrapper.text()).toContain("Plugin identifier");
     handlers["/api/providers/catalog"] = catalog;
     await go(wrapper, "/certificates");
-    await wrapper.router.push("/settings/dns-providers");
+    await wrapper.router.push("/providers");
     expect(wrapper.text()).toContain("Add a DNS provider");
   });
 
   it("supports another Certbot plugin with raw JSON credentials", async () => {
     const { fetchMock } = installFetch();
-    const wrapper = await mountApp("test-token", "/settings/dns-providers");
+    const wrapper = await mountApp("test-token", "/providers");
     await field(wrapper, "Provider").setValue("");
     expect((field(wrapper, "Configuration name").element as HTMLInputElement).value).toBe("");
 
@@ -265,7 +263,7 @@ describe("Settings", () => {
 
   it("lists DNS providers and asks before deleting one", async () => {
     const { handlers } = installFetch({ "/api/providers": providers });
-    const wrapper = await mountApp("test-token", "/settings/dns-providers");
+    const wrapper = await mountApp("test-token", "/providers");
     expect(wrapper.text()).toContain("Credentials encrypted");
     expect(wrapper.text()).toContain("No credentials");
 
@@ -294,7 +292,7 @@ describe("Settings", () => {
 
   it("turns a DNS provider on and off", async () => {
     const { fetchMock, handlers } = installFetch({ "/api/providers": providers });
-    const wrapper = await mountApp("test-token", "/settings/dns-providers");
+    const wrapper = await mountApp("test-token", "/providers");
     handlers["PUT /api/providers/1/enabled"] = {};
     await wrapper.get('button[aria-label="Enable IONOS"]').trigger("click");
     await flushPromises();
@@ -309,7 +307,7 @@ describe("Settings", () => {
 
   it("shows an empty state for providers", async () => {
     installFetch();
-    const wrapper = await mountApp("test-token", "/settings/dns-providers");
+    const wrapper = await mountApp("test-token", "/providers");
     expect(wrapper.text()).toContain("No DNS providers configured.");
   });
 

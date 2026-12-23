@@ -10,7 +10,6 @@ const router = useRouter();
 const sections = [
   { key: "letsencrypt", label: "Let's Encrypt" },
   { key: "profile", label: "Profile" },
-  { key: "dns-providers", label: "DNS providers" },
   { key: "remote-connections", label: "Remote connections" },
   { key: "deployment", label: "Deployment" },
 ];
@@ -25,7 +24,7 @@ function open(section: string | number) {
   <PageHeader
     eyebrow="Settings"
     title="Set up how certificates are issued and delivered."
-    description="Your Let's Encrypt account, the DNS providers used to prove you own a domain, the remote machines certificates are copied to, and what happens after a renewal."
+    description="Your Let's Encrypt account, your profile, the remote machines certificates are copied to, and what happens after a renewal."
   />
   <Tabs :model-value="current" class="gap-6" @update:model-value="open">
     <TabsList class="h-auto w-full flex-wrap justify-start gap-1 p-1 sm:w-fit">

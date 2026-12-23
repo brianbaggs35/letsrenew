@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { KeyRound, Pencil, Trash2, TriangleAlert } from "@lucide/vue";
+import PluginStatus from "@/components/providers/PluginStatus.vue";
 import ConfirmDialog from "@/components/shared/ConfirmDialog.vue";
 import EmptyState from "@/components/shared/EmptyState.vue";
 import ItemRow from "@/components/shared/ItemRow.vue";
@@ -9,9 +10,14 @@ import StatusBadge from "@/components/shared/StatusBadge.vue";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import type { InstalledPlugins } from "@/lib/plugins";
 import type { Provider } from "@/lib/types";
 
-const props = defineProps<{ providers: Provider[] }>();
+const props = defineProps<{
+  providers: Provider[];
+  installed: InstalledPlugins | null;
+  install: (packageName: string) => Promise<void>;
+}>();
 const emit = defineEmits<{
   edit: [id: number];
   remove: [id: number];
@@ -58,6 +64,11 @@ function confirmRemove() {
           <StatusBadge :tone="provider.enabled ? 'success' : 'neutral'">
             {{ provider.enabled ? "Enabled" : "Disabled" }}
           </StatusBadge>
+          <PluginStatus
+            :package-name="provider.package"
+            :installed="installed"
+            :install="install"
+          />
         </template>
         <template #actions>
           <Switch

@@ -44,7 +44,7 @@ const install = (overrides: Record<string, unknown> = {}) =>
     ...overrides,
   });
 
-async function openEditor(path = "/settings/dns-providers", name = "IONOS") {
+async function openEditor(path = "/providers", name = "IONOS") {
   const wrapper = await mountApp("test-token", path);
   await wrapper.get(`button[aria-label="Edit ${name}"]`).trigger("click");
   await flushPromises();
@@ -164,7 +164,7 @@ describe("Editing a DNS provider", () => {
       "PUT /api/providers/3": {},
       "PUT /api/providers/4": {},
     });
-    const wrapper = await openEditor("/settings/dns-providers", "Google");
+    const wrapper = await openEditor("/providers", "Google");
 
     expect(dialogField("Service account JSON")?.getAttribute("type")).toBe("password");
     await fillDialogField("Service account JSON", '{"project_id":"new"}');
@@ -192,7 +192,7 @@ describe("Editing a DNS provider", () => {
 
   it("says when a provider has no credentials yet", async () => {
     install({ "/api/providers": [{ ...custom, has_credentials: false, configured_fields: [] }] });
-    const wrapper = await openEditor("/settings/dns-providers", "Custom DNS");
+    const wrapper = await openEditor("/providers", "Custom DNS");
 
     expect(dialog()?.textContent).toContain("Hidden as you type.");
     await fillDialogField("Credentials JSON", "{not json");
@@ -212,7 +212,7 @@ describe("Hiding credentials as they are typed", () => {
 
   it("hides every key, token and secret of every provider, and shows only the settings", async () => {
     installFetch({ "/api/providers/catalog": catalog });
-    const wrapper = await mountApp("test-token", "/settings/dns-providers");
+    const wrapper = await mountApp("test-token", "/providers");
     const select = wrapper.get('select[aria-label="Provider"]');
 
     for (const item of catalog) {
@@ -234,7 +234,7 @@ describe("Hiding credentials as they are typed", () => {
 
   it("keeps password managers from offering to save a credential as a login", async () => {
     installFetch();
-    const wrapper = await mountApp("test-token", "/settings/dns-providers");
+    const wrapper = await mountApp("test-token", "/providers");
 
     const secret = wrapper.get('input[type="password"]');
     expect(secret.attributes("autocomplete")).toBe("new-password");
