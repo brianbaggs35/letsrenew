@@ -123,7 +123,8 @@ const existingDaysLeft = computed(() => {
 const offersRenewalOnly = computed(() => adopting.value && Boolean(props.submitRenewalOnly));
 const renewalOnlyNote = computed(() => {
   const days = existingDaysLeft.value;
-  const left = days === null ? "" : ` (${days} ${days === 1 ? "day" : "days"} left)`;
+  const unit = days === 1 ? "day" : "days";
+  const left = days === null ? "" : ` (${days} ${unit} left)`;
   const when = props.renewBeforeDays ?? 14;
   return `Set up automatic renewal only keeps your existing certificate${left} and issues the first new one when ${when} days or fewer are left.`;
 });
