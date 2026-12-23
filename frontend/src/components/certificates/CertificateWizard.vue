@@ -25,6 +25,10 @@ const props = defineProps<{
   /** The account email saved in Settings, used when this one is left empty. */
   defaultEmail: string;
   submit: (body: unknown) => Promise<boolean>;
+  /** Sets up renewal of the adopted certificate without issuing a new one now. */
+  submitRenewalOnly?: (body: unknown) => Promise<boolean>;
+  /** How many days before expiry certificates are renewed, from the settings. */
+  renewBeforeDays?: number;
   mode?: "certificate" | "automation";
   adoption?: CertificateAdoption;
   browseFiles?: (
@@ -53,7 +57,9 @@ const sectionDescription = computed(() => {
 const steps = ["Location", "General", "Verification", "Review"] as const;
 const current = ref(0);
 const problem = ref("");
-const busy = ref(false);
+// The action that is running, so only its button shows a spinner.
+const running = ref<"" | "issue" | "renewal-only">("");
+const busy = computed(() => running.value !== "");
 
 const adopted = adoptedDestination(props.adoption);
 const form = ref({
@@ -108,10 +114,26 @@ function back() {
   current.value -= 1;
 }
 
-async function issue() {
-  busy.value = true;
+/** Whole days the adopted certificate has left, or null when there is none to count. */
+const existingDaysLeft = computed(() => {
+  const expires = props.adoption?.expires_at;
+  if (!expires) return null;
+  return Math.max(0, Math.floor((new Date(expires).getTime() - Date.now()) / 86_400_000));
+});
+const offersRenewalOnly = computed(() => adopting.value && Boolean(props.submitRenewalOnly));
+const renewalOnlyNote = computed(() => {
+  const days = existingDaysLeft.value;
+  const left = days === null ? "" : ` (${days} ${days === 1 ? "day" : "days"} left)`;
+  const when = props.renewBeforeDays ?? 14;
+  return `Set up automatic renewal only keeps your existing certificate${left} and issues the first new one when ${when} days or fewer are left.`;
+});
+
+async function run(action: "issue" | "renewal-only") {
+  const submit = action === "issue" ? props.submit : props.submitRenewalOnly;
+  if (!submit) return;
+  running.value = action;
   try {
-    await props.submit({
+    await submit({
       name: form.value.name.trim(),
       email: form.value.email || undefined,
       domains: domains.value,
@@ -123,13 +145,13 @@ async function issue() {
       remote_deploy_path: remote.value ? form.value.remote_deploy_path : null,
     });
   } finally {
-    busy.value = false;
+    running.value = "";
   }
 }
 
 // Enter on any step moves forward; the last step issues the certificate.
 function onSubmit() {
-  if (last.value) void issue();
+  if (last.value) void run("issue");
   else next();
 }
 
@@ -298,6 +320,9 @@ const summary = computed(() => [
           it.
         </p>
         <DescriptionList :items="summary" />
+        <p v-if="offersRenewalOnly" class="text-muted-foreground text-sm">
+          {{ renewalOnlyNote }}
+        </p>
       </div>
 
       <p v-if="problem" role="alert" class="text-destructive text-sm">{{ problem }}</p>
@@ -322,22 +347,40 @@ const summary = computed(() => [
           Back
         </Button>
         <Button v-if="!last" type="submit">Next</Button>
-        <Button v-else type="submit" :disabled="busy">
-          <LoaderCircle v-if="busy" class="animate-spin" aria-hidden="true" />
-          {{
-            adopting
-              ? busy
-                ? "Setting up renewal…"
-                : "Issue and set up renewal"
-              : automationMode
-                ? busy
-                  ? "Creating automation…"
-                  : "Create automation"
-                : busy
-                  ? "Issuing certificate…"
-                  : "Issue certificate"
-          }}
-        </Button>
+        <div v-else class="flex flex-wrap justify-end gap-2">
+          <Button
+            v-if="offersRenewalOnly"
+            type="button"
+            variant="outline"
+            :disabled="busy"
+            @click="run('renewal-only')"
+          >
+            <LoaderCircle
+              v-if="running === 'renewal-only'"
+              class="animate-spin"
+              aria-hidden="true"
+            />
+            {{
+              running === "renewal-only" ? "Setting up renewal…" : "Set up automatic renewal only"
+            }}
+          </Button>
+          <Button type="submit" :disabled="busy">
+            <LoaderCircle v-if="running === 'issue'" class="animate-spin" aria-hidden="true" />
+            {{
+              adopting
+                ? running === "issue"
+                  ? "Setting up renewal…"
+                  : "Issue and set up renewal"
+                : automationMode
+                  ? busy
+                    ? "Creating automation…"
+                    : "Create automation"
+                  : busy
+                    ? "Issuing certificate…"
+                    : "Issue certificate"
+            }}
+          </Button>
+        </div>
       </div>
     </form>
   </SectionCard>

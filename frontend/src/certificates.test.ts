@@ -666,8 +666,8 @@ describe("Certificates index and certificate page", () => {
     });
     const wrapper = await mountApp("test-token", `/certificates/new?adopt=${uuid(2)}`);
     await flushPromises();
-    expect(wrapper.text()).toContain("Web server stays as it is.");
-    expect(wrapper.text()).toContain("The new certificate is added as far.example");
+    expect(wrapper.text()).toContain("leaves Web server as it is");
+    expect(wrapper.text()).toContain("Issuing adds the new certificate as far.example");
     await nextStep(wrapper);
     expect(field(wrapper, "Certificate name").element).toHaveProperty("value", "far.example");
     wrapper.unmount();

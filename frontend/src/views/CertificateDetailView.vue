@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { RefreshCw, ScrollText, ShieldQuestionMark, Trash2 } from "@lucide/vue";
+import { Info, RefreshCw, ScrollText, ShieldQuestionMark, Trash2 } from "@lucide/vue";
 import DeployHooksSection from "@/components/hooks/DeployHooksSection.vue";
 import DestinationWizard from "@/components/certificates/DestinationWizard.vue";
 import ConfirmDialog from "@/components/shared/ConfirmDialog.vue";
@@ -12,6 +12,7 @@ import PageBreadcrumb from "@/components/shared/PageBreadcrumb.vue";
 import PageHeader from "@/components/shared/PageHeader.vue";
 import SectionCard from "@/components/shared/SectionCard.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { certificateStatus, formattedDate } from "@/lib/certificate-status";
@@ -56,7 +57,9 @@ const validity = computed(() => [
   },
 ]);
 
-const location = computed(() => certificateLocation(certificate.value));
+const location = computed(() =>
+  certificateLocation(certificate.value, workspace.remoteConnections.value),
+);
 const renewal = computed(() =>
   certificateRenewal(
     certificate.value,
@@ -101,7 +104,7 @@ async function remove() {
           @click="workspace.renew(certificate.id)"
         >
           <RefreshCw aria-hidden="true" />
-          Renew now
+          {{ certificate.pending_issue ? "Issue now" : "Renew now" }}
         </Button>
         <Button
           v-if="certificate.managed"
@@ -126,7 +129,7 @@ async function remove() {
           >
         </Button>
         <Button
-          v-else-if="certificate.location === 'remote'"
+          v-else-if="certificate.location === 'remote' && !certificate.managed"
           variant="outline"
           @click="workspace.checkCertificate(certificate.id)"
         >
@@ -145,6 +148,16 @@ async function remove() {
         </Button>
       </template>
     </PageHeader>
+
+    <Alert v-if="certificate.pending_issue">
+      <Info aria-hidden="true" />
+      <AlertDescription>
+        Let's Renew has not issued this certificate yet. The dates below are those of the existing
+        one, which stays in use. The new one is issued when
+        {{ workspace.settings.value.renew_before_days }} days or fewer are left, or now with Issue
+        now. Its hooks run after that.
+      </AlertDescription>
+    </Alert>
 
     <div class="grid items-start gap-6 lg:grid-cols-2">
       <SectionCard

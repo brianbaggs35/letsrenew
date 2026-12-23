@@ -912,6 +912,33 @@ test("an added certificate is only watched, and renewal is set up from its page"
   });
 });
 
+test("renewal can be set up without issuing a new certificate", async ({ page }) => {
+  const watched = certificate(1, "test.example", {
+    managed: false,
+    domains: [],
+    cert_path: "/certificates/live/test/fullchain.pem",
+    key_path: "/certificates/live/test/privkey.pem",
+  });
+  const requests = await mockApi(page, { providers: [provider], certificates: [watched] });
+  await signIn(page);
+
+  await page.goto(`/#/certificates/${watched.id}`);
+  await page.getByRole("link", { name: "Set up automatic renewal" }).click();
+  const form = page.locator("form").first();
+  for (let step = 0; step < 2; step++) {
+    await form.getByRole("button", { name: "Next", exact: true }).click();
+  }
+  await form.getByLabel("DNS provider").selectOption("1");
+  await form.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(form.getByText("keeps your existing certificate")).toBeVisible();
+  await form.getByRole("button", { name: "Set up automatic renewal only" }).click();
+
+  await expect(page).toHaveURL(/#\/certificates$/);
+  const paths = requests.map((request) => request.path);
+  expect(paths).toContain(`/api/certificates/${watched.id}/renewal-only`);
+  expect(paths).not.toContain("/api/certificates/issue");
+});
+
 test("validate custom DNS provider JSON and retry after a save failure", async ({ page }) => {
   const requests = await mockApi(page, { failFirstProviderSave: true });
   await signIn(page);

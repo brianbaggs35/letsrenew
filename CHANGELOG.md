@@ -3,6 +3,7 @@
 ## 1.1.6
 
 - Update the application version to 1.1.6 (LR-83).
+- Automatic renewal can be set up without issuing a new certificate. The last step of **Set up automatic renewal** now has two buttons: **Issue and set up renewal**, as before, and **Set up automatic renewal only**, which keeps the existing certificate in use. The first new certificate is issued and copied to the chosen destination when the existing one is inside the renewal window, or when you choose **Issue now** on its page. API: `POST /api/certificates/{id}/renewal-only` (LR-82).
 
 ## 1.1.5
 
