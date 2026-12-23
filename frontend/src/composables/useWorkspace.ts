@@ -109,8 +109,19 @@ export function useWorkspace(session: Session) {
         (remoteConnectionId ? `&remote_connection_id=${remoteConnectionId}` : ""),
     );
 
+  /**
+   * Closes the server's SSH connection to a machine once browsing it is over. Nothing is
+   * reported if that fails: the server closes an idle connection by itself anyway.
+   */
+  function releaseConnection(id: number) {
+    void session
+      .api(`/api/remote-connections/${id}/session`, { method: "DELETE", keepalive: true })
+      .catch(() => undefined);
+  }
+
   return {
     session,
+    releaseConnection,
     certificates,
     automations,
     providers,

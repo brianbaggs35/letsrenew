@@ -2,6 +2,7 @@
 import { computed, ref, useId } from "vue";
 import { FolderSearch, LoaderCircle, TriangleAlert } from "@lucide/vue";
 import FilePicker from "@/components/certificates/FilePicker.vue";
+import { useSshHold } from "@/composables/useSshHold";
 import EmptyState from "@/components/shared/EmptyState.vue";
 import FormField from "@/components/shared/FormField.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
@@ -75,6 +76,8 @@ const chosen = computed(() =>
 const allSelected = computed(
   () => !!visible.value.length && chosen.value.length === visible.value.length,
 );
+
+useSshHold(() => (open.value && remote.value && connectionId.value ? connectionId.value : null));
 
 function forgetResult() {
   latestScan += 1;

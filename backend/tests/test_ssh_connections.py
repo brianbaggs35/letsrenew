@@ -7,7 +7,7 @@ import paramiko
 import pytest
 from app import SshConnectionCache, ssh_connections
 from fastapi import HTTPException
-from test_app import auth
+from test_app import auth, make_certificate
 from test_remote import save_connection, trust, trusted_connection
 
 
@@ -316,3 +316,142 @@ def test_a_failure_does_not_discard_the_connection_that_replaced_it(client, remo
     assert replacement.get_transport().is_active()
     assert cache._sessions[row["id"]].client is replacement
     cache.close_all()
+
+
+def machine_has_no_open_connection(machine, seconds=5):
+    """Waits until the machine itself sees every connection it accepted as closed."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if not any(transport.is_active() for transport in machine.transports):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def release(client, connection_id):
+    return client.delete(f"/api/remote-connections/{connection_id}/session", headers=auth())
+
+
+def test_releasing_a_machine_closes_its_connection(client, remote):
+    connection_id = trusted_connection(client, remote)
+    assert browse(client, connection_id).status_code == 200
+
+    assert release(client, connection_id).json() == {"status": "closed"}
+
+    assert not ssh_connections._sessions
+    assert machine_has_no_open_connection(remote)
+
+
+def test_browsing_after_a_release_logs_in_again(client, remote):
+    connection_id = trusted_connection(client, remote)
+    assert browse(client, connection_id).status_code == 200
+    release(client, connection_id)
+    before = logins(remote)
+
+    assert browse(client, connection_id).status_code == 200
+
+    assert logins(remote) - before == 1
+
+
+def test_releasing_a_machine_with_no_connection_does_nothing(client, remote):
+    assert release(client, 404).status_code == 200
+
+
+def test_a_release_while_in_use_closes_once_the_request_is_done(client, remote):
+    connection_id = trusted_connection(client, remote)
+    row = application.load_trusted_connection(connection_id)
+
+    with application.ssh_session(row) as busy:
+        ssh_connections.release(connection_id)
+        assert busy.get_transport().is_active()
+
+    assert not ssh_connections._sessions
+    assert machine_has_no_open_connection(remote)
+
+
+def test_a_release_during_the_login_keeps_nothing(client, remote):
+    connection_id = trusted_connection(client, remote)
+    row = application.load_trusted_connection(connection_id)
+    cache = SshConnectionCache()
+
+    def connect():
+        session = application.open_ssh_client(row)
+        # The window that asked for this login was closed while it was still logging in.
+        cache.release(connection_id)
+        return session
+
+    with cache.lease(connection_id, "only", connect) as session:
+        assert session.get_transport().is_active()
+
+    assert not cache._sessions
+    assert machine_has_no_open_connection(remote)
+
+
+def test_tracking_a_certificate_leaves_no_connection_open(client, remote, tmp_path):
+    connection_id = trusted_connection(client, remote)
+    certificate = make_certificate(tmp_path / "remote.pem")
+    (remote.files / "fullchain.pem").write_bytes(certificate.read_bytes())
+
+    response = client.post(
+        "/api/certificates/import",
+        headers=auth(),
+        json={
+            "name": "far.example",
+            "location": "remote",
+            "remote_connection_id": connection_id,
+            "cert_path": "/fullchain.pem",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert machine_has_no_open_connection(remote)
+
+
+def test_a_refused_one_off_request_leaves_no_connection_open(client, remote):
+    connection_id = trusted_connection(client, remote)
+
+    response = client.post(
+        "/api/certificates/inspect",
+        headers=auth(),
+        json={
+            "location": "remote",
+            "remote_connection_id": connection_id,
+            "cert_path": "/missing.pem",
+        },
+    )
+
+    assert response.status_code == 422
+    assert machine_has_no_open_connection(remote)
+
+
+def test_the_renewal_check_leaves_no_connection_open(client, remote):
+    connection_id = trusted_connection(client, remote)
+    assert browse(client, connection_id).status_code == 200
+
+    application.renew_due_certificates()
+
+    assert machine_has_no_open_connection(remote)
+
+
+@pytest.mark.parametrize("change", ["delete", "forget_host_key", "update"])
+def test_changing_a_connection_closes_it(client, remote, change):
+    connection_id = trusted_connection(client, remote)
+    assert browse(client, connection_id).status_code == 200
+    path = f"/api/remote-connections/{connection_id}"
+    body = {
+        "name": "web-1",
+        "host": "127.0.0.1",
+        "port": remote.port,
+        "username": "deploy",
+        "auth_method": "password",
+    }
+    requests = {
+        "delete": lambda: client.delete(path, headers=auth()),
+        "forget_host_key": lambda: client.delete(f"{path}/host-key", headers=auth()),
+        "update": lambda: client.put(path, headers=auth(), json=body),
+    }
+
+    response = requests[change]()
+
+    assert response.status_code == 200, response.text
+    assert machine_has_no_open_connection(remote)

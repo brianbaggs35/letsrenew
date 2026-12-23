@@ -37,7 +37,7 @@ import psycopg
 from anyio import to_thread
 from cryptography import x509
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from paramiko.hostkeys import HostKeyEntry
@@ -1430,13 +1430,17 @@ class CachedSession:
 
 
 class SshConnectionCache:
-    """Keeps one SSH connection per remote machine open for a short while.
+    """Keeps one SSH connection per remote machine open while it is being used.
 
     Browsing folders, scanning for certificates and tracking them all talk to the same machine
     again and again; logging in anew each time is slow and is what ran into the time limits.
     Several requests share one connection, each on its own channel. A connection that has failed
     or has gone quiet is closed, and a changed connection (new host, key or password) is never
     served from an older login.
+
+    A connection does not stay open once its use is over: closing a browse window releases it,
+    work that isn't browsing closes it when it ends, and the idle time limit only covers what
+    nobody released, such as a browser tab that was closed.
     """
 
     def __init__(self, idle_seconds: float = SSH_IDLE_SECONDS):
@@ -1444,6 +1448,8 @@ class SshConnectionCache:
         self._lock = threading.Lock()
         self._connecting: dict[int, threading.Lock] = {}
         self._sessions: dict[int, CachedSession] = {}
+        # How often each machine was released, so a login that finishes after a release isn't kept.
+        self._releases: dict[int, int] = {}
 
     def _retire(self, connection_id: int, session: CachedSession) -> bool:
         """Takes the session out of use. True when nobody is using it, so it can be closed now."""
@@ -1473,6 +1479,7 @@ class SshConnectionCache:
         self.sweep()
         with self._lock:
             connecting = self._connecting.setdefault(connection_id, threading.Lock())
+            releases = self._releases.get(connection_id, 0)
         # One login at a time per machine; everyone else waits for it and shares the result.
         with connecting:
             with self._lock:
@@ -1481,8 +1488,10 @@ class SshConnectionCache:
                     session.users += 1
                     return session
             session = CachedSession(connect(), fingerprint, users=1, retired=not reuse)
-            if reuse:
-                with self._lock:
+            with self._lock:
+                if self._releases.get(connection_id, 0) != releases:
+                    session.retired = True
+                elif reuse:
                     self._sessions[connection_id] = session
             return session
 
@@ -1516,6 +1525,28 @@ class SshConnectionCache:
         finally:
             self._release(session)
 
+    def release(self, connection_id: int) -> None:
+        """Closes the machine's connection now, or as soon as the requests using it are done."""
+        with self._lock:
+            self._releases[connection_id] = self._releases.get(connection_id, 0) + 1
+            session = self._sessions.get(connection_id)
+            idle = session is not None and self._retire(connection_id, session)
+        if session is not None and idle:
+            session.client.close()
+
+    def close_idle(self) -> None:
+        """Closes every connection that no request is using."""
+        with self._lock:
+            idle = [
+                (connection_id, session)
+                for connection_id, session in self._sessions.items()
+                if session.users == 0
+            ]
+            for connection_id, session in idle:
+                self._retire(connection_id, session)
+        for _, session in idle:
+            session.client.close()
+
     def sweep(self) -> None:
         """Closes the connections that have been idle for too long."""
         now = time.monotonic()
@@ -1544,6 +1575,17 @@ class SshConnectionCache:
 
 
 ssh_connections = SshConnectionCache()
+
+
+def close_ssh_after_request() -> Iterator[None]:
+    """For work that is over when the request is: nothing it logged in to is left open."""
+    try:
+        yield
+    finally:
+        ssh_connections.close_idle()
+
+
+CLOSES_SSH = [Depends(close_ssh_after_request)]
 
 
 def connection_fingerprint(row: DictRow) -> str:
@@ -2233,6 +2275,7 @@ def renew_due_certificates() -> None:
             print(f"Renewal failed for {row['name']}: {exc}", flush=True)
             log_event(row["name"], "error", "Automatic renewal failed", failure_text(exc))
     refresh_remote_certificates()
+    ssh_connections.close_idle()
     prune_logs()
 
 
@@ -3141,6 +3184,7 @@ def get_automation(automation_id: uuid.UUID):
 
 @app.post(
     "/api/certificates/inspect",
+    dependencies=CLOSES_SSH,
     responses={
         404: {"description": "The remote connection does not exist"},
         409: {"description": "The remote connection's host key is not trusted yet"},
@@ -3169,6 +3213,7 @@ def inspect_certificate(data: CertificateSourceInput):
 
 @app.post(
     "/api/certificates/import",
+    dependencies=CLOSES_SSH,
     responses={
         404: {"description": "The remote connection does not exist"},
         409: {"description": "The remote connection's host key is not trusted yet"},
@@ -3591,6 +3636,7 @@ def try_import(item: ImportInput, unreachable: dict[int, str], deadline: float) 
 
 @app.post(
     "/api/certificates/import-many",
+    dependencies=CLOSES_SSH,
     responses={
         404: {"description": "A remote connection does not exist; reported for that certificate"},
         409: {"description": "A host key is not trusted yet; reported for that certificate"},
@@ -3621,6 +3667,7 @@ def import_many_certificates(data: ImportManyInput):
 
 @app.post(
     "/api/certificates/{certificate_id}/check",
+    dependencies=CLOSES_SSH,
     responses={
         404: {"description": "The certificate is not tracked"},
         409: {"description": "Only imported remote certificates are read from the other machine"},
@@ -3891,6 +3938,7 @@ async def issue_certificate_request(data: IssueInput) -> None:
 
 @app.post(
     "/api/certificates/{certificate_id}/renewal-only",
+    dependencies=CLOSES_SSH,
     status_code=201,
     responses={
         404: {"description": "The certificate, DNS provider or remote connection does not exist"},
@@ -3959,6 +4007,7 @@ async def set_up_renewal_only(certificate_id: uuid.UUID, data: IssueInput):
 
 @app.post(
     "/api/certificates/issue",
+    dependencies=CLOSES_SSH,
     status_code=202,
     responses={
         404: {"description": "The chosen DNS provider or remote connection does not exist"},
@@ -3975,6 +4024,7 @@ async def issue(data: IssueInput):
 
 @app.post(
     "/api/automations",
+    dependencies=CLOSES_SSH,
     status_code=201,
     responses={
         404: {"description": "The chosen DNS provider or remote connection does not exist"},
@@ -4074,6 +4124,7 @@ def delete_automation(automation_id: uuid.UUID):
 
 @app.post(
     "/api/certificates/{certificate_id}/renew",
+    dependencies=CLOSES_SSH,
     responses={
         404: {"description": "No managed certificate has this id"},
         409: {"description": "The certificate's DNS provider was removed"},
@@ -4116,6 +4167,7 @@ class DestinationInput(BaseModel):
 
 @app.put(
     "/api/certificates/{certificate_id}/destination",
+    dependencies=CLOSES_SSH,
     responses={
         404: {"description": "No managed certificate has this id"},
         409: {
@@ -4515,6 +4567,7 @@ def delete_hook(hook_id: int):
 
 @app.post(
     "/api/certificates/{certificate_id}/hooks/{hook_id}/run",
+    dependencies=CLOSES_SSH,
     responses={
         404: {"description": "The certificate does not use the hook"},
         409: {
@@ -4550,6 +4603,7 @@ class RenewManyInput(BaseModel):
 
 @app.post(
     "/api/certificates/renew-many",
+    dependencies=CLOSES_SSH,
     responses={
         404: {"description": "The DNS provider does not exist"},
         409: {"description": "The DNS provider is disabled"},
@@ -4845,6 +4899,7 @@ def update_remote_connection(connection_id: int, data: RemoteConnectionInput):
             )
     except psycopg.errors.UniqueViolation as exc:
         raise HTTPException(409, "A remote connection with this name already exists") from exc
+    ssh_connections.release(connection_id)
     return {"status": "updated"}
 
 
@@ -4874,6 +4929,7 @@ def delete_remote_connection(connection_id: int):
         )
     if not cursor.rowcount:
         raise HTTPException(404, REMOTE_NOT_FOUND)
+    ssh_connections.release(connection_id)
     return {"status": "deleted"}
 
 
@@ -4958,7 +5014,19 @@ def forget_host_key(connection_id: int):
         )
     if not cursor.rowcount:
         raise HTTPException(404, REMOTE_NOT_FOUND)
+    ssh_connections.release(connection_id)
     return {"status": "forgotten"}
+
+
+@app.delete("/api/remote-connections/{connection_id}/session")
+def close_remote_session(connection_id: int):
+    """Closes the open connection to a machine, which the web app does when browsing ends.
+
+    A request that is still using it finishes first. Closing a machine that has no open
+    connection, or no longer exists, does nothing.
+    """
+    ssh_connections.release(connection_id)
+    return {"status": "closed"}
 
 
 @app.get("/api/health")
