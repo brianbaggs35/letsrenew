@@ -31,6 +31,10 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    groups:
+      # CodeQL fails when its steps run different versions, so they are updated together.
+      codeql-action:
+        patterns: ["github/codeql-action*"]
 
   - package-ecosystem: docker
     directory: /
