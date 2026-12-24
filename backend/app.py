@@ -882,10 +882,17 @@ def start_progress(job_id: str) -> JobProgress:
 async def track_progress(x_progress_id: str | None = Header(default=None, max_length=64)):
     """Follows this request when the web app sent an id to ask about it with.
 
-    It is async so that the value it sets is seen by the request and the threads it starts.
+    It is an async generator so that the value it sets is seen by the request and the threads
+    it starts, and is put back when the request is over.
     """
+    job = None
     if x_progress_id and re.fullmatch(PROGRESS_ID_PATTERN, x_progress_id):
-        current_progress.set(start_progress(x_progress_id))
+        job = start_progress(x_progress_id)
+    token = current_progress.set(job)
+    try:
+        yield
+    finally:
+        current_progress.reset(token)
 
 
 PROGRESS_ID_PATTERN = r"[0-9a-f]{32}"
