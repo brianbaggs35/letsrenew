@@ -11,6 +11,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import type { InstalledPlugins } from "@/lib/plugins";
+import { DELETE_PROVIDER_WARNING } from "@/lib/provider-detail";
 import type { Provider } from "@/lib/types";
 
 const props = defineProps<{
@@ -55,6 +56,7 @@ function confirmRemove() {
         v-for="provider in providers"
         :key="provider.id"
         :title="provider.name"
+        :to="`/providers/${provider.id}`"
         :subtitle="`${provider.package} · dns-${provider.plugin}`"
       >
         <template #meta>
@@ -111,7 +113,7 @@ function confirmRemove() {
     <ConfirmDialog
       v-model:open="confirmOpen"
       :title="`Delete ${removingName}?`"
-      description="The saved credentials are deleted. Certificates that use this provider can't be renewed until you add another."
+      :description="DELETE_PROVIDER_WARNING"
       confirm-label="Delete provider"
       destructive
       @confirm="confirmRemove"

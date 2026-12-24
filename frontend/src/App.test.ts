@@ -484,7 +484,9 @@ describe("LetsRenew app", () => {
     await field(signedIn, "Certificate name").setValue("example.com");
     await field(signedIn, "Domains").setValue("example.com");
     await nextStep(signedIn);
-    expect(signedIn.text()).toContain("Add and enable a DNS provider on the Providers page first.");
+    expect(signedIn.text()).toContain(
+      "Add and enable a DNS provider on the DNS Providers page first.",
+    );
     await nextStep(signedIn);
     expect(signedIn.text()).toContain("Choose an enabled DNS provider to verify the domains.");
     await buttonWithText(signedIn, "Sign out")?.trigger("click");

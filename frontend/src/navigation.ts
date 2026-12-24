@@ -23,7 +23,7 @@ export const navigation: NavigationItem[] = [
   { to: "/certificates", label: "Certificates", icon: ShieldCheck },
   { to: "/automations", label: "Automations", icon: RefreshCw },
   { to: "/hooks", label: "Hooks", icon: Webhook },
-  { to: "/providers", label: "Providers", icon: Globe },
+  { to: "/providers", label: "DNS Providers", icon: Globe },
   { to: "/logs", label: "Logs", icon: ScrollText },
   { to: "/status", label: "Status", icon: Activity },
   { to: "/settings", label: "Settings", icon: Settings },
