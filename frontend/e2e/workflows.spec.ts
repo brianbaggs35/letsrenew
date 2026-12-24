@@ -1266,9 +1266,9 @@ test("enforce the 50-certificate renewal batch limit", async ({ page }) => {
   await signIn(page);
   await page.goto("/#/certificates/renew");
 
-  const checkboxes = await page.getByRole("checkbox").all();
-  expect(checkboxes).toHaveLength(51);
-  for (const checkbox of checkboxes) await checkbox.check();
+  // `all()` doesn't wait, so the list has to be there before it is read.
+  await expect(page.getByRole("checkbox")).toHaveCount(51);
+  for (const checkbox of await page.getByRole("checkbox").all()) await checkbox.check();
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(page.getByText("Renew at most 50 certificates at a time.")).toBeVisible();
 });
