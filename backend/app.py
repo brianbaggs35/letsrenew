@@ -2319,6 +2319,20 @@ def log_unreachable(rows: list[DictRow], exc: HTTPException) -> None:
     )
 
 
+def check_remote_certificate(
+    row: DictRow, unreachable: dict[int, tuple[HTTPException, list[DictRow]]]
+) -> None:
+    """Reads one certificate again, noting its machine if that could not be reached."""
+    try:
+        refresh_remote_certificate(row)
+    except Exception as exc:
+        print(f"Could not check {row['name']} on its remote machine: {exc}", flush=True)
+        if isinstance(exc, HTTPException) and exc.status_code == 502:
+            unreachable[row["machine_id"]] = (exc, [row])
+        else:
+            log_unread(row["name"], exc)
+
+
 def refresh_remote_certificates(
     only: set[uuid.UUID] | None = None, last_try: bool = True
 ) -> set[uuid.UUID]:
@@ -2333,15 +2347,8 @@ def refresh_remote_certificates(
             continue
         if row["machine_id"] in unreachable:
             unreachable[row["machine_id"]][1].append(row)
-            continue
-        try:
-            refresh_remote_certificate(row)
-        except Exception as exc:
-            print(f"Could not check {row['name']} on its remote machine: {exc}", flush=True)
-            if isinstance(exc, HTTPException) and exc.status_code == 502:
-                unreachable[row["machine_id"]] = (exc, [row])
-            else:
-                log_unread(row["name"], exc)
+        else:
+            check_remote_certificate(row, unreachable)
     if last_try:
         for exc, rows in unreachable.values():
             log_unreachable(rows, exc)
