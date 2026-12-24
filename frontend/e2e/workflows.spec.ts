@@ -1653,12 +1653,12 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(
       page.getByRole("heading", { name: "Certbot could not renew the certificate", level: 1 }),
     ).toBeVisible();
-    const output = page.getByRole("region", { name: "Log output" });
-    await expect(output).toContainText("Requesting a certificate");
+    const output = page.getByRole("textbox", { name: "Log output" });
+    await expect(output).toHaveValue(/Requesting a certificate/);
     await page.getByRole("button", { name: "Copy" }).click();
     await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
-    expect(copied).toBe(await output.textContent());
+    expect(copied).toBe(await output.inputValue());
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

@@ -11,6 +11,7 @@ import SectionCard from "@/components/shared/SectionCard.vue";
 import StatusBadge from "@/components/shared/StatusBadge.vue";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
 import { ApiError, errorMessage, useSession } from "@/composables/useSession";
 import { injectWorkspace } from "@/composables/workspace-context";
 import { levelLabel, levelTone, logText } from "@/lib/logs";
@@ -120,13 +121,14 @@ const facts = computed(() =>
         </Button>
         <output class="sr-only">{{ copied ? "Log copied to the clipboard" : "" }}</output>
       </template>
-      <!-- A scrolling box has to be reachable with the keyboard. -->
-      <pre
-        class="bg-muted max-h-[32rem] overflow-auto rounded-md p-3 font-mono text-xs wrap-anywhere whitespace-pre-wrap"
-        role="region"
+      <!-- A read-only text box scrolls with the keyboard and lets a part of it be selected. -->
+      <Textarea
+        :model-value="logText(entry)"
+        :rows="Math.min(logText(entry).split('\n').length, 24)"
+        class="bg-muted max-h-[32rem] font-mono text-xs md:text-xs"
         aria-label="Log output"
-        tabindex="0"
-        >{{ logText(entry) }}</pre>
+        readonly
+      />
     </SectionCard>
   </template>
 </template>
