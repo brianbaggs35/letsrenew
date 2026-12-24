@@ -1,7 +1,15 @@
 import { flushPromises } from "@vue/test-utils";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { LogEntry } from "@/lib/types";
-import { certificate, installFetch, mountApp, response, type Wrapper, uuid } from "./test-helpers";
+import {
+  certificate,
+  installFetch,
+  mountApp,
+  renewalAutomation,
+  response,
+  type Wrapper,
+  uuid,
+} from "./test-helpers";
 
 const entries: LogEntry[] = [
   {
@@ -44,7 +52,7 @@ describe("Logs page", () => {
     document.body.innerHTML = "";
   });
 
-  it("lists what happened, newest first, with details and a link to each tracked certificate", async () => {
+  it("lists what happened, newest first, with details and a link to each event", async () => {
     const { fetchMock } = installFetch({
       "/api/certificates": [certificate],
       "/api/logs": { logs: entries, has_more: false },
@@ -57,9 +65,12 @@ describe("Logs page", () => {
     expect(items[0].text()).toContain("Error");
     expect(items[0].text()).toContain("Certbot could not renew the certificate");
     expect(items[0].get("p.font-mono").text()).toBe("Challenge failed for example.com");
-    expect(items[0].get("a").attributes("href")).toBe(`/certificates/${uuid(1)}`);
+    expect(items.map((item) => item.get("a").attributes("href"))).toEqual([
+      "/logs/3",
+      "/logs/2",
+      "/logs/1",
+    ]);
     expect(items[1].text()).toContain("Warning");
-    expect(items[1].find("a").exists()).toBe(false);
     expect(items[1].find("p.font-mono").exists()).toBe(false);
     expect(items[2].text()).toContain("Info");
     expect(items[0].get("time").attributes("datetime")).toBe("2026-12-05T10:30:00Z");
@@ -214,5 +225,117 @@ describe("Logs page", () => {
 
     const link = wrapper.findAll("a").find((item) => item.text() === "View logs");
     expect(link?.attributes("href")).toBe("/logs?certificate=example.com");
+  });
+});
+
+const button = (wrapper: Wrapper, text: string) =>
+  wrapper.findAll("button").find((item) => item.text() === text);
+const output = (wrapper: Wrapper) =>
+  wrapper.get('pre[aria-label="Log output"]').element.textContent;
+
+describe("Log page", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    document.body.innerHTML = "";
+  });
+
+  it("opens from the list and shows everything that was printed", async () => {
+    installFetch({
+      "/api/certificates": [certificate],
+      "/api/logs": { logs: entries, has_more: false },
+      "/api/logs/3": { ...entries[0], detail: "Requesting a certificate\nChallenge failed" },
+    });
+    const wrapper = await mountApp("test-token", "/logs");
+
+    await wrapper.get('a[href="/logs/3"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.router.currentRoute.value.path).toBe("/logs/3");
+    expect(wrapper.get("h1").text()).toBe("Certbot could not renew the certificate");
+    expect(wrapper.find('a[aria-current="page"]').text()).toContain("Logs");
+    expect(output(wrapper)).toBe(
+      "2026-12-05T10:30:00Z ERROR example.com: Certbot could not renew the certificate\n\n" +
+        "Requesting a certificate\nChallenge failed",
+    );
+    const links = wrapper.findAll("a").map((link) => link.attributes("href"));
+    expect(links).toContain(`/certificates/${uuid(1)}`);
+    expect(links).toContain("/logs?certificate=example.com");
+  });
+
+  it("copies the output to the clipboard", async () => {
+    installFetch({ "/api/logs/3": entries[0] });
+    const wrapper = await mountApp("test-token", "/logs/3");
+
+    await button(wrapper, "Copy")?.trigger("click");
+    await flushPromises();
+
+    expect(await navigator.clipboard.readText()).toBe(output(wrapper));
+    expect(button(wrapper, "Copied")).toBeDefined();
+    expect(wrapper.text()).toContain("Log copied to the clipboard");
+  });
+
+  it("says when an event printed nothing, with no link to a certificate that is gone", async () => {
+    installFetch({ "/api/logs/2": entries[1] });
+    const wrapper = await mountApp("test-token", "/logs/2");
+
+    expect(wrapper.text()).toContain("This event printed no output.");
+    expect(output(wrapper)).toBe(
+      "2026-12-05T09:00:00Z WARNING old.example: Could not read the certificate on its remote machine",
+    );
+    expect(wrapper.text()).not.toContain("View certificate");
+  });
+
+  it("says when the event is gone", async () => {
+    installFetch({ "/api/logs/9": () => response({ detail: "Log entry not found" }, 404) });
+    const wrapper = await mountApp("test-token", "/logs/9");
+
+    expect(wrapper.text()).toContain("This log doesn't exist.");
+  });
+
+  it("shows an error and lets the person try again", async () => {
+    let failing = true;
+    installFetch({
+      "/api/logs/3": () =>
+        failing ? response({ detail: "The database is busy" }, 500) : response(entries[0]),
+    });
+    const wrapper = await mountApp("test-token", "/logs/3");
+    expect(wrapper.text()).toContain("The log could not be loaded: The database is busy");
+
+    failing = false;
+    await button(wrapper, "Try again")?.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get("h1").text()).toBe("Certbot could not renew the certificate");
+  });
+
+  it("drops a slow answer for an event that is no longer open", async () => {
+    let answerSlowly = () => {};
+    installFetch({
+      "/api/logs/3": () =>
+        new Promise((resolve) => {
+          answerSlowly = () => resolve(response(entries[0]));
+        }),
+      "/api/logs/1": entries[2],
+    });
+    const wrapper = await mountApp("test-token", "/logs/3");
+
+    await wrapper.router.push("/logs/1");
+    await flushPromises();
+    answerSlowly();
+    await flushPromises();
+
+    expect(wrapper.get("h1").text()).toBe("Certbot issued the certificate");
+  });
+
+  it("is linked from a certificate's recent activity", async () => {
+    installFetch({
+      "/api/certificates": [certificate],
+      "/api/automations": [renewalAutomation],
+      "/api/logs": { logs: entries.slice(0, 1), has_more: false },
+    });
+    const wrapper = await mountApp("test-token", `/automations/${uuid(10)}`);
+
+    const recent = wrapper.get('ol[aria-label="Recent events"]');
+    expect(recent.get("a").attributes("href")).toBe("/logs/3");
   });
 });

@@ -266,6 +266,11 @@ async function mockApi(page: Page, options: MockOptions = {}) {
           (!query.get("level") || entry.level === query.get("level")),
       );
       await route.fulfill({ json: { logs: shown, has_more: false } });
+    } else if (method === "GET" && path.startsWith("/api/logs/")) {
+      const found = (options.logs ?? []).find((entry) => path === `/api/logs/${entry.id}`);
+      await (found
+        ? route.fulfill({ json: found })
+        : route.fulfill({ status: 404, json: { detail: "Log entry not found" } }));
     } else if (method === "GET" && path === "/api/settings") {
       await route.fulfill({ json: workspaceSettings });
     } else if (method === "GET" && path === "/api/remote-connections") {
@@ -1625,6 +1630,44 @@ test("read what happened to each certificate on the Logs page", async ({ page })
   const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
   expect(results.violations).toEqual([]);
 });
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`open a log on its own page and copy it, on a phone in the ${scheme} theme`, async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await mockApi(page, {
+      certificates: [certificate(1, "test.example")],
+      logs: [{ ...logEntries[0], detail: `Requesting a certificate\n${"y".repeat(3000)}` }],
+    });
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 320, height: 800 });
+    await signIn(page);
+    await page.goto("/#/logs");
+    // Anywhere on the card opens the event, not only the words of the link.
+    const card = page.getByRole("list", { name: "Log events" }).getByRole("listitem");
+    await card.click({ position: { x: 12, y: 12 } });
+
+    await expect(page).toHaveURL(/#\/logs\/3$/);
+    await expect(
+      page.getByRole("heading", { name: "Certbot could not renew the certificate", level: 1 }),
+    ).toBeVisible();
+    const output = page.getByRole("region", { name: "Log output" });
+    await expect(output).toContainText("Requesting a certificate");
+    await page.getByRole("button", { name: "Copy" }).click();
+    await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toBe(await output.textContent());
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+    const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+    expect(results.violations).toEqual([]);
+  });
+}
 
 test("a long log message stays inside the page on a phone", async ({ page }) => {
   await mockApi(page, {

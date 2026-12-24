@@ -66,14 +66,25 @@ const time = (entry: LogEntry) => new Date(entry.created_at).toLocaleString();
       Nothing has happened yet. Renewals and copies will show up here.
     </EmptyState>
     <ol v-else class="grid gap-3" aria-label="Recent events">
-      <li v-for="entry in entries" :key="entry.id" class="min-w-0 rounded-lg border p-3">
+      <li
+        v-for="entry in entries"
+        :key="entry.id"
+        class="hover:bg-muted/40 focus-within:ring-ring/50 relative min-w-0 rounded-lg border p-3 transition-colors focus-within:ring-3"
+      >
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
           <StatusBadge :tone="levelTone[entry.level]">{{ levelLabel[entry.level] }}</StatusBadge>
           <time :datetime="entry.created_at" class="text-muted-foreground text-xs">
             {{ time(entry) }}
           </time>
         </div>
-        <p class="mt-2 text-sm wrap-anywhere">{{ entry.message }}</p>
+        <p class="mt-2 text-sm wrap-anywhere">
+          <RouterLink
+            :to="`/logs/${entry.id}`"
+            class="underline-offset-4 outline-none after:absolute after:inset-0 hover:underline"
+          >
+            {{ entry.message }}
+          </RouterLink>
+        </p>
       </li>
     </ol>
   </SectionCard>

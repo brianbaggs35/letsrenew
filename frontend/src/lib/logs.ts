@@ -1,5 +1,5 @@
 import type { Tone } from "@/components/shared/StatusBadge.vue";
-import type { LogLevel } from "@/lib/types";
+import type { LogEntry, LogLevel } from "@/lib/types";
 
 export const LOG_PAGE_SIZE = 50;
 
@@ -30,4 +30,10 @@ export function logsUrl(
 
 export function isLogLevel(value: unknown): value is LogLevel {
   return value === "info" || value === "warning" || value === "error";
+}
+
+/** One event as plain text, ready to be pasted elsewhere: what happened, then what was printed. */
+export function logText(entry: LogEntry) {
+  const heading = `${entry.created_at} ${entry.level.toUpperCase()} ${entry.certificate}: ${entry.message}`;
+  return entry.detail ? `${heading}\n\n${entry.detail}` : heading;
 }
