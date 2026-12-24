@@ -253,3 +253,13 @@ export type StatusDetail = StatusComponent & {
   checked_at: string;
   facts: { label: string; value: string | null }[];
 };
+
+export type ProgressStage = "plugin" | "certbot" | "copy" | "hooks";
+
+/** What a request that issues or renews is doing, as the server last saw it. */
+export type ProgressSnapshot = {
+  certificate: string;
+  stage: ProgressStage;
+  completed: number;
+  lines: string[];
+};

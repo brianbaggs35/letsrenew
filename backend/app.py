@@ -24,13 +24,15 @@ import time
 import urllib.request
 import uuid
 import weakref
+from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePath
-from typing import Any, Literal, cast
+from typing import IO, Any, Literal, cast
 from urllib.parse import urlsplit
 
 import paramiko
@@ -38,7 +40,7 @@ import psycopg
 from anyio import to_thread
 from cryptography import x509
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from paramiko.hostkeys import HostKeyEntry
@@ -80,6 +82,11 @@ CERTIFICATE_FILENAME = "fullchain.pem"
 # Certbot's `live/` directory also holds these two; hooks can deliver them as well.
 EXTRA_CERTIFICATE_FILENAMES = ("cert.pem", "chain.pem")
 HOOK_OUTPUT_LIMIT = 500
+CERTBOT_TIMEOUT_SECONDS = 1800
+# What the progress window keeps of one running request, and how many requests it remembers.
+PROGRESS_LINE_LIMIT = 100
+PROGRESS_LINE_LENGTH = 500
+PROGRESS_JOB_LIMIT = 20
 LOG_DETAIL_LIMIT = 3000
 LOG_RETENTION_DAYS = 90
 LOG_PAGE_SIZE = 100
@@ -842,8 +849,74 @@ def load_settings() -> dict[str, Any]:
     return {key: stored.get(key, default) for key, default in DEFAULT_SETTINGS.items()}
 
 
+ProgressStage = Literal["plugin", "certbot", "copy", "hooks"]
+
+
+@dataclass
+class JobProgress:
+    """What a request that issues or renews is doing, for the progress window that asks."""
+
+    certificate: str = ""
+    stage: ProgressStage = "plugin"
+    # How many certificates are finished, for a request that renews several.
+    completed: int = 0
+    lines: deque[str] = field(default_factory=lambda: deque(maxlen=PROGRESS_LINE_LIMIT))
+
+
+progress_jobs: dict[str, JobProgress] = {}
+PROGRESS_LOCK = threading.Lock()
+# Set for the request that asked to be followed; threads started to do its work inherit it.
+current_progress: ContextVar[JobProgress | None] = ContextVar("current_progress", default=None)
+
+
+def start_progress(job_id: str) -> JobProgress:
+    job = JobProgress()
+    with PROGRESS_LOCK:
+        progress_jobs[job_id] = job
+        # The oldest are forgotten, so the list can't grow without end.
+        for old in list(progress_jobs)[:-PROGRESS_JOB_LIMIT]:
+            del progress_jobs[old]
+    return job
+
+
+async def track_progress(x_progress_id: str | None = Header(default=None, max_length=64)):
+    """Follows this request when the web app sent an id to ask about it with.
+
+    It is async so that the value it sets is seen by the request and the threads it starts.
+    """
+    if x_progress_id and re.fullmatch(PROGRESS_ID_PATTERN, x_progress_id):
+        current_progress.set(start_progress(x_progress_id))
+
+
+PROGRESS_ID_PATTERN = r"[0-9a-f]{32}"
+TRACKS_PROGRESS = [Depends(track_progress)]
+
+
+def report_line(line: str, job: JobProgress | None = None) -> None:
+    job = job or current_progress.get()
+    text = line.strip()
+    if job is not None and text:
+        with PROGRESS_LOCK:
+            job.lines.append(text[:PROGRESS_LINE_LENGTH])
+
+
+def report_completed(completed: int) -> None:
+    job = current_progress.get()
+    if job is not None:
+        with PROGRESS_LOCK:
+            job.completed = completed
+
+
+def report_stage(stage: ProgressStage, certificate: str) -> None:
+    job = current_progress.get()
+    if job is not None:
+        with PROGRESS_LOCK:
+            job.certificate, job.stage = certificate, stage
+
+
 def log_event(certificate: str, level: str, message: str, detail: str | None = None) -> None:
     """Writes one line to the Logs page. A log must never break the work it describes."""
+    report_line(message)
     # PostgreSQL text can't hold NUL bytes, and command output may contain them.
     clean_detail = (detail or "").replace("\x00", "")[:LOG_DETAIL_LIMIT]
     try:
@@ -961,6 +1034,7 @@ def ensure_plugin(package: str) -> None:
             return
         except importlib.metadata.PackageNotFoundError:
             pass
+        report_line(f"Installing the DNS plugin {package}")
         result = subprocess.run(
             [sys.executable, "-m", "pip", "install", "--user", "--no-input", package],
             capture_output=True,
@@ -1043,6 +1117,59 @@ def prepare_credentials(
     return write_credentials(provider_id, credentials), {}
 
 
+def collect_lines(stream: IO[str], lines: list[str], job: JobProgress | None) -> None:
+    for line in stream:
+        lines.append(line)
+        report_line(line, job)
+
+
+def run_certbot(
+    command: list[str], environment: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """Runs Certbot like `subprocess.run`, also showing each line it prints as it comes."""
+    job = current_progress.get()
+    output: list[str] = []
+    errors: list[str] = []
+    with subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+        # Without this Python holds its lines back until Certbot ends.
+        env={**os.environ, **environment, "PYTHONUNBUFFERED": "1"},
+    ) as process:
+        readers = [
+            threading.Thread(target=collect_lines, args=(stream, lines, job), daemon=True)
+            for stream, lines in ((process.stdout, output), (process.stderr, errors))
+        ]
+        for reader in readers:
+            reader.start()
+        try:
+            process.wait(timeout=CERTBOT_TIMEOUT_SECONDS)
+        except BaseException:
+            process.kill()
+            raise
+        finally:
+            for reader in readers:
+                reader.join()
+    return subprocess.CompletedProcess(
+        command, process.returncode, "".join(output), "".join(errors)
+    )
+
+
+@contextmanager
+def certbot_turn() -> Iterator[None]:
+    """One Certbot run at a time: says so when this one has to wait for another."""
+    if not CERTBOT_LOCK.acquire(blocking=False):
+        report_line("Waiting for another certificate to finish first")
+        CERTBOT_LOCK.acquire()
+    try:
+        yield
+    finally:
+        CERTBOT_LOCK.release()
+
+
 def issue_certificate(
     name: str,
     domains: list[str],
@@ -1060,6 +1187,7 @@ def issue_certificate(
         raise HTTPException(404, PROVIDER_NOT_FOUND)
     config = decrypt_config(provider["config"])
     plugin = provider["plugin"]
+    report_stage("plugin", name)
     ensure_plugin(provider["package"])
 
     credentials = config.get("credentials", {})
@@ -1091,18 +1219,13 @@ def issue_certificate(
     for domain in domains:
         command.extend(["-d", domain])
 
-    with CERTBOT_LOCK:
+    report_stage("certbot", name)
+    with certbot_turn():
         credential_file, environment = prepare_credentials(provider_id, plugin, credentials)
         if credential_file is not None:
             command.extend([f"--dns-{plugin}-credentials", str(credential_file)])
         try:
-            result = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                timeout=1800,
-                env={**os.environ, **environment},
-            )
+            result = run_certbot(command, environment)
         finally:
             if credential_file is not None:
                 credential_file.unlink(missing_ok=True)
@@ -1114,6 +1237,7 @@ def issue_certificate(
     cert_path = LE_DIR / "live" / name / CERTIFICATE_FILENAME
     key_path = LE_DIR / "live" / name / PRIVATE_KEY_FILENAME
     location = "remote" if remote_connection_id else "local"
+    report_stage("copy", name)
     deliver_certificate(
         {
             "name": name,
@@ -2189,8 +2313,11 @@ def run_deploy_hooks(
             ).fetchall()
     if certificate is None:
         return []
+    if hooks:
+        report_stage("hooks", certificate["name"])
     results = []
     for hook in hooks:
+        report_line(f'Running the hook "{hook["name"]}"')
         try:
             status, detail = "ok", run_hook_action(hook, certificate)
         except HTTPException as exc:
@@ -2224,6 +2351,7 @@ def run_renewal(row: DictRow, force: bool = False) -> subprocess.CompletedProces
         ).fetchone()
     if provider is None:
         raise HTTPException(409, f"DNS provider for {certificate['name']} is missing")
+    report_stage("plugin", certificate["name"])
     ensure_plugin(provider["package"])
     config = decrypt_config(provider["config"])
     command = [
@@ -2240,19 +2368,16 @@ def run_renewal(row: DictRow, force: bool = False) -> subprocess.CompletedProces
         str(DATA_DIR / "logs"),
     ]
     if force:
-        command.append("--force-renewal")
-    with CERTBOT_LOCK:
+        # Certbot waits up to eight minutes before a renewal that nobody is typing at, which
+        # spreads scheduled renewals out but leaves a person who asked for one waiting.
+        command.extend(["--force-renewal", "--no-random-sleep-on-renew"])
+    report_stage("certbot", certificate["name"])
+    with certbot_turn():
         credential_file, environment = prepare_credentials(
             provider["id"], provider["plugin"], config.get("credentials", {})
         )
         try:
-            return subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                timeout=1800,
-                env={**os.environ, **environment},
-            )
+            return run_certbot(command, environment)
         finally:
             if credential_file is not None:
                 credential_file.unlink(missing_ok=True)
@@ -4160,7 +4285,7 @@ async def set_up_renewal_only(certificate_id: uuid.UUID, data: IssueInput):
 
 @app.post(
     "/api/certificates/issue",
-    dependencies=CLOSES_SSH,
+    dependencies=[*CLOSES_SSH, *TRACKS_PROGRESS],
     status_code=202,
     responses={
         404: {"description": "The chosen DNS provider or remote connection does not exist"},
@@ -4177,7 +4302,7 @@ async def issue(data: IssueInput):
 
 @app.post(
     "/api/automations",
-    dependencies=CLOSES_SSH,
+    dependencies=[*CLOSES_SSH, *TRACKS_PROGRESS],
     status_code=201,
     responses={
         404: {"description": "The chosen DNS provider or remote connection does not exist"},
@@ -4277,7 +4402,7 @@ def delete_automation(automation_id: uuid.UUID):
 
 @app.post(
     "/api/certificates/{certificate_id}/renew",
-    dependencies=CLOSES_SSH,
+    dependencies=[*CLOSES_SSH, *TRACKS_PROGRESS],
     responses={
         404: {"description": "No managed certificate has this id"},
         409: {"description": "The certificate's DNS provider was removed"},
@@ -4304,6 +4429,7 @@ async def renew(certificate_id: uuid.UUID):
         raise
     if not record_renewal(row["name"], result):
         raise HTTPException(502, f"Certificate renewal failed: {result.stderr[-3000:]}")
+    report_stage("copy", row["name"])
     await asyncio.to_thread(deliver_certificate, row)
     hooks = await asyncio.to_thread(run_deploy_hooks, certificate_id)
     return {"status": "renewed", "hooks": hooks}
@@ -4756,7 +4882,7 @@ class RenewManyInput(BaseModel):
 
 @app.post(
     "/api/certificates/renew-many",
-    dependencies=CLOSES_SSH,
+    dependencies=[*CLOSES_SSH, *TRACKS_PROGRESS],
     responses={
         404: {"description": "The DNS provider does not exist"},
         409: {"description": "The DNS provider is disabled"},
@@ -4784,7 +4910,8 @@ async def renew_many(data: RenewManyInput):
     if not email:
         raise HTTPException(422, "Save the account email in the settings first")
     results = []
-    for certificate_id in data.certificate_ids:
+    for completed, certificate_id in enumerate(data.certificate_ids):
+        report_completed(completed)
         with db() as connection:
             row = connection.execute(MANAGED_CERTIFICATE_SQL, (certificate_id,)).fetchone()
         if row is None:
@@ -4871,6 +4998,24 @@ def list_logs(
         ],
         "has_more": len(rows) > limit,
     }
+
+
+@app.get(
+    "/api/progress/{job_id}",
+    responses={404: {"description": "No request with this id is being followed"}},
+)
+def get_progress(job_id: str):
+    """What a request sent with the `X-Progress-Id` header is doing right now."""
+    with PROGRESS_LOCK:
+        job = progress_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(404, "Nothing is known about this request")
+        return {
+            "certificate": job.certificate,
+            "stage": job.stage,
+            "completed": job.completed,
+            "lines": list(job.lines),
+        }
 
 
 @app.get("/api/settings")

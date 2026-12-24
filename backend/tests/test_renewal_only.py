@@ -15,7 +15,7 @@ def certbot(monkeypatch):
     """Certbot that writes the files it would issue; records the commands it was given."""
     commands = []
 
-    def run(command, **_):
+    def run(command, environment):
         commands.append(command)
         name = command[command.index("--cert-name") + 1]
         live = application.LE_DIR / "live" / name
@@ -25,7 +25,7 @@ def certbot(monkeypatch):
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(application, "ensure_plugin", lambda package: None)
-    monkeypatch.setattr(application.subprocess, "run", run)
+    monkeypatch.setattr(application, "run_certbot", run)
     return commands
 
 

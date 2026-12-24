@@ -129,7 +129,7 @@ def issue_request(provider_id):
     }
 
 
-def fake_certbot_success(command, **kwargs):
+def fake_certbot_success(command, environment):
     live = application.LE_DIR / "live" / "again.example"
     live.mkdir(parents=True, exist_ok=True)
     make_certificate(live / "fullchain.pem")
@@ -141,7 +141,7 @@ def test_issuing_logs_the_certbot_result_and_the_copy(client, monkeypatch, tmp_p
     provider_id = create_provider(client)
     monkeypatch.setattr(application, "ensure_plugin", lambda package: None)
     monkeypatch.setattr(application, "LE_DIR", tmp_path / "letsencrypt")
-    monkeypatch.setattr(application.subprocess, "run", fake_certbot_success)
+    monkeypatch.setattr(application, "run_certbot", fake_certbot_success)
     request = {**issue_request(provider_id), "deploy_path": str(tmp_path / "copy")}
 
     assert client.post("/api/certificates/issue", headers=auth(), json=request).status_code == 202
@@ -157,9 +157,11 @@ def test_a_failed_issue_logs_what_certbot_said(client, monkeypatch, tmp_path):
     monkeypatch.setattr(application, "ensure_plugin", lambda package: None)
     monkeypatch.setattr(application, "LE_DIR", tmp_path / "letsencrypt")
     monkeypatch.setattr(
-        application.subprocess,
-        "run",
-        lambda command, **kwargs: subprocess.CompletedProcess(command, 1, "", "DNS record missing"),
+        application,
+        "run_certbot",
+        lambda command, environment: subprocess.CompletedProcess(
+            command, 1, "", "DNS record missing"
+        ),
     )
 
     response = client.post(

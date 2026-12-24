@@ -4,6 +4,7 @@ import AppShell from "@/components/layout/AppShell.vue";
 import LoginLayout from "@/components/layout/LoginLayout.vue";
 import LoginPanel from "@/components/layout/LoginPanel.vue";
 import SetupWizard from "@/components/setup/SetupWizard.vue";
+import ProgressDialog from "@/components/shared/ProgressDialog.vue";
 import { Toaster } from "@/components/ui/sonner";
 import { useSession } from "@/composables/useSession";
 import { useWorkspace } from "@/composables/useWorkspace";
@@ -26,6 +27,7 @@ const settingUp = computed(
 // Signing in swaps the login panel out, so loading is tied to the session, not to a login event.
 watch(session.authenticated, (signedIn) => {
   if (signedIn) void workspace.load();
+  else workspace.resetProgress();
 });
 </script>
 
@@ -36,6 +38,7 @@ watch(session.authenticated, (signedIn) => {
   </LoginLayout>
   <AppShell v-else-if="session.authenticated.value" @sign-out="session.signOut">
     <RouterView />
+    <ProgressDialog :operation="workspace.progress.value" @dismiss="workspace.dismissProgress" />
   </AppShell>
   <LoginLayout v-else>
     <LoginPanel :session="session" />

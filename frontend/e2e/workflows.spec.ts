@@ -112,6 +112,7 @@ type MockOptions = {
   keyFiles?: string[];
   discovery?: DiscoveryResult;
   renewDelayMs?: number;
+  issueDelayMs?: number;
   remoteTestDelayMs?: number;
   failFirstLogin?: boolean;
   failFirstProviderSave?: boolean;
@@ -279,6 +280,23 @@ async function mockApi(page: Page, options: MockOptions = {}) {
           issuer: "Let's Encrypt",
         },
       });
+    } else if (method === "GET" && path.startsWith("/api/progress/")) {
+      await route.fulfill({
+        json: {
+          certificate: "issue.example",
+          stage: "certbot",
+          completed: 0,
+          lines: [
+            "Requesting a certificate for issue.example and www.issue.example",
+            "Waiting 60 seconds for DNS changes to propagate",
+          ],
+        },
+      });
+    } else if (method === "POST" && path === "/api/certificates/issue") {
+      if (options.issueDelayMs) {
+        await new Promise((resolve) => setTimeout(resolve, options.issueDelayMs));
+      }
+      await route.fulfill({ status: 202, json: { status: "issued" } });
     } else if (method === "POST" && path === "/api/certificates/renew-many") {
       if (options.renewDelayMs) {
         await new Promise((resolve) => setTimeout(resolve, options.renewDelayMs));
@@ -474,6 +492,12 @@ async function signIn(page: Page) {
   await expect(page.getByRole("heading", { name: "Your certificates at a glance." })).toBeVisible();
 }
 
+/** Closes the progress window that stays up after issuing or renewing. */
+async function closeProgress(page: Page) {
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+}
+
 test("issue a managed certificate through the full wizard", async ({ page }) => {
   const requests = await mockApi(page, { providers: [provider] });
   await signIn(page);
@@ -523,6 +547,7 @@ test("create and manage an automation, then set it up from its certificate", asy
   await wizard.getByRole("button", { name: "Create automation" }).click();
 
   await expect(page).toHaveURL(/#\/automations$/);
+  await closeProgress(page);
   await expect(page.getByText("Renewal automation created and certificate issued.")).toBeVisible();
   const row = page.getByRole("row").filter({ hasText: "automation.example" });
   await expect(row.getByText("Active")).toBeVisible();
@@ -618,6 +643,7 @@ test("issue remote and app-serving certificates with the matching destinations",
   await expect(wizard.getByText("/etc/ssl/remote.example")).toBeVisible();
   await wizard.getByRole("button", { name: "Issue certificate" }).click();
   await expect(page).toHaveURL(/#\/certificates$/);
+  await closeProgress(page);
 
   await page.goto("/#/certificates/new");
   const localWizard = page.locator("form").first();
@@ -694,7 +720,8 @@ test("renew managed certificates and show each result independently", async ({ p
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await page.getByRole("button", { name: "Renew 2 certificates" }).click();
-  await expect(page.getByRole("button", { name: "Renewing certificates…" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toContainText("Renewing 2 certificates");
+  await closeProgress(page);
   await expect(page.getByRole("region", { name: "Renewal results" })).toContainText("Renewed");
   await expect(page.getByRole("region", { name: "Renewal results" })).toContainText(
     "Failed: DNS verification failed",
@@ -1683,5 +1710,44 @@ for (const scheme of ["light", "dark"] as const) {
     expect(width).toBeLessThanOrEqual(320);
     const results = await new AxeBuilder({ page }).analyze();
     expect(results.violations).toEqual([]);
+  });
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`issuing shows what is happening, on a phone in the ${scheme} theme`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 320, height: 640 });
+    await mockApi(page, { providers: [provider], issueDelayMs: 4000 });
+    await signIn(page);
+    await page.goto("/#/certificates/new");
+    const wizard = page.locator("form").first();
+    await wizard.getByRole("button", { name: "Next", exact: true }).click();
+    await wizard.getByLabel("Certificate name").fill("issue.example");
+    await wizard.getByLabel("Domains").fill("issue.example, www.issue.example");
+    await wizard.getByRole("button", { name: "Next", exact: true }).click();
+    await wizard.getByLabel("DNS provider").selectOption("1");
+    await wizard.getByRole("button", { name: "Next", exact: true }).click();
+    await wizard.getByRole("button", { name: "Issue certificate" }).click();
+
+    const window = page.getByRole("dialog", { name: "Issuing issue.example" });
+    await expect(window.getByRole("progressbar", { name: "Progress" })).toBeVisible();
+    await expect(window.getByRole("log", { name: "Latest output" })).toContainText(
+      "Waiting 60 seconds for DNS changes to propagate",
+    );
+    await expect(window.locator('[aria-current="step"]')).toContainText("Verify the domains");
+    // Measured once it has stopped zooming in.
+    await window.evaluate((element) =>
+      Promise.all(element.getAnimations().map((animation) => animation.finished)),
+    );
+    const box = await window.boundingBox();
+    expect(box?.x).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(320);
+    const results = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(results.violations).toEqual([]);
+
+    const finished = page.getByRole("dialog", { name: "Finished" });
+    await expect(finished).toBeVisible();
+    await finished.getByRole("button", { name: "Close" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
   });
 }
