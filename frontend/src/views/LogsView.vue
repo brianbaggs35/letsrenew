@@ -40,9 +40,6 @@ const certificateNames = computed(() => {
     ? [...names, certificate.value]
     : names;
 });
-const trackedIds = computed(
-  () => new Map(workspace.certificates.value.map((item) => [item.name, item.id])),
-);
 
 async function load(more = false) {
   const request = ++latestLoad;
@@ -137,22 +134,27 @@ const time = (entry: LogEntry) => new Date(entry.created_at).toLocaleString();
         }}
       </EmptyState>
       <ol v-else class="grid gap-3" aria-label="Log events">
-        <li v-for="entry in entries" :key="entry.id" class="min-w-0 rounded-lg border p-4">
+        <li
+          v-for="entry in entries"
+          :key="entry.id"
+          class="hover:bg-muted/40 focus-within:ring-ring/50 relative min-w-0 rounded-lg border p-4 transition-colors focus-within:ring-3"
+        >
           <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
             <StatusBadge :tone="levelTone[entry.level]">{{ levelLabel[entry.level] }}</StatusBadge>
-            <RouterLink
-              v-if="trackedIds.has(entry.certificate)"
-              :to="`/certificates/${trackedIds.get(entry.certificate)}`"
-              class="hover:text-primary min-w-0 font-medium wrap-anywhere underline-offset-4 hover:underline"
-            >
-              {{ entry.certificate }}
-            </RouterLink>
-            <span v-else class="min-w-0 font-medium wrap-anywhere">{{ entry.certificate }}</span>
+            <span class="min-w-0 font-medium wrap-anywhere">{{ entry.certificate }}</span>
             <time :datetime="entry.created_at" class="text-muted-foreground ml-auto text-xs">
               {{ time(entry) }}
             </time>
           </div>
-          <p class="mt-2 text-sm wrap-anywhere">{{ entry.message }}</p>
+          <p class="mt-2 text-sm wrap-anywhere">
+            <!-- The link's overlay makes the whole card open the event. -->
+            <RouterLink
+              :to="`/logs/${entry.id}`"
+              class="underline-offset-4 outline-none after:absolute after:inset-0 hover:underline"
+            >
+              {{ entry.message }}
+            </RouterLink>
+          </p>
           <p
             v-if="entry.detail"
             class="bg-muted text-muted-foreground mt-2 rounded-md p-3 font-mono text-xs wrap-anywhere whitespace-pre-wrap"

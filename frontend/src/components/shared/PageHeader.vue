@@ -9,7 +9,7 @@ defineProps<{ eyebrow?: string; title: string; description?: string }>();
       <p v-if="eyebrow" class="text-primary text-xs font-semibold tracking-widest uppercase">
         {{ eyebrow }}
       </p>
-      <h1 class="mt-1 text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
+      <h1 class="mt-1 text-3xl font-semibold tracking-tight text-balance wrap-anywhere sm:text-4xl">
         {{ title }}
       </h1>
       <p v-if="description" class="text-muted-foreground mt-2 max-w-2xl text-pretty">

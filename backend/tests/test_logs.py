@@ -15,6 +15,12 @@ def logs(client, **query):
     return response.json()
 
 
+def one_log(client, log_id):
+    response = client.get(f"/api/logs/{log_id}", headers=auth())
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 def messages(client, **query):
     return [(entry["level"], entry["message"]) for entry in logs(client, **query)["logs"]]
 
@@ -81,7 +87,45 @@ def test_a_log_keeps_its_text_clean_and_short(client):
     )
     [entry] = logs(client)["logs"]
     assert entry["message"] == "bad bytes"
-    assert entry["detail"] == "x" * application.LOG_DETAIL_LIMIT
+    assert one_log(client, entry["id"])["detail"] == "x" * application.LOG_DETAIL_LIMIT
+
+
+def test_one_log_has_all_of_its_output_and_the_list_only_its_end(client):
+    output = "first line\n" + "x" * application.LOG_PREVIEW_LIMIT + "\nthe last line"
+    application.log_event("a.example", "error", "it failed", output)
+
+    [listed] = logs(client)["logs"]
+    assert listed["detail"] == f"…{output[-application.LOG_PREVIEW_LIMIT :]}"
+    assert one_log(client, listed["id"]) == {**listed, "detail": output}
+
+
+def test_one_log_without_output(client):
+    application.log_event("a.example", "info", "quiet")
+    [listed] = logs(client)["logs"]
+    assert one_log(client, listed["id"])["detail"] is None
+
+
+def test_one_log_needs_a_session(client):
+    assert client.get("/api/logs/1").status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("log_id", "status"),
+    [(999_999, 404), (0, 422), (application.MAX_ROW_ID + 1, 422), ("latest", 422)],
+)
+def test_a_log_that_does_not_exist(client, log_id, status):
+    assert client.get(f"/api/logs/{log_id}", headers=auth()).status_code == status
+
+
+def test_certbot_output_keeps_both_streams_and_the_end():
+    result = subprocess.CompletedProcess([], 1, "Requesting a certificate\n", "Challenge failed\n")
+    assert application.certbot_output(result) == "Requesting a certificate\nChallenge failed"
+    silent = subprocess.CompletedProcess([], 0, "", "")
+    assert application.certbot_output(silent) == ""
+    long = subprocess.CompletedProcess([], 1, "a" * application.LOG_DETAIL_LIMIT, "the reason")
+    kept = application.certbot_output(long)
+    assert len(kept) == application.LOG_DETAIL_LIMIT
+    assert kept.endswith("\nthe reason")
 
 
 def test_a_log_that_cannot_be_written_does_not_stop_the_work(client, monkeypatch, capsys):

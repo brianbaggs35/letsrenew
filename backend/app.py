@@ -32,7 +32,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePath
-from typing import IO, Any, Literal, cast
+from typing import IO, Annotated, Any, Literal, cast
 from urllib.parse import urlsplit
 
 import paramiko
@@ -41,6 +41,7 @@ from anyio import to_thread
 from cryptography import x509
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Path as PathParameter
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from paramiko.hostkeys import HostKeyEntry
@@ -87,7 +88,9 @@ CERTBOT_TIMEOUT_SECONDS = 1800
 PROGRESS_LINE_LIMIT = 100
 PROGRESS_LINE_LENGTH = 500
 PROGRESS_JOB_LIMIT = 20
-LOG_DETAIL_LIMIT = 3000
+# The most a log keeps of what a command printed, and how much of its end the list shows.
+LOG_DETAIL_LIMIT = 20_000
+LOG_PREVIEW_LIMIT = 300
 LOG_RETENTION_DAYS = 90
 LOG_PAGE_SIZE = 100
 MAX_LOG_PAGE_SIZE = 500
@@ -937,6 +940,12 @@ def log_event(certificate: str, level: str, message: str, detail: str | None = N
         print(f"Could not log '{message}' for {certificate}: {exc}", flush=True)
 
 
+def certbot_output(result: subprocess.CompletedProcess[str]) -> str:
+    """Everything Certbot printed, for the log. The end is kept, where it says what went wrong."""
+    parts = [(part or "").strip() for part in (result.stdout, result.stderr)]
+    return "\n".join(part for part in parts if part)[-LOG_DETAIL_LIMIT:]
+
+
 def failure_text(exc: Exception) -> str:
     """What a log says about a failure: HTTP errors are written for people, the rest isn't."""
     if isinstance(exc, HTTPException):
@@ -1237,9 +1246,9 @@ def issue_certificate(
             if credential_file is not None:
                 credential_file.unlink(missing_ok=True)
     if result.returncode:
-        log_event(name, "error", "Certbot could not issue the certificate", result.stderr[-3000:])
+        log_event(name, "error", "Certbot could not issue the certificate", certbot_output(result))
         raise HTTPException(502, f"Certificate issuance failed: {result.stderr[-3000:]}")
-    log_event(name, "info", "Certbot issued the certificate")
+    log_event(name, "info", "Certbot issued the certificate", certbot_output(result))
 
     cert_path = LE_DIR / "live" / name / CERTIFICATE_FILENAME
     key_path = LE_DIR / "live" / name / PRIVATE_KEY_FILENAME
@@ -2393,9 +2402,9 @@ def run_renewal(row: DictRow, force: bool = False) -> subprocess.CompletedProces
 def record_renewal(name: str, result: subprocess.CompletedProcess[str]) -> bool:
     """Logs how a Certbot renewal went and says whether it worked."""
     if result.returncode:
-        log_event(name, "error", "Certbot could not renew the certificate", result.stderr[-3000:])
+        log_event(name, "error", "Certbot could not renew the certificate", certbot_output(result))
         return False
-    log_event(name, "info", "Certbot renewed the certificate")
+    log_event(name, "info", "Certbot renewed the certificate", certbot_output(result))
     return True
 
 
@@ -4965,6 +4974,24 @@ class SettingsInput(BaseModel):
     hook_timeout_seconds: int = Field(default=30, ge=5, le=300)
 
 
+def log_entry(row: DictRow, detail: str | None) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "certificate": row["certificate_name"],
+        "level": row["level"],
+        "message": row["message"],
+        "detail": detail,
+        "created_at": row["created_at"].isoformat(),
+    }
+
+
+def log_preview(detail: str | None) -> str | None:
+    """The end of a log's output, for the list; the log's own page has all of it."""
+    if detail is None or len(detail) <= LOG_PREVIEW_LIMIT:
+        return detail
+    return f"…{detail[-LOG_PREVIEW_LIMIT:]}"
+
+
 @app.get(
     "/api/logs",
     responses={422: {"description": "The level, limit or position is not valid"}},
@@ -4992,19 +5019,29 @@ def list_logs(
             },
         ).fetchall()
     return {
-        "logs": [
-            {
-                "id": row["id"],
-                "certificate": row["certificate_name"],
-                "level": row["level"],
-                "message": row["message"],
-                "detail": row["detail"],
-                "created_at": row["created_at"].isoformat(),
-            }
-            for row in rows[:limit]
-        ],
+        "logs": [log_entry(row, log_preview(row["detail"])) for row in rows[:limit]],
         "has_more": len(rows) > limit,
     }
+
+
+@app.get(
+    "/api/logs/{log_id}",
+    responses={
+        404: {"description": "No log has this id"},
+        422: {"description": "The id is not a number a log can have"},
+    },
+)
+def get_log(log_id: Annotated[int, PathParameter(ge=1, le=MAX_ROW_ID)]):
+    """One event with everything that was kept of its output."""
+    with db() as connection:
+        row = connection.execute(
+            "SELECT id, certificate_name, level, message, detail, created_at "
+            "FROM certificate_logs WHERE id = %s",
+            (log_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Log entry not found")
+    return log_entry(row, row["detail"])
 
 
 @app.get(
