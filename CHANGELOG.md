@@ -3,6 +3,7 @@
 ## 1.1.7
 
 - Update the application version to 1.1.7 (LR-87).
+- The **Providers** menu entry is now **DNS Providers**, and each provider has its own page: choose its name to see the plugin it uses and whether that is installed, which credentials are saved (secret values stay hidden), its plugin options and the certificates verified with it, and to edit, disable or delete it. The delete confirmation now says that a provider a certificate is still renewed with can't be deleted, and long certificate names no longer widen a phone screen (LR-88).
 
 ## 1.1.6
 

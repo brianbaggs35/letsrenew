@@ -9,6 +9,7 @@ import RenewCertificatesView from "@/views/RenewCertificatesView.vue";
 import AutomationsView from "@/views/AutomationsView.vue";
 import HooksView from "@/views/HooksView.vue";
 import ProvidersView from "@/views/ProvidersView.vue";
+import ProviderDetailView from "@/views/ProviderDetailView.vue";
 import SettingsView from "@/views/SettingsView.vue";
 import LogsView from "@/views/LogsView.vue";
 import StatusDetailView from "@/views/StatusDetailView.vue";
@@ -41,6 +42,7 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
       },
       { path: "/hooks", name: "hooks", component: HooksView },
       { path: "/providers", name: "providers", component: ProvidersView },
+      { path: String.raw`/providers/:id(\d+)`, name: "provider", component: ProviderDetailView },
       // The providers used to be a section of the settings; old bookmarks still open them.
       { path: "/settings/dns-providers", redirect: "/providers" },
       { path: "/logs", name: "logs", component: LogsView },

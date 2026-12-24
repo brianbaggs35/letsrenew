@@ -33,9 +33,9 @@ onMounted(loadPlugins);
 </script>
 
 <template>
-  <PageBreadcrumb :items="[{ label: 'Providers' }]" />
+  <PageBreadcrumb :items="[{ label: 'DNS Providers' }]" />
   <PageHeader
-    eyebrow="Providers"
+    eyebrow="DNS Providers"
     title="The DNS providers that prove you own your domains."
     description="Let's Renew adds a DNS record through your provider to verify a domain. Set providers up here and install the plugin each one needs."
   />

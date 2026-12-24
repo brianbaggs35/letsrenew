@@ -33,7 +33,7 @@ test("admin signs in and can add and delete an encrypted DNS provider", async ({
   await openFromMenu(page, "Certificates");
   await expect(page.getByText("No certificates tracked yet.")).toBeVisible();
 
-  await openFromMenu(page, "Providers");
+  await openFromMenu(page, "DNS Providers");
   await page.getByLabel("Provider", { exact: true }).selectOption("ionos");
   await page.getByLabel("API key prefix").fill("test");
   await page.getByLabel("API key secret").fill("secret");

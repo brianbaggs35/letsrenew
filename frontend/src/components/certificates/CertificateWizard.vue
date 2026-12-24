@@ -278,8 +278,8 @@ const summary = computed(() => [
           label="DNS provider"
           :description="
             enabledProviders.length
-              ? 'Only enabled providers are listed. Change them on the Providers page.'
-              : 'Add and enable a DNS provider on the Providers page first.'
+              ? 'Only enabled providers are listed. Change them on the DNS Providers page.'
+              : 'Add and enable a DNS provider on the DNS Providers page first.'
           "
         >
           <NativeSelect

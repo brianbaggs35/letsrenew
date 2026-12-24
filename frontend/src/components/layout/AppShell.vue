@@ -27,7 +27,8 @@ const title = computed(
         <p class="font-medium">{{ title }}</p>
         <div class="ml-auto"><ThemeToggle /></div>
       </header>
-      <div class="mx-auto grid w-full max-w-6xl gap-6 px-4 py-8 sm:px-6">
+      <!-- The column can shrink below its content, so long names wrap or truncate on a phone. -->
+      <div class="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-6 px-4 py-8 sm:px-6">
         <slot />
       </div>
     </SidebarInset>

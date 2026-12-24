@@ -37,7 +37,7 @@ describe("package names", () => {
   });
 });
 
-describe("the Providers page", () => {
+describe("the DNS Providers page", () => {
   beforeEach(() => {
     sessionStorage.clear();
     document.body.innerHTML = "";
@@ -49,7 +49,7 @@ describe("the Providers page", () => {
     const wrapper = await mountApp("test-token", "/settings/dns-providers");
 
     expect(wrapper.router.currentRoute.value.path).toBe("/providers");
-    expect(wrapper.find('nav a[href="/providers"]').text()).toContain("Providers");
+    expect(wrapper.find('nav a[href="/providers"]').text()).toContain("DNS Providers");
     expect(wrapper.text()).toContain("Add a DNS provider");
     wrapper.unmount();
   });

@@ -149,8 +149,8 @@ const summary = computed(() => [
           <p class="text-muted-foreground text-xs">
             {{
               enabledProviders.length
-                ? "Only enabled providers are listed. Change them on the Providers page."
-                : "Add and enable a DNS provider on the Providers page first."
+                ? "Only enabled providers are listed. Change them on the DNS Providers page."
+                : "Add and enable a DNS provider on the DNS Providers page first."
             }}
           </p>
         </Field>

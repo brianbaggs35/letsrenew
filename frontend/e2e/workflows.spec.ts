@@ -946,7 +946,7 @@ test("renewal can be set up without issuing a new certificate", async ({ page })
   expect(paths).not.toContain("/api/certificates/issue");
 });
 
-test("a DNS plugin can be installed from the Providers page", async ({ page }) => {
+test("a DNS plugin can be installed from the DNS Providers page", async ({ page }) => {
   const requests = await mockApi(page, { providers: [provider] });
   await signIn(page);
   await page.goto("/#/providers");
@@ -1250,7 +1250,7 @@ test("explain how to proceed when no DNS provider is enabled for renewal", async
   await page.getByRole("checkbox", { name: /no-provider\.example/ }).check();
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(
-    page.getByText("Add and enable a DNS provider on the Providers page first."),
+    page.getByText("Add and enable a DNS provider on the DNS Providers page first."),
   ).toBeVisible();
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(
@@ -1660,3 +1660,28 @@ test("explain how to mount SSH keys when none are found", async ({ page }) => {
   await expect(page.getByText("No private keys found in /ssh-keys")).toBeVisible();
   await expect(page.getByText(/SSH_KEYS_HOST_PATH/)).toBeVisible();
 });
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`a DNS provider's page fits a phone and is accessible in the ${scheme} theme`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 320, height: 900 });
+    await mockApi(page, {
+      providers: [provider],
+      certificates: [certificate(1, "a-rather-long-certificate-name.internal.example.com")],
+    });
+    await signIn(page);
+    await page.goto("/#/providers");
+    await page.getByRole("link", { name: provider.name, exact: true }).click();
+
+    await expect(page).toHaveURL(/#\/providers\/1$/);
+    await expect(page.getByRole("heading", { level: 1, name: provider.name })).toBeVisible();
+    await expect(page.getByText("Saved, hidden")).toHaveCount(2);
+    await expect(page.getByRole("link", { name: /a-rather-long-certificate-name/ })).toBeVisible();
+    const width = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(width).toBeLessThanOrEqual(320);
+    const results = await new AxeBuilder({ page }).analyze();
+    expect(results.violations).toEqual([]);
+  });
+}
