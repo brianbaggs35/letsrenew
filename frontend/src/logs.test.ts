@@ -231,7 +231,7 @@ describe("Logs page", () => {
 const button = (wrapper: Wrapper, text: string) =>
   wrapper.findAll("button").find((item) => item.text() === text);
 const output = (wrapper: Wrapper) =>
-  wrapper.get('pre[aria-label="Log output"]').element.textContent;
+  wrapper.get<HTMLTextAreaElement>('textarea[aria-label="Log output"]').element.value;
 
 describe("Log page", () => {
   beforeEach(() => {
