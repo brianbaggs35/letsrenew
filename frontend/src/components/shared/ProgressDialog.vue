@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed } from "vue";
 import { Check, Circle, CircleX, LoaderCircle } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,13 +14,16 @@ import { Progress } from "@/components/ui/progress";
 import type { Operation } from "@/composables/useProgress";
 import { duration, progressPercent, stepStates, stepsFor } from "@/lib/progress";
 
+/** Only the newest lines are shown, so the box never needs scrolling; the logs keep the rest. */
+const SHOWN_LINES = 6;
+
 /** Shows what an issue or renewal is doing while the person waits for it. */
 const props = defineProps<{ operation: Operation | null }>();
 const emit = defineEmits<{ dismiss: [] }>();
 
 const open = computed(() => props.operation?.open ?? false);
 const running = computed(() => props.operation?.state === "running");
-const lines = computed(() => props.operation?.snapshot?.lines ?? []);
+const lines = computed(() => (props.operation?.snapshot?.lines ?? []).slice(-SHOWN_LINES));
 const percent = computed(() => (props.operation ? progressPercent(props.operation) : 0));
 const steps = computed(() => (props.operation ? stepStates(props.operation) : stepsFor()));
 const heading = computed(() => {
@@ -35,16 +38,6 @@ const current = computed(() => {
   const number = Math.min(operation.snapshot!.completed + 1, operation.total);
   return `Certificate ${number} of ${operation.total}: ${name}`;
 });
-
-const output = ref<HTMLElement | null>(null);
-// The newest line stays in view as lines arrive.
-watch(
-  () => lines.value.length,
-  async () => {
-    await nextTick();
-    if (output.value) output.value.scrollTop = output.value.scrollHeight;
-  },
-);
 </script>
 
 <template>
@@ -99,13 +92,11 @@ watch(
       </ol>
 
       <div
-        ref="output"
         role="log"
         aria-label="Latest output"
-        tabindex="0"
-        class="bg-muted text-muted-foreground focus-visible:ring-ring max-h-40 min-h-16 overflow-y-auto rounded-md p-3 font-mono text-xs wrap-anywhere whitespace-pre-wrap outline-none focus-visible:ring-2"
+        class="bg-muted text-muted-foreground min-h-16 rounded-md p-3 font-mono text-xs wrap-anywhere whitespace-pre-wrap"
       >
-        <p v-for="(line, index) in lines" :key="index">{{ line }}</p>
+        <p v-for="(line, index) in lines" :key="index" class="line-clamp-2">{{ line }}</p>
         <p v-if="!lines.length">
           {{ running ? "Waiting for the first line…" : "Nothing was reported." }}
         </p>
