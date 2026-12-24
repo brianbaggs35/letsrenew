@@ -362,14 +362,14 @@ def test_issuing_a_remote_certificate_copies_it_over_sftp(client, remote, monkey
     monkeypatch.setattr(application, "ensure_plugin", lambda package: None)
     monkeypatch.setattr(application, "LE_DIR", tmp_path / "letsencrypt")
 
-    def fake_certbot(command, **kwargs):
+    def fake_certbot(command, environment):
         live = application.LE_DIR / "live" / "remote.example"
         live.mkdir(parents=True, exist_ok=True)
         make_certificate(live / "fullchain.pem")
         (live / "privkey.pem").write_text("issued key")
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(application.subprocess, "run", fake_certbot)
+    monkeypatch.setattr(application, "run_certbot", fake_certbot)
     request = {
         "name": "remote.example",
         "domains": ["remote.example"],
@@ -428,9 +428,7 @@ def test_an_untrusted_connection_stops_a_remote_issue_before_certbot_runs(
 ):
     provider_id = create_provider(client)
     connection_id = save_connection(client, remote)
-    monkeypatch.setattr(
-        application.subprocess, "run", lambda *args, **kwargs: pytest.fail("certbot ran")
-    )
+    monkeypatch.setattr(application, "run_certbot", lambda *args: pytest.fail("certbot ran"))
     response = client.post(
         "/api/certificates/issue",
         headers=auth(),

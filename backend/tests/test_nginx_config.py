@@ -24,6 +24,7 @@ def long_timeout_pattern() -> re.Pattern[str]:
 @pytest.mark.parametrize(
     "path",
     [
+        "/api/automations",
         "/api/certificates/issue",
         "/api/certificates/renew-many",
         f"/api/certificates/{uuid.uuid4()}/renew",

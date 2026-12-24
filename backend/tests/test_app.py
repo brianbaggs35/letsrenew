@@ -474,21 +474,14 @@ def test_deploy_certificate_copies_files_with_secure_modes(tmp_path):
 def test_issue_certificate_runs_certbot_and_persists_certificate(client, monkeypatch, tmp_path):
     provider_id = create_provider(client, {"dns_token": "safe"})
     monkeypatch.setattr(application, "ensure_plugin", lambda package: None)
-    monkeypatch.setattr(
-        application.subprocess,
-        "run",
-        lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "", ""),
-    )
     monkeypatch.setattr(application, "LE_DIR", tmp_path / "letsencrypt")
-
-    original_run = application.subprocess.run
     commands = []
 
-    def record_run(command, **kwargs):
+    def record_run(command, environment):
         commands.append(command)
-        return original_run(command, **kwargs)
+        return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(application.subprocess, "run", record_run)
+    monkeypatch.setattr(application, "run_certbot", record_run)
     application.issue_certificate(
         "test.example",
         ["test.example", "*.test.example"],
@@ -588,9 +581,9 @@ def test_issue_certificate_rejects_bad_options_and_cleans_credentials(client, mo
             ),
         )
     monkeypatch.setattr(
-        application.subprocess,
-        "run",
-        lambda command, **kwargs: subprocess.CompletedProcess(command, 1, "", "certbot failed"),
+        application,
+        "run_certbot",
+        lambda command, environment: subprocess.CompletedProcess(command, 1, "", "certbot failed"),
     )
     with pytest.raises(application.HTTPException, match="Certificate issuance failed"):
         application.issue_certificate(
@@ -621,17 +614,20 @@ def test_run_renewal_checks_provider_and_supports_force(client, monkeypatch):
     monkeypatch.setattr(application, "ensure_plugin", lambda package: None)
     commands = []
 
-    def run(command, **kwargs):
+    def run(command, environment):
         commands.append(command)
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(application.subprocess, "run", run)
+    monkeypatch.setattr(application, "run_certbot", run)
     outcome = application.run_renewal(row)
     assert outcome.returncode == 0
     assert "--force-renewal" not in commands[-1]
+    assert "--no-random-sleep-on-renew" not in commands[-1]
     outcome = application.run_renewal(row, True)
     assert outcome.returncode == 0
     assert "--force-renewal" in commands[-1]
+    # Someone is waiting for this one, so Certbot must not sit out its random delay first.
+    assert "--no-random-sleep-on-renew" in commands[-1]
 
     with db() as connection:
         connection.execute("DELETE FROM providers")
@@ -656,9 +652,9 @@ def test_issue_certificate_not_found_and_valid_plugin_options(client, monkeypatc
     monkeypatch.setattr(application, "ensure_plugin", lambda package: None)
     command_record = []
     monkeypatch.setattr(
-        application.subprocess,
-        "run",
-        lambda command, **kwargs: (
+        application,
+        "run_certbot",
+        lambda command, environment: (
             command_record.append(command) or subprocess.CompletedProcess(command, 0, "", "")
         ),
     )
@@ -1341,11 +1337,11 @@ def test_staging_setting_adds_the_certbot_staging_flag(client, monkeypatch, tmp_
     monkeypatch.setattr(application, "LE_DIR", tmp_path / "letsencrypt")
     commands = []
 
-    def record(command, **kwargs):
+    def record(command, environment):
         commands.append(command)
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(application.subprocess, "run", record)
+    monkeypatch.setattr(application, "run_certbot", record)
     application.issue_certificate("one.example", ["one.example"], "a@b.test", provider_id, None)
     client.put("/api/settings", headers=auth(), json={"acme_staging": True})
     application.issue_certificate("two.example", ["two.example"], "a@b.test", provider_id, None)
@@ -1453,11 +1449,11 @@ def test_route53_certbot_gets_aws_environment_and_no_credentials_file(
     monkeypatch.setattr(application, "LE_DIR", tmp_path / "letsencrypt")
     seen = []
 
-    def record(command, **kwargs):
-        seen.append((command, kwargs["env"]))
+    def record(command, environment):
+        seen.append((command, environment))
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(application.subprocess, "run", record)
+    monkeypatch.setattr(application, "run_certbot", record)
     application.issue_certificate("aws.example", ["aws.example"], "a@b.test", 1, None)
     command, environment = seen[0]
     assert "dns-route53" in command

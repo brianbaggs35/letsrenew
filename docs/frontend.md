@@ -19,7 +19,7 @@ The web app is Vue 3 and Vite, styled with Tailwind CSS 4 and built from
 | `frontend/src/components/certificates/` | `CertificateFilters` and `CertificateTable` for the index, the issue/import/adoption forms, the reusable local/remote `FilePicker`, and `DiscoverDialog`, which scans a folder and adds what it finds (adding only watches a certificate; renewal is set up later from its page).                                           |
 | `frontend/src/components/automations/`  | `RecentActivity`, the latest log events for one automation's certificate.                                                                                                                                                                                                                                                   |
 | `frontend/src/components/hooks/`        | `DeployHooksSection` (a certificate's post-renewal hooks, with run, change, use an existing hook and stop using one), `UseHookDialog` (the hooks a certificate can start using), `HookCertificatesDialog` (which certificates use a hook) and `HookDialog`, the form for one hook. `views/HooksView.vue` is the Hooks page. |
-| `frontend/src/components/providers/`    | The DNS Providers pages' parts: the DNS provider list, the guided provider form, `ProviderEditDialog`, which changes a saved provider, and `PluginStatus`, which installs a plugin. Credentials use `shared/SecretInput`, hidden as they are typed.                                                                             |
+| `frontend/src/components/providers/`    | The DNS Providers pages' parts: the DNS provider list, the guided provider form, `ProviderEditDialog`, which changes a saved provider, and `PluginStatus`, which installs a plugin. Credentials use `shared/SecretInput`, hidden as they are typed.                                                                         |
 | `frontend/src/components/setup/`        | `SetupWizard`, the four first-run steps (setup code, admin account, Let's Encrypt test, remote machines) shown until setup is complete.                                                                                                                                                                                     |
 | `frontend/src/components/settings/`     | The Settings tabs: `LetsEncryptSettings`, `ProfileSettings`, `RemoteConnectionsSettings`, `DeploymentSettings`.                                                                                                                                                                                                             |
 | `frontend/src/components/ui/`           | The shadcn/vue primitives, listed below.                                                                                                                                                                                                                                                                                    |
@@ -44,6 +44,7 @@ by more than one page; if you find yourself copying markup between pages, add on
 | ConfirmDialog   | `shared/ConfirmDialog.vue`   | "Are you sure?" before something that can't be undone. `v-model:open`, emits `confirm`.                  |
 | PageBreadcrumb  | `shared/PageBreadcrumb.vue`  | The path to a nested page; every item but the last links back.                                           |
 | DescriptionList | `shared/DescriptionList.vue` | Labels with their values, such as the facts about one certificate; an empty value shows a dash.          |
+| ProgressDialog  | `shared/ProgressDialog.vue`  | The window that follows issuing and renewing (`composables/useProgress` asks the server each second).    |
 
 Wizards (multi-step flows) share `wizard/WizardProgress.vue`: a progress bar, the current step's
 name and the list of steps. Each wizard keeps its own step checks, and its Back and Next buttons
@@ -75,13 +76,13 @@ things to know after running it: change any import of `"cn"` to `"@/lib/utils"`,
 | Button        | `ui/button/`        | Every action. Variants: default, secondary, outline, ghost, destructive, link. Sizes include `icon` and `icon-sm`.      |
 | Card          | `ui/card/`          | The panels every page is made of. `CardTitle` takes `as` to pick h2 or h3.                                              |
 | Checkbox      | `ui/checkbox/`      | On/off choices in forms.                                                                                                |
-| Dialog        | `ui/dialog/`        | Modal forms and details (not yet used).                                                                                 |
+| Dialog        | `ui/dialog/`        | Modal forms and windows, such as the progress window.                                                                   |
 | Dropdown menu | `ui/dropdown-menu/` | Row action menus (not yet used).                                                                                        |
 | Field         | `ui/field/`         | A label, control and help text laid out together. Use for every form input.                                             |
 | Input         | `ui/input/`         | Single-line text.                                                                                                       |
 | Label         | `ui/label/`         | Form labels (`FieldLabel` wraps it).                                                                                    |
 | Native select | `ui/native-select/` | Drop-down lists. It is the browser's own select, so it works well on phones and with a keyboard.                        |
-| Progress      | `ui/progress/`      | Progress bars (not yet used).                                                                                           |
+| Progress      | `ui/progress/`      | Progress bars, such as the one in the progress window.                                                                  |
 | Select        | `ui/select/`        | A custom drop-down for when a native one is not enough (not yet used).                                                  |
 | Separator     | `ui/separator/`     | A divider line.                                                                                                         |
 | Sidebar       | `ui/sidebar/`       | The collapsible menu in `AppSidebar` (icons only when collapsed, a slide-in sheet on phones; Ctrl or Cmd+B toggles it). |

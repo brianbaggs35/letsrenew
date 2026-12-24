@@ -447,14 +447,14 @@ def test_issuing_again_runs_the_hooks_of_the_reissued_certificate(
     monkeypatch.setattr(application, "ensure_plugin", lambda package: None)
     monkeypatch.setattr(application, "LE_DIR", tmp_path / "letsencrypt")
 
-    def fake_certbot(command, **kwargs):
+    def fake_certbot(command, environment):
         live = application.LE_DIR / "live" / "again.example"
         live.mkdir(parents=True, exist_ok=True)
         make_certificate(live / "fullchain.pem")
         (live / "privkey.pem").write_text("issued key")
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(application.subprocess, "run", fake_certbot)
+    monkeypatch.setattr(application, "run_certbot", fake_certbot)
     request = {
         "name": "again.example",
         "domains": ["again.example"],

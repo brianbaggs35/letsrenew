@@ -1,5 +1,6 @@
 import { ref } from "vue";
 import { toast } from "vue-sonner";
+import { useProgress } from "@/composables/useProgress";
 import { errorMessage, type Session } from "@/composables/useSession";
 import type { InstalledPlugins } from "@/lib/plugins";
 import type {
@@ -30,12 +31,22 @@ async function attempt<T>(call: () => Promise<T>): Promise<T | null> {
   }
 }
 
-function reportHooks(hooks: HookResult[] | undefined) {
+/** What went wrong with the hooks that ran, or "" when they all worked. */
+function hookProblem(hooks: HookResult[] | undefined) {
   const failed = hooks?.filter((hook) => hook.status === "failed") ?? [];
-  if (failed.length) {
-    toast.error(`${failed.length} of ${hooks?.length} hooks failed: ${failed[0].detail}`);
-  }
+  return failed.length
+    ? `${failed.length} of ${hooks?.length} hooks failed: ${failed[0].detail}`
+    : "";
 }
+
+/** What went wrong in a batch of renewals, or "" when all of them worked. */
+function renewalProblem(results: RenewResult[]) {
+  const failed = results.filter((result) => result.status === "failed").length;
+  return failed ? `${failed} of ${results.length} certificates could not be renewed.` : "";
+}
+
+/** The name in the form that asks for a new certificate. */
+const requestedName = (body: unknown) => (body as { name?: string })?.name ?? "the certificate";
 
 /** The certificates, DNS providers and provider catalog, and the actions that change them. */
 export function useWorkspace(session: Session) {
@@ -53,6 +64,7 @@ export function useWorkspace(session: Session) {
   });
   const remoteConnections = ref<RemoteConnection[]>([]);
   const loading = ref(false);
+  const progress = useProgress(session);
 
   async function load() {
     if (!session.authenticated.value) return;
@@ -93,8 +105,12 @@ export function useWorkspace(session: Session) {
     }
   }
 
-  const send = (url: string, method: string, body?: unknown) =>
-    session.api(url, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+  const send = (url: string, method: string, body?: unknown, headers?: Record<string, string>) =>
+    session.api(url, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
   const browseFiles = (
     path: string,
     remoteConnectionId: number | null,
@@ -132,14 +148,24 @@ export function useWorkspace(session: Session) {
     loading,
     load,
     browseFiles,
-    renew: async (id: string) => {
-      const done = await perform(async () => {
-        const answer = (await send(`/api/certificates/${id}/renew`, "POST")) as {
-          hooks?: HookResult[];
-        } | null;
-        reportHooks(answer?.hooks);
+    progress: progress.operation,
+    dismissProgress: progress.dismiss,
+    resetProgress: progress.reset,
+    renew: (id: string) => {
+      const certificate = certificates.value.find((item) => item.id === id);
+      const verb = certificate?.pending_issue ? "Issuing" : "Renewing";
+      return perform(async () => {
+        const answer = await progress.track(
+          `${verb} ${certificate?.name ?? "the certificate"}`,
+          (headers) =>
+            send(`/api/certificates/${id}/renew`, "POST", undefined, headers) as Promise<{
+              hooks?: HookResult[];
+            } | null>,
+          { problemIn: (result) => hookProblem(result?.hooks) },
+        );
+        const problem = hookProblem(answer?.hooks);
+        if (problem) toast.error(problem);
       }, "Renewal completed and files deployed.");
-      return done;
     },
     remove: (id: string) =>
       perform(
@@ -181,14 +207,21 @@ export function useWorkspace(session: Session) {
      * own, so the answer lists every outcome. Returns null when the request itself was refused.
      */
     renewMany: async (certificateIds: string[], providerId: number) => {
+      const count = certificateIds.length;
       try {
-        const { results } = (await send("/api/certificates/renew-many", "POST", {
-          certificate_ids: certificateIds,
-          provider_id: providerId,
-        })) as { results: RenewResult[] };
-        const failed = results.filter((result) => result.status === "failed").length;
-        if (failed)
-          toast.error(`${failed} of ${results.length} certificates could not be renewed.`);
+        const { results } = await progress.track(
+          count === 1 ? "Renewing 1 certificate" : `Renewing ${count} certificates`,
+          (headers) =>
+            send(
+              "/api/certificates/renew-many",
+              "POST",
+              { certificate_ids: certificateIds, provider_id: providerId },
+              headers,
+            ) as Promise<{ results: RenewResult[] }>,
+          { total: count, problemIn: (answer) => renewalProblem(answer.results) },
+        );
+        const problem = renewalProblem(results);
+        if (problem) toast.error(problem);
         else toast.success(`${results.length} certificates renewed and deployed.`);
         await load();
         return results;
@@ -209,12 +242,18 @@ export function useWorkspace(session: Session) {
       ),
     issue: (body: unknown) =>
       perform(
-        () => send("/api/certificates/issue", "POST", body),
+        () =>
+          progress.track(`Issuing ${requestedName(body)}`, (headers) =>
+            send("/api/certificates/issue", "POST", body, headers),
+          ),
         "Certificate issued and deployed.",
       ),
     createAutomation: (body: unknown) =>
       perform(
-        () => send("/api/automations", "POST", body),
+        () =>
+          progress.track(`Issuing ${requestedName(body)}`, (headers) =>
+            send("/api/automations", "POST", body, headers),
+          ),
         "Renewal automation created and certificate issued.",
       ),
     importCertificate: (body: unknown) =>
