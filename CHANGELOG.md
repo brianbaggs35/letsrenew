@@ -4,6 +4,7 @@
 
 - Update the application version to 1.1.7 (LR-87).
 - The **Providers** menu entry is now **DNS Providers**, and each provider has its own page: choose its name to see the plugin it uses and whether that is installed, which credentials are saved (secret values stay hidden), its plugin options and the certificates verified with it, and to edit, disable or delete it. The delete confirmation now says that a provider a certificate is still renewed with can't be deleted, and long certificate names no longer widen a phone screen (LR-88).
+- Certificates added from a remote machine no longer fill the log with "Could not read the certificate on its remote machine" after a passing network problem, such as a DNS server that is not answering yet after a restart. A name the DNS server can't answer for just now is looked up again, and the six-hourly check tries an unreachable machine again after 1, 5 and 15 minutes. Only if all of that fails is a warning logged: one for the machine, naming its certificates, and it says whether the name is unknown or the DNS server did not answer (LR-89).
 
 ## 1.1.6
 
