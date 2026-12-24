@@ -91,6 +91,11 @@ PASSKEY_AUTHENTICATION_FAILED = "Passkey authentication failed"
 # can have several addresses (IPv4 and IPv6, or one per network); the first may go nowhere.
 SSH_CONNECT_TIMEOUT = 8
 SSH_CONNECT_TOTAL_TIMEOUT = 30
+# A DNS server that is busy or restarting answers "try again", so a name is looked up again.
+DNS_RETRY_SECONDS = (1, 3)
+# How long the background check waits before it tries again a machine it could not reach, such as
+# right after a restart, before the network is up. Only the last failure is logged.
+REMOTE_CHECK_RETRY_SECONDS = (60, 300, 900)
 # The greeting and the key exchange that follow, and then the login. Logins are the slow part on
 # firewalls and routers, which often look up the name of every client before they answer.
 SSH_BANNER_TIMEOUT = 30
@@ -1210,6 +1215,32 @@ def describe_socket_error(exc: OSError) -> str:
     return exc.strerror or str(exc)
 
 
+def resolve_addresses(host: str, port: int) -> list[tuple[Any, ...]]:
+    """The addresses of a name, asking again when the DNS server could not answer just now."""
+    for delay in DNS_RETRY_SECONDS:
+        try:
+            return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            if exc.errno != socket.EAI_AGAIN:
+                raise
+        time.sleep(delay)
+    return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+
+
+def name_failure(host: str, exc: socket.gaierror) -> str:
+    """Says whether the DNS server does not know the name or did not answer."""
+    if exc.errno == socket.EAI_AGAIN:
+        return (
+            f"the name {host} could not be looked up, because this machine's DNS server did not "
+            f"answer ({exc.strerror}). If this keeps happening, check the DNS server this machine "
+            "uses, or use the machine's IP address"
+        )
+    return (
+        f"the name {host} could not be found ({exc.strerror}). Check the spelling and that "
+        "this machine's DNS knows it, or use the machine's IP address"
+    )
+
+
 def open_ssh_socket(host: str, port: int) -> socket.socket:
     """A TCP connection to the machine, trying each address its name has until one answers.
 
@@ -1219,12 +1250,9 @@ def open_ssh_socket(host: str, port: int) -> socket.socket:
     this does.
     """
     try:
-        addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        addresses = resolve_addresses(host, port)
     except socket.gaierror as exc:
-        raise SshConnectError(
-            f"the name {host} could not be found ({exc.strerror}). Check the spelling and that "
-            "this machine's DNS knows it, or use the machine's IP address"
-        ) from exc
+        raise SshConnectError(name_failure(host, exc)) from exc
     failures: list[str] = []
     deadline = time.monotonic() + SSH_CONNECT_TOTAL_TIMEOUT
     for family, kind, protocol, _, address in addresses:
@@ -2251,27 +2279,88 @@ def refresh_remote_certificate(row: DictRow) -> None:
         )
 
 
-def refresh_remote_certificates() -> None:
-    """Re-reads the expiry of the imported certificates that live on other machines."""
+def remote_certificates_to_check() -> list[DictRow]:
+    """The tracked certificates read from another machine, with that machine's id and name."""
     with db() as connection:
-        rows = connection.execute(
-            "SELECT * FROM certificates WHERE (location = 'remote' AND NOT managed) "
-            "OR (pending_issue AND source_connection_id IS NOT NULL)"
+        return connection.execute(
+            """SELECT certificates.*, remote_connections.id AS machine_id,
+                remote_connections.name AS machine_name
+            FROM certificates
+            LEFT JOIN remote_connections ON remote_connections.id = CASE
+                WHEN certificates.pending_issue THEN certificates.source_connection_id
+                ELSE certificates.remote_connection_id END
+            WHERE (certificates.location = 'remote' AND NOT certificates.managed)
+                OR (certificates.pending_issue
+                    AND certificates.source_connection_id IS NOT NULL)
+            ORDER BY certificates.name"""
         ).fetchall()
-    for row in rows:
+
+
+def log_unread(name: str, exc: Exception) -> None:
+    log_event(
+        name,
+        "warning",
+        "Could not read the certificate on its remote machine",
+        failure_text(exc),
+    )
+
+
+def log_unreachable(rows: list[DictRow], exc: HTTPException) -> None:
+    """One warning for a machine that can't be reached, however many certificates are on it."""
+    if len(rows) == 1:
+        log_unread(rows[0]["name"], exc)
+        return
+    names = ", ".join(row["name"] for row in rows)
+    log_event(
+        rows[0]["machine_name"],
+        "warning",
+        f"Could not read {len(rows)} certificates on this machine",
+        f"{exc.detail}\nNot read: {names}",
+    )
+
+
+def refresh_remote_certificates(
+    only: set[uuid.UUID] | None = None, last_try: bool = True
+) -> set[uuid.UUID]:
+    """Re-reads the expiry of the imported certificates that live on other machines.
+
+    A machine that can't be reached is tried once, not once for each of its certificates, and
+    theirs are returned so that they can be tried again. Only the last try logs a warning.
+    """
+    unreachable: dict[int, tuple[HTTPException, list[DictRow]]] = {}
+    for row in remote_certificates_to_check():
+        if only is not None and row["id"] not in only:
+            continue
+        if row["machine_id"] in unreachable:
+            unreachable[row["machine_id"]][1].append(row)
+            continue
         try:
             refresh_remote_certificate(row)
         except Exception as exc:
             print(f"Could not check {row['name']} on its remote machine: {exc}", flush=True)
-            log_event(
-                row["name"],
-                "warning",
-                "Could not read the certificate on its remote machine",
-                failure_text(exc),
-            )
+            if isinstance(exc, HTTPException) and exc.status_code == 502:
+                unreachable[row["machine_id"]] = (exc, [row])
+            else:
+                log_unread(row["name"], exc)
+    if last_try:
+        for exc, rows in unreachable.values():
+            log_unreachable(rows, exc)
+    return {row["id"] for _, rows in unreachable.values() for row in rows}
 
 
-def renew_due_certificates() -> None:
+async def retry_remote_checks(unread: set[uuid.UUID]) -> None:
+    """Tries the certificates of unreachable machines again, a while later each time."""
+    for attempt, delay in enumerate(REMOTE_CHECK_RETRY_SECONDS, start=1):
+        if not unread:
+            return
+        await asyncio.sleep(delay)
+        last_try = attempt == len(REMOTE_CHECK_RETRY_SECONDS)
+        unread = await asyncio.to_thread(refresh_remote_certificates, unread, last_try)
+        await asyncio.to_thread(ssh_connections.close_idle)
+
+
+def renew_due_certificates() -> set[uuid.UUID]:
+    """Renews what is due and re-reads remote certificates; returns those that were unreachable."""
     with db() as connection:
         rows = connection.execute(
             """SELECT certificates.* FROM certificates
@@ -2306,15 +2395,16 @@ def renew_due_certificates() -> None:
         except Exception as exc:
             print(f"Renewal failed for {row['name']}: {exc}", flush=True)
             log_event(row["name"], "error", "Automatic renewal failed", failure_text(exc))
-    refresh_remote_certificates()
+    unread = refresh_remote_certificates(last_try=False)
     ssh_connections.close_idle()
     prune_logs()
+    return unread
 
 
 async def renewal_loop() -> None:
     while True:
         try:
-            await asyncio.to_thread(renew_due_certificates)
+            await retry_remote_checks(await asyncio.to_thread(renew_due_certificates))
         except Exception as exc:
             print(f"Renewal check failed: {exc}", flush=True)
         await asyncio.sleep(6 * 60 * 60)
