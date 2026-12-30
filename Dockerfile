@@ -8,11 +8,11 @@
 # Chainguard's free tier only publishes wolfi-base as :latest, so builds pin the digest that
 # :latest had when this line was last updated, to stay reproducible. `apk upgrade` below still
 # pulls the newest package fixes.
-ARG WOLFI_BASE=cgr.dev/chainguard/wolfi-base@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc
-ARG PYTHON_VERSION=3.14
+ARG WOLFI_BASE=cgr.dev/chainguard/wolfi-base@sha256:046a67617955321254c25dcffa15f1e0d237249e244286edebf0e3a4ea526a22
+ARG PYTHON_VERSION=3.15
 ARG POSTGRES_VERSION=18
 ARG UV_VERSION=0.14.0
-ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:dac7583fb16c685e4ab38946fcf69efbc9f0ff1042c69a661f319a0a502fa631
+ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:c1972af24fc5b959f7b4c1c499a2de19976703d05ff97ae3b03ec58a17d2682b
 
 # Every apk call goes through docker/apk-retry.sh: a package download that stalls on a CI
 # runner fails the whole build otherwise, and the script runs the call again. It's mounted

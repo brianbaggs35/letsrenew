@@ -3,6 +3,7 @@
 ## 1.1.8
 
 - Update the application version to 1.1.8 (LR-91).
+- Updated to Python 3.15, FastAPI 0.170.4, Psycopg 3.3.11, reka-ui 2.13.1 and newer versions of the development tools, workflow audit (zizmor 1.34.0) and container base images. TypeScript stays on 6.0.3. A DNS plugin installed under the previous Python is installed again automatically the first time a certificate needs it (LR-92).
 
 ## 1.1.7
 
