@@ -11,7 +11,7 @@ const statusReport: StatusReport = {
       name: "LetsRenew",
       slug: "letsrenew",
       status: "operational" as const,
-      version: "1.1.7",
+      version: "1.1.8",
       detail: "The application is responding.",
     },
     {
